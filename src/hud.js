@@ -1374,7 +1374,7 @@ export function createHUD(rootEl, callbacks = {}) {
 
   const pitFoot = makeEl('div', 'pit-foot');
   const pitHint = makeEl('span', 'pit-hint', 'NEXT: MEDIUM');
-  const pitGoBtn = makeEl('button', 'cta-btn', 'Box Now');
+  const pitGoBtn = makeEl('button', 'cta-btn', 'Box This Lap');
   pitGoBtn.type = 'button';
   pitGoBtn.style.minHeight = '32px';
   pitGoBtn.style.padding = '6px 14px';
@@ -1401,7 +1401,10 @@ export function createHUD(rootEl, callbacks = {}) {
     pitPanelEl.classList.add('hidden');
   });
   on(pitGoBtn, 'click', () => {
-    cb.onQuickPit?.(selectedPitCompound);
+    (cb.onRequestPit || cb.onPitRequest)?.(selectedPitCompound);
+    pitDrawerOpen = false;
+    pitDrawerAutoOpenedByStop = false;
+    pitPanelEl.classList.add('hidden');
     lastDomUpdateMs = -1e9;
   });
 
@@ -2738,10 +2741,14 @@ export function createHUD(rootEl, callbacks = {}) {
       setClassToggle(damageChip, 'is-warn', !danger, _uiCache, 'dmgWarn');
     }
 
-    const pitArmed = Boolean(playerCar?.pitRequested || pitDrawerOpen);
+    const pitArmed = Boolean(playerCar?.pitRequested || playerCar?.inPitLane || pitDrawerOpen);
+    const pitSideLabel = String(track?.pitLane?.side || 'RIGHT').toUpperCase() === 'LEFT' ? 'LEFT' : 'RIGHT';
+    const pitLimitKmhHud = Math.round(Number(track?.pitLane?.speedLimitKmh) || 80);
     setClassToggle(pitBtn, 'is-warn', pitArmed, _uiCache, 'pitCls');
-    if (playerCar?.pitRequested && playerCar?.nextPitCompound) {
-      setText(pitBtn, `BX ${getCompoundInfo(playerCar.nextPitCompound).code}`, _uiCache, 'pitTxt');
+    if (playerCar?.inPitLane && curPitState !== 'STOPPING') {
+      setText(pitBtn, `PIT ${pitLimitKmhHud}`, _uiCache, 'pitTxt');
+    } else if (playerCar?.pitRequested && playerCar?.nextPitCompound) {
+      setText(pitBtn, `BX ${getCompoundInfo(playerCar.nextPitCompound).code} • ${pitSideLabel[0]}`, _uiCache, 'pitTxt');
     } else {
       setText(pitBtn, 'BOX', _uiCache, 'pitTxt');
     }
@@ -2944,7 +2951,11 @@ export function createHUD(rootEl, callbacks = {}) {
       const nextComp = playerCar?.nextPitCompound || selectedPitCompound;
       setText(
         pitHint,
-        playerCar?.pitRequested ? `ARMED: ${nextComp}` : `REC: ${rec} (${wetPct}% WET)`,
+        playerCar?.inPitLane
+          ? `IN PIT LANE • LIMIT ${pitLimitKmhHud} KM/H`
+          : playerCar?.pitRequested
+            ? `ARMED: ${nextComp} • STAY ${pitSideLabel} FOR PIT ENTRY`
+            : `REC: ${rec} (${wetPct}% WET) • ${pitSideLabel} ENTRY`,
         _uiCache,
         'pitHint'
       );
@@ -3017,7 +3028,11 @@ export function createHUD(rootEl, callbacks = {}) {
     lastDomUpdateMs = -1e9;
   }
   function confirmPit() {
-    if (typeof cb.onPitRequest === 'function') cb.onPitRequest(selectedPitCompound);
+    const fn = cb.onRequestPit || cb.onPitRequest;
+    if (typeof fn === 'function') fn(selectedPitCompound);
+    pitDrawerOpen = false;
+    pitDrawerAutoOpenedByStop = false;
+    pitPanelEl.classList.add('hidden');
     lastDomUpdateMs = -1e9;
   }
 

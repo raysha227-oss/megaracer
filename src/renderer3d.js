@@ -15,13 +15,13 @@ import { CAR_CONSTANTS, TYRE_COMPOUNDS, BROADCAST_COLORS } from './constants.js'
 // Projection & Simulation Constants
 // ---------------------------------------------------------------------------
 const Z_NEAR = 1.1;
-const EYE_HEIGHT = 1.08;          // Broad F1 driver/T-cam eye height above track surface (m)
-const MAX_DRAW_DIST = 465;        // Forward lookahead distance (m)
-const MIRROR_DRAW_DIST = 190;     // Rear-view mirror lookback distance (m)
-const MAX_CAR_DIST = 340;         // Max rival car draw distance (m)
-const TAG_MAX_DIST = 82;          // Max distance for floating 3-letter broadcast tags (m)
-const V_FOV_TAN = 0.62;           // ~63 deg vertical / ~96 deg horizontal broad F1 FOV
-const HORIZON_FRAC = 0.43;        // Balanced horizon showing more road, apexes & kerbs
+const EYE_HEIGHT = 0.94;          // Authentic low tub driver eye height above track surface (m)
+const MAX_DRAW_DIST = 1150;       // Long forward sightline (920..1150m) on ~66 world-locked slices
+const MIRROR_DRAW_DIST = 260;     // Panoramic rear-view mirror lookback distance (>= 240m)
+const MAX_CAR_DIST = 850;         // Max rival car draw distance (m)
+const TAG_MAX_DIST = 98;          // Max distance for floating 3-letter broadcast tags (m)
+const V_FOV_TAN = 0.50;           // ~53 deg natural non-fisheye vertical cockpit FOV
+const HORIZON_FRAC = 0.43;        // Balanced horizon showing road, apexes & kerbs
 const PI = Math.PI;
 const TWO_PI = Math.PI * 2;
 
@@ -88,7 +88,7 @@ const SKY_PRESETS = {
     kerbAlt: '#008c45',
     hasSea: false,
     treeType: 'cypress',
-    fogDensityDry: 0.00145,
+    fogDensityDry: 0.00061,
     fogDensityWet: 0.0038,
     ambientBright: 1.0,
     asphaltBase: [56, 58, 63],
@@ -121,7 +121,7 @@ const SKY_PRESETS = {
     isSilverstoneKerb: true,
     hasSea: false,
     treeType: 'oak',
-    fogDensityDry: 0.0018,
+    fogDensityDry: 0.00076,
     fogDensityWet: 0.0044,
     ambientBright: 0.96,
     asphaltBase: [54, 57, 62],
@@ -152,11 +152,11 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasSea: false,
     treeType: 'pine',
-    fogDensityDry: 0.00235,
-    fogDensityWet: 0.0052,
+    fogDensityDry: 0.00082,
+    fogDensityWet: 0.0046,
     ambientBright: 0.89,
     asphaltBase: [50, 53, 58],
-    asphaltAlt: [55, 58, 63],
+    asphaltAlt: [50, 53, 58],
     asphaltWet: [29, 34, 41],
   },
   monaco: {
@@ -183,7 +183,7 @@ const SKY_PRESETS = {
     kerbAlt: '#1e293b',
     hasSea: true,
     treeType: 'villa',
-    fogDensityDry: 0.00135,
+    fogDensityDry: 0.00057,
     fogDensityWet: 0.0036,
     ambientBright: 1.04,
     asphaltBase: [58, 61, 66],
@@ -214,7 +214,7 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasLake: true,
     treeType: 'oak',
-    fogDensityDry: 0.0014,
+    fogDensityDry: 0.00059,
     fogDensityWet: 0.0038,
     ambientBright: 1.03,
     asphaltBase: [55, 58, 64],
@@ -245,7 +245,7 @@ const SKY_PRESETS = {
     kerbAlt: '#f8fafc',
     hasFerrisWheel: true,
     treeType: 'pine',
-    fogDensityDry: 0.00165,
+    fogDensityDry: 0.00069,
     fogDensityWet: 0.0042,
     ambientBright: 0.99,
     asphaltBase: [52, 55, 61],
@@ -277,7 +277,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isTwilight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0017,
+    fogDensityDry: 0.00071,
     fogDensityWet: 0.0040,
     ambientBright: 0.86,
     asphaltBase: [54, 54, 62],
@@ -309,7 +309,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isNight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0019,
+    fogDensityDry: 0.0008,
     fogDensityWet: 0.0044,
     ambientBright: 0.78,
     asphaltBase: [46, 48, 56],
@@ -341,7 +341,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isNight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0018,
+    fogDensityDry: 0.00076,
     fogDensityWet: 0.0042,
     ambientBright: 0.80,
     asphaltBase: [48, 48, 56],
@@ -372,7 +372,7 @@ const SKY_PRESETS = {
     kerbAlt: '#f43f5e',
     hasSea: true,
     treeType: 'palm',
-    fogDensityDry: 0.00185,
+    fogDensityDry: 0.00078,
     fogDensityWet: 0.0048,
     ambientBright: 1.02,
     asphaltBase: [54, 58, 64],
@@ -403,7 +403,7 @@ const SKY_PRESETS = {
     kerbAlt: '#1e293b',
     hasSea: true,
     treeType: 'pine',
-    fogDensityDry: 0.00195,
+    fogDensityDry: 0.00082,
     fogDensityWet: 0.0048,
     ambientBright: 0.95,
     asphaltBase: [54, 56, 62],
@@ -434,7 +434,7 @@ const SKY_PRESETS = {
     kerbAlt: '#dc2626',
     hasLake: true,
     treeType: 'oak',
-    fogDensityDry: 0.00155,
+    fogDensityDry: 0.00065,
     fogDensityWet: 0.0041,
     ambientBright: 1.0,
     asphaltBase: [54, 57, 62],
@@ -465,7 +465,7 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasSea: false,
     treeType: 'pine',
-    fogDensityDry: 0.0015,
+    fogDensityDry: 0.00063,
     fogDensityWet: 0.0042,
     ambientBright: 1.02,
     asphaltBase: [53, 56, 62],
@@ -624,7 +624,23 @@ function shadeHex(hex, mult, fogArr, fogAmt) {
   return `rgb(${clamp(r, 0, 255) | 0},${clamp(g, 0, 255) | 0},${clamp(b, 0, 255) | 0})`;
 }
 
-function getSkyPreset(track) {
+function parseAnyColorRGB(str, fallback) {
+  if (Array.isArray(str) && str.length >= 3) {
+    return [clamp(+str[0] || 0, 0, 255), clamp(+str[1] || 0, 0, 255), clamp(+str[2] || 0, 0, 255)];
+  }
+  if (typeof str !== 'string') return fallback;
+  const s = str.trim();
+  if (s[0] === '#') return parseHexRGB(s, fallback);
+  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) {
+    return [clamp(+m[1], 0, 255), clamp(+m[2], 0, 255), clamp(+m[3], 0, 255)];
+  }
+  return fallback;
+}
+
+const _trackCache = new WeakMap();
+
+function getBaseSkyPreset(track) {
   if (!track) return SKY_PRESETS.monza;
   if (track.id && SKY_PRESETS[track.id]) return SKY_PRESETS[track.id];
   const sp = track.skyPreset;
@@ -632,6 +648,181 @@ function getSkyPreset(track) {
   const mapped = sp && SKY_PRESET_ALIASES[sp];
   if (mapped && SKY_PRESETS[mapped]) return SKY_PRESETS[mapped];
   return SKY_PRESETS.monza;
+}
+
+function getSkyPreset(track) {
+  if (!track || typeof track !== 'object') return SKY_PRESETS.monza;
+  const cached = _trackCache.get(track);
+  if (cached && cached.preset) return cached.preset;
+  const base = getBaseSkyPreset(track);
+  const v = track.visuals;
+  const preset = { ...base };
+  // Enforce calm dry fog cap <= 0.00085 for long crisp sightlines
+  preset.fogDensityDry = Math.min(0.00085, base.fogDensityDry || 0.00068);
+  if (v && typeof v === 'object') {
+    if (Array.isArray(v.skyGradient) && v.skyGradient.length >= 2) {
+      preset.zenith = parseAnyColorRGB(v.skyGradient[0], base.zenith);
+      if (v.skyGradient.length >= 3) {
+        preset.mid = parseAnyColorRGB(v.skyGradient[1], base.mid);
+        preset.horizon = parseAnyColorRGB(v.skyGradient[2], base.horizon);
+      } else {
+        preset.horizon = parseAnyColorRGB(v.skyGradient[1], base.horizon);
+        preset.mid = [
+          (preset.zenith[0] + preset.horizon[0]) * 0.5,
+          (preset.zenith[1] + preset.horizon[1]) * 0.5,
+          (preset.zenith[2] + preset.horizon[2]) * 0.5,
+        ];
+      }
+    }
+    if (v.fogColor) preset.fogDry = parseAnyColorRGB(v.fogColor, preset.fogDry);
+    if (Number.isFinite(v.fogDensity)) {
+      preset.fogDensityDry = clamp(v.fogDensity, 0.00018, 0.00085);
+    }
+    if (v.asphaltColor) {
+      const asp = parseAnyColorRGB(v.asphaltColor, base.asphaltBase);
+      preset.asphaltBase = asp;
+      preset.asphaltAlt = asp;
+    } else {
+      preset.asphaltAlt = preset.asphaltBase;
+    }
+    if (v.groundColor) {
+      const gc = parseAnyColorRGB(v.groundColor, base.groundA);
+      preset.groundA = gc;
+      preset.groundB = gc;
+    }
+    if (v.gravelColor) {
+      const gr = parseAnyColorRGB(v.gravelColor, base.gravelA);
+      preset.gravelA = gr;
+      preset.gravelB = gr;
+    }
+    if (v.sandColor) {
+      preset.sandCol = parseAnyColorRGB(v.sandColor, [196, 168, 122]);
+    }
+    if (v.paintedRunoffColor) {
+      preset.paintedRunoffCol = parseAnyColorRGB(v.paintedRunoffColor, [38, 92, 148]);
+    }
+    if (v.kerbPrimary) preset.kerbA = v.kerbPrimary;
+    if (v.kerbSecondary) preset.kerbB = v.kerbSecondary;
+    if (typeof v.hasFloodlights === 'boolean') preset.hasFloodlights = v.hasFloodlights;
+    if (typeof v.isNight === 'boolean') preset.isNight = v.isNight;
+    if (typeof v.isTwilight === 'boolean') preset.isTwilight = v.isTwilight;
+    if (typeof v.hasSea === 'boolean') preset.hasSea = v.hasSea;
+    if (typeof v.hasLake === 'boolean') preset.hasLake = v.hasLake;
+    if (typeof v.treeType === 'string') preset.treeType = v.treeType;
+    if (v.farHillColor) preset.farHill = parseAnyColorRGB(v.farHillColor, base.farHill);
+    if (v.midHillColor) preset.midHill = parseAnyColorRGB(v.midHillColor, base.midHill);
+    if (Number.isFinite(v.sunElev)) preset.sunElev = clamp(v.sunElev, 0.04, 0.72);
+    if (v.sunColor) preset.sunColor = v.sunColor;
+  } else {
+    preset.asphaltAlt = preset.asphaltBase;
+    if (track.groundColor) {
+      const gc = parseAnyColorRGB(track.groundColor, base.groundA);
+      preset.groundA = gc;
+      preset.groundB = gc;
+    }
+    if (track.kerbPrimary) preset.kerbA = track.kerbPrimary;
+    if (track.kerbSecondary) preset.kerbB = track.kerbSecondary;
+  }
+  if (!preset.sandCol) preset.sandCol = [194, 166, 120];
+  if (!preset.paintedRunoffCol) preset.paintedRunoffCol = [34, 86, 142];
+  const entry = cached || {};
+  entry.preset = preset;
+  _trackCache.set(track, entry);
+  return preset;
+}
+
+function getTrackMetaCache(track) {
+  if (!track || typeof track !== 'object') return null;
+  let entry = _trackCache.get(track);
+  if (entry && entry.metaReady) return entry;
+  if (!entry) entry = {};
+  entry.metaReady = true;
+  entry.preset = entry.preset || getSkyPreset(track);
+
+  // Normalize track.brakingZones into fast flat list [{ s, dist, side }]
+  const bList = [];
+  const rawBZ = track.brakingZones;
+  const trackLen = track.length || 5000;
+  if (Array.isArray(rawBZ)) {
+    for (let i = 0; i < rawBZ.length; i++) {
+      const bz = rawBZ[i];
+      if (!bz) continue;
+      const sideRaw = String(bz.boardsSide || bz.side || '').toLowerCase();
+      const side = sideRaw === 'left' || bz.side === -1 ? -1 : sideRaw === 'right' || bz.side === 1 ? 1 : 0;
+      if (Array.isArray(bz.boards) && Number.isFinite(bz.cornerS ?? bz.s)) {
+        const apexS = Number.isFinite(bz.brakeStartS) ? bz.brakeStartS : (bz.cornerS ?? bz.s);
+        for (let k = 0; k < bz.boards.length; k++) {
+          const bVal = typeof bz.boards[k] === 'object' ? (bz.boards[k].dist || bz.boards[k].value || 0) : Number(bz.boards[k]);
+          if (bVal > 0) {
+            const bs = typeof bz.boards[k] === 'object' && Number.isFinite(bz.boards[k].s)
+              ? wrapS(bz.boards[k].s, trackLen)
+              : wrapS(apexS - bVal, trackLen);
+            bList.push({ s: bs, dist: bVal, side });
+          }
+        }
+      } else if (Number.isFinite(bz.s) && (bz.dist || bz.distance || bz.board)) {
+        bList.push({ s: wrapS(bz.s, trackLen), dist: Number(bz.dist || bz.distance || bz.board), side });
+      }
+    }
+  }
+  entry.brakingBoards = bList;
+
+  // Normalize track.corridors lookup
+  entry.corridors = Array.isArray(track.corridors) ? track.corridors : null;
+  entry.overhead = Array.isArray(track.overhead) ? track.overhead : null;
+  entry.landmarks = Array.isArray(track.sightlineLandmarks) ? track.sightlineLandmarks : null;
+  _trackCache.set(track, entry);
+  return entry;
+}
+
+function inWrappedArc(s, startS, endS) {
+  if (!Number.isFinite(startS) || !Number.isFinite(endS)) return false;
+  return startS <= endS ? (s >= startS && s <= endS) : (s >= startS || s <= endS);
+}
+
+function parseVergeType(v, fallbackSurf) {
+  if (typeof v === 'string') {
+    const u = v.toLowerCase();
+    if (u === 'none') return 'none';
+    if (u.includes('sand') || u.includes('dune')) return 'sand';
+    if (u.includes('gravel')) return 'gravel';
+    if (u.includes('paint') || u.includes('runoff') || u.includes('tarmac') || u.includes('asphalt')) return 'painted_asphalt';
+    if (u.includes('grass') || u.includes('turf')) return 'grass';
+  }
+  const f = String(fallbackSurf || 'GRASS').toUpperCase();
+  if (f.includes('SAND')) return 'sand';
+  if (f.includes('GRAVEL')) return 'gravel';
+  if (f.includes('RUNOFF') || f.includes('TARMAC') || f.includes('ASPHALT')) return 'painted_asphalt';
+  if (f === 'NONE') return 'none';
+  return 'grass';
+}
+
+function parseBarrierType(v, isStreet, hasFence, isCorner) {
+  if (typeof v === 'string') {
+    const u = v.toLowerCase();
+    if (u.includes('tyre') || u.includes('tire')) return 'tyrewall';
+    if (u.includes('concrete')) return 'concrete_wall';
+    if (u.includes('catch') || u.includes('fence')) return 'armco_catchfence';
+    if (u.includes('armco')) return 'armco_tight';
+  }
+  if (isStreet) return 'concrete_wall';
+  if (hasFence) return 'armco_catchfence';
+  if (isCorner) return 'tyrewall';
+  return 'armco_tight';
+}
+
+function findCorridorAt(corridors, s) {
+  if (!corridors || corridors.length === 0) return null;
+  for (let i = 0; i < corridors.length; i++) {
+    const c = corridors[i];
+    if (!c) continue;
+    if (Number.isFinite(c.startS) && Number.isFinite(c.endS)) {
+      if (inWrappedArc(s, c.startS, c.endS)) return c;
+    } else if (Number.isFinite(c.s) && Number.isFinite(c.length)) {
+      if (inWrappedArc(s, c.s, c.s + c.length)) return c;
+    }
+  }
+  return null;
 }
 
 function getKerbWidth(v) {
@@ -788,24 +979,28 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
 
   if (!isMirror) {
     // Subtle physics G-force head movement + physical impact shake (NO mouse-look!)
-    const heave = clamp(cameraCar?.heave || 0, -0.05, 0.05);
-    const rumble = (cameraCar?.kerbRumble || 0) * Math.sin(s0 * 2.8) * 0.012;
+    const heave = clamp(cameraCar?.heave || 0, -0.04, 0.04);
+    const rumble = (cameraCar?.kerbRumble || 0) * Math.sin(s0 * 2.8) * 0.004;
     const imp = clamp(cameraCar?.impactShake || 0, 0, 1);
-    const shakeX = imp * Math.sin(s0 * 9.7 + (cameraCar?.speed || 1) * 3.1) * 0.16;
-    const shakeY = imp * Math.cos(s0 * 13.3) * 0.11;
+    const shakeX = imp * Math.sin(s0 * 9.7 + (cameraCar?.speed || 1) * 3.1) * 0.14;
+    const shakeY = imp * Math.cos(s0 * 13.3) * 0.08;
     const mode = cam.cameraMode || 'CHASE';
     const isChase = mode === 'CHASE';
     const isTCam = mode === 'TCAM';
 
     const rawPitch = isChase
-      ? slope0 - 0.068 + clamp((cameraCar?.pitch || 0) * 0.35, -0.02, 0.02)
+      ? slope0 * 0.65 - 0.048
       : isTCam
-        ? slope0 - 0.048 + clamp((cameraCar?.pitch || 0) * 0.45, -0.022, 0.022)
-        : slope0 + clamp((cameraCar?.pitch || 0) * 0.85, -0.035, 0.035) - clamp((cameraCar?.ax || 0) * 0.00055, -0.018, 0.018);
+        ? slope0 * 0.85 - 0.115 + clamp((cameraCar?.pitch || 0) * 0.06, -0.004, 0.004)
+        : slope0 * 0.85 + clamp((cameraCar?.pitch || 0) * 0.12, -0.008, 0.008);
+    // Calm, non-dizzying horizon roll damping (never twists wildly across banked/bumpy sections!)
     const rawRoll = isChase
-      ? bank0 * 0.35 + clamp((cameraCar?.roll || 0) * 0.4, -0.03, 0.03)
-      : bank0 * 0.55 + clamp((cameraCar?.roll || 0) * 0.65, -0.045, 0.045) + clamp(-(cameraCar?.ay || 0) * 0.00045, -0.024, 0.024);
-    const smooth = clamp((dt || 0.016) * (isChase ? 10 : 14), 0.12, 1.0);
+      ? bank0 * 0.06
+      : isTCam
+        ? bank0 * 0.10
+        : bank0 * 0.12 + clamp((cameraCar?.roll || 0) * 0.08, -0.006, 0.006);
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
+    const smooth = clamp(safeDt * (isChase ? 3.2 : 5.2), 0.04, 0.35);
     if (prevRollPitch) {
       prevRollPitch.pitch = lerp(prevRollPitch.pitch, rawPitch, smooth);
       prevRollPitch.roll = lerp(prevRollPitch.roll, rawRoll, smooth);
@@ -816,8 +1011,8 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
       cam.roll = rawRoll;
     }
 
-    const backDist = isChase ? 6.45 : isTCam ? 0.25 : 0;
-    const camHeight = isChase ? 2.02 : isTCam ? 1.54 : EYE_HEIGHT;
+    const backDist = isChase ? 6.75 : isTCam ? 0.15 : 0;
+    const camHeight = isChase ? 2.15 : isTCam ? 1.48 : EYE_HEIGHT;
     const baseLatX = refSample.x + refSample.nx * d0;
     const baseLatZ = refSample.z + refSample.nz * d0;
     cam.camX = baseLatX - carFX * backDist + carRX * shakeX;
@@ -827,15 +1022,18 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
     cam.fZ = carFZ;
     cam.rX = carRX;
     cam.rZ = carRZ;
-    cam.focal = (height * 0.5) / (isChase ? 0.55 : isTCam ? 0.60 : V_FOV_TAN);
+    // Tight realistic non-fisheye FOVs: CHASE 0.54, TCAM 0.49 (~52 deg vert), COCKPIT 0.50 (~53 deg vert)
+    cam.focal = (height * 0.5) / (isChase ? 0.54 : isTCam ? 0.49 : V_FOV_TAN);
     cam.cxCenter = width * 0.5;
-    cam.horizonY = height * (isChase ? 0.40 : isTCam ? 0.42 : HORIZON_FRAC);
+    cam.horizonY = height * (isChase ? 0.42 : isTCam ? 0.40 : HORIZON_FRAC);
     cam.isMirror = false;
     cam.mirrorSide = 0;
   } else {
-    // Rear-view mirror: look backward with slight outward angle, keep +carR so reflection is mirrored!
-    const sgn = mirrorSide < 0 ? -1 : 1; // -1 left, +1 right
-    const outAngle = 0.14;
+    // Rear-view mirror:
+    //   mirrorSide === 0 => virtual panoramic cockpit mirror looking straight behind (>= 260m)
+    //   mirrorSide === -1/+1 => left/right wing mirrors angled slightly outboard
+    const sgn = mirrorSide === 0 ? 0 : (mirrorSide < 0 ? -1 : 1);
+    const outAngle = sgn === 0 ? 0 : 0.13;
     const co = Math.cos(outAngle);
     const so = Math.sin(outAngle);
     cam.fX = -carFX * co + sgn * carRX * so;
@@ -844,14 +1042,16 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
     cam.rX = carRX * co + sgn * carFX * so;
     cam.rZ = carRZ * co + sgn * carFZ * so;
     const mirrorLat = d0 + sgn * 0.56;
-    cam.camX = refSample.x + refSample.nx * mirrorLat - carFX * 0.28;
-    cam.camZ = refSample.z + refSample.nz * mirrorLat - carFZ * 0.28;
-    cam.camY = refSample.y - Math.sin(bank0) * mirrorLat + 0.74;
-    cam.pitch = -slope0 * 0.85;
-    cam.roll = bank0 * 0.4;
-    cam.focal = Math.max(height * 1.38, width * 0.72);
+    cam.camX = refSample.x + refSample.nx * mirrorLat - carFX * (sgn === 0 ? 0.55 : 0.28);
+    cam.camZ = refSample.z + refSample.nz * mirrorLat - carFZ * (sgn === 0 ? 0.55 : 0.28);
+    cam.camY = refSample.y - Math.sin(bank0) * mirrorLat + (sgn === 0 ? 1.12 : 0.74);
+    cam.pitch = -slope0 * 0.75 - (sgn === 0 ? 0.02 : 0);
+    cam.roll = bank0 * 0.12;
+    cam.focal = sgn === 0
+      ? Math.max(height * 1.48, width * 0.52)
+      : Math.max(height * 1.38, width * 0.72);
     cam.cxCenter = width * 0.5;
-    cam.horizonY = height * 0.44;
+    cam.horizonY = height * (sgn === 0 ? 0.42 : 0.44);
     cam.isMirror = true;
     cam.mirrorSide = sgn;
   }
@@ -861,6 +1061,18 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
   cam.cosR = Math.cos(cam.roll);
   cam.sinR = Math.sin(cam.roll);
   cam.heading = Math.atan2(cam.fX, cam.fZ);
+  if (!isMirror && prevRollPitch) {
+    if (!Number.isFinite(prevRollPitch.heading)) {
+      prevRollPitch.heading = cam.heading;
+    } else {
+      const hDiff = wrapPi(cam.heading - prevRollPitch.heading);
+      const hSmooth = clamp((Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016) * 9.0, 0.08, 0.55);
+      prevRollPitch.heading = wrapPi(prevRollPitch.heading + hDiff * hSmooth);
+    }
+    cam.smoothHeading = prevRollPitch.heading;
+  } else {
+    cam.smoothHeading = cam.heading;
+  }
   cam.width = width;
   cam.height = height;
   cam.inTunnel = Boolean(refSample.isTunnel);
@@ -1027,10 +1239,14 @@ function makeSlice() {
     isTunnel: false,
     fog: 0,
     grooveD: 0,
+    vergeL: 'grass', vergeR: 'grass',
+    barrierL: 'armco_tight', barrierR: 'armco_tight',
+    barrierOffL: 6, barrierOffR: 6,
+    hasKerbL: false, hasKerbR: false,
   };
 }
 
-function populateSlice(sl, cam, track, rawS, dist, fogDensity, tmpSample) {
+function populateSlice(sl, cam, track, rawS, dist, fogDensity, tmpSample, metaCache) {
   sampleTrackInto(track, rawS, tmpSample);
   sl.s = tmpSample.s;
   sl.dist = dist;
@@ -1064,6 +1280,43 @@ function populateSlice(sl, cam, track, rawS, dist, fogDensity, tmpSample) {
   sl.treesL = Boolean(tmpSample.treesLeft);
   sl.treesR = Boolean(tmpSample.treesRight);
   sl.isTunnel = Boolean(tmpSample.isTunnel);
+
+  // Per-segment corridors[] overlay (defensive fallbacks to sample fields!)
+  const isStreet = Boolean(track && (track.id === 'monaco' || track.id === 'baku' || track.id === 'singapore' || track.id === 'lasvegas' || track.id === 'jeddah'));
+  const isCorner = Math.abs(sl.curvature) > 0.006;
+  const cor = metaCache && metaCache.corridors ? findCorridorAt(metaCache.corridors, sl.s) : null;
+  if (cor) {
+    const cL = cor.left || cor;
+    const cR = cor.right || cor;
+    sl.vergeL = parseVergeType(cL.verge ?? cor.vergeLeft, sl.surfaceL);
+    sl.vergeR = parseVergeType(cR.verge ?? cor.vergeRight, sl.surfaceR);
+    sl.barrierL = parseBarrierType(cL.barrier ?? cor.barrierLeft, isStreet, sl.fenceL, isCorner);
+    sl.barrierR = parseBarrierType(cR.barrier ?? cor.barrierRight, isStreet, sl.fenceR, isCorner);
+    const boL = Number.isFinite(cL.barrierOffsetM) ? cL.barrierOffsetM : (Number.isFinite(cor.barrierOffsetLeft) ? cor.barrierOffsetLeft : null);
+    const boR = Number.isFinite(cR.barrierOffsetM) ? cR.barrierOffsetM : (Number.isFinite(cor.barrierOffsetRight) ? cor.barrierOffsetRight : null);
+    sl.barrierOffL = boL !== null ? clamp(boL, 0.7, 32) : sl.runoffL;
+    sl.barrierOffR = boR !== null ? clamp(boR, 0.7, 32) : sl.runoffR;
+    if (boL !== null) sl.runoffL = sl.barrierOffL;
+    if (boR !== null) sl.runoffR = sl.barrierOffR;
+    const kL = cL.kerbs ?? cor.kerbsLeft;
+    const kR = cR.kerbs ?? cor.kerbsRight;
+    if (kL === false) sl.kerbWL = 0;
+    else if (typeof kL === 'number' && kL > 0) sl.kerbWL = Math.min(2.2, kL);
+    else if (kL === true && sl.kerbWL <= 0.05 && isCorner) sl.kerbWL = 1.15;
+    if (kR === false) sl.kerbWR = 0;
+    else if (typeof kR === 'number' && kR > 0) sl.kerbWR = Math.min(2.2, kR);
+    else if (kR === true && sl.kerbWR <= 0.05 && isCorner) sl.kerbWR = 1.15;
+  } else {
+    sl.vergeL = parseVergeType(null, sl.surfaceL);
+    sl.vergeR = parseVergeType(null, sl.surfaceR);
+    sl.barrierL = parseBarrierType(null, isStreet, sl.fenceL, isCorner);
+    sl.barrierR = parseBarrierType(null, isStreet, sl.fenceR, isCorner);
+    sl.barrierOffL = sl.runoffL;
+    sl.barrierOffR = sl.runoffR;
+  }
+  // Never show stray kerbs on pure flat straights unless track explicitly marked a chicane/kerb >= 0.4m
+  sl.hasKerbL = sl.kerbWL > 0.05 && (isCorner || !cor || cor.left?.kerbs === true || cor.kerbsLeft === true);
+  sl.hasKerbR = sl.kerbWR > 0.05 && (isCorner || !cor || cor.right?.kerbs === true || cor.kerbsRight === true);
 
   // Compute centerline & unit basis in camera space
   const dx = sl.x - cam.camX;
@@ -1125,13 +1378,13 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
   mixRGBArr(preset.cloudLight, OVERCAST_CLOUD_L, overcast, _tmpCL);
   mixRGBArr(preset.cloudShade, OVERCAST_CLOUD_D, overcast, _tmpCD);
 
-  // Darken interior slightly when inside Monaco tunnel
-  const darkT = clamp(tunnelBlend || 0, 0, 0.78);
+  // Darken interior gently when inside Monaco/Madring tunnel (never slams background black)
+  const darkT = clamp(tunnelBlend || 0, 0, 0.55);
   if (darkT > 0.01) {
     for (let i = 0; i < 3; i++) {
-      _tmpZen[i] *= (1 - darkT * 0.75);
-      _tmpMid[i] *= (1 - darkT * 0.65);
-      _tmpHor[i] *= (1 - darkT * 0.5);
+      _tmpZen[i] *= (1 - darkT * 0.62);
+      _tmpMid[i] *= (1 - darkT * 0.52);
+      _tmpHor[i] *= (1 - darkT * 0.38);
     }
   }
 
@@ -1146,13 +1399,13 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
   ctx.fillRect(xOff, skyTop, w, h);
 
   // Lower horizon base ground fill (prevents gaps under steep crests)
-  const gndMult = lerp(1.0, 0.56, overcast) * (1 - darkT * 0.65);
+  const gndMult = lerp(1.0, 0.64, overcast) * (1 - darkT * 0.48);
   mixRGBArr(preset.groundA, _tmpFog, clamp(0.28 + wet * 0.25, 0, 0.7), _tmpGndA);
   ctx.fillStyle = rgbStr(_tmpGndA[0] * gndMult, _tmpGndA[1] * gndMult, _tmpGndA[2] * gndMult);
   const gStart = yOff + clamp(hy - 2, 0, h);
   ctx.fillRect(xOff, gStart, w, h - (gStart - yOff) + 2);
 
-  if (darkT > 0.7) return; // Inside deep tunnel skip distant sky/clouds
+  if (darkT > 0.65) return; // Inside deep tunnel skip distant sky/clouds
 
   // Sun disc & atmospheric halo (fades gracefully in overcast/rain)
   const sunVis = clamp(1 - overcast * 1.4, 0, 1);
@@ -1161,7 +1414,7 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
     const relAz = wrapPi(sunAz - cam.heading) * (isMirror ? -1 : 1);
     if (Math.abs(relAz) < 1.25) {
       const sunX = xOff + cam.cxCenter + relAz * cam.focal * 0.92;
-      const sunElevY = preset.sunElev + cam.pitch * 0.75;
+      const sunElevY = preset.sunElev;
       const sunY = yOff + hy - sunElevY * cam.focal * 0.72;
       if (sunY < yOff + hy + 40 && sunY > yOff - 120) {
         const haloR = (isMirror ? 24 : 96) * (h / 720);
@@ -1177,14 +1430,14 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
     }
   }
 
-  // Drifting parallax cloud layer (rotating cleanly with true compass heading)
-  const cloudOpacityBoost = lerp(0.75, 1.0, overcast);
+  // Calm parallax cloud layer (slow drift, steady vertical anchor against road bumps)
+  const cloudOpacityBoost = lerp(0.42, 0.78, overcast);
   for (let i = 0; i < CLOUD_PUFFS.length; i++) {
     const cl = CLOUD_PUFFS[i];
-    const rel = wrapPi(cl.az + time * cl.drift - cam.heading) * (isMirror ? -1 : 1);
+    const rel = wrapPi(cl.az + time * cl.drift * 0.14 - cam.heading) * (isMirror ? -1 : 1);
     if (Math.abs(rel) > 1.35) continue;
     const px = xOff + cam.cxCenter + rel * cam.focal * 0.9;
-    const py = yOff + hy - (cl.elev + cam.pitch * 0.52) * cam.focal * 0.65;
+    const py = yOff + hy - cl.elev * cam.focal * 0.62;
     const pw = cl.w * cam.focal * (isMirror ? 0.55 : 1.0);
     const ph = cl.h * cam.focal * (isMirror ? 0.55 : 1.0);
     if (py + ph < yOff || py - ph > yOff + hy + 10) continue;
@@ -1303,7 +1556,7 @@ function drawMountainLayer(ctx, cam, baseArr, fogArr, fogMix, amp, freq, phase, 
       Math.sin(az * freq * 2.17 + phase * 1.9) * 0.28 +
       Math.cos(az * freq * 3.8 + phase * 0.5) * 0.16;
     const hPx = (amp * 0.65 + Math.max(-0.45, ridge) * amp) * cam.focal;
-    const rollShift = (sx - (xOff + cam.cxCenter)) * cam.sinR * 0.22 * rollScale;
+    const rollShift = 0;
     ctx.lineTo(sx, yOff + hy + 2 - hPx + rollShift);
   }
   ctx.lineTo(xOff + w, yOff + hy + 20);
@@ -1354,7 +1607,7 @@ function drawRainStreaks(ctx, w, h, wetness, rainRate, speedMs, lateralAy, time)
 function drawTreeProp(ctx, cam, wx, wy, wz, treeType, seed, fogAmt, fogArr, scale) {
   const p = { x: 0, y: 0, z: 0 };
   worldToCam(cam, wx, wy, wz, p);
-  if (p.z < Z_NEAR + 0.5 || p.z > 430) return;
+  if (p.z < Z_NEAR + 0.5 || p.z > 880) return;
   const sx = camToScreenX(cam, p.x, p.z);
   const sy = camToScreenY(cam, p.y, p.z);
   const sc = (cam.focal / p.z) * (scale || 1);
@@ -1695,7 +1948,7 @@ function drawGrandstandSlice(ctx, cam, s0, s1, side, fogArr) {
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#3e4550', 0.92, fogArr, s0.fog));
 
   // Realistic muted stadium crowd tones (avoids cartoonish rainbow stripes)
-  const stripe = Math.floor(s0.s / 4.2);
+  const stripe = Math.floor(s0.s / 6.0);
   const crowdCols = ['#3a404a', '#49505c', '#5a3a3d', '#344254', '#575d66', '#6c7078'];
   for (let row = 0; row < 3; row++) {
     const f0 = 0.16 + row * 0.27;
@@ -1725,7 +1978,7 @@ function drawGrandstandSlice(ctx, cam, s0, s1, side, fogArr) {
   slicePointCam(s1, baseOff1 - sgn * 0.6, 8.9, _q2);
   slicePointCam(s1, baseOff1 - sgn * 0.6, 8.65, _q3);
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#64748b', 0.85, fogArr, s0.fog));
-  if (Math.floor(s0.s / 18) !== Math.floor(s1.s / 18) && s0.dist < 240) {
+  if (Math.floor(s0.s / 24) !== Math.floor(s1.s / 24) && s0.dist < 320) {
     const colCol = shadeHex('#475569', 0.9, fogArr, s0.fog * 0.85);
     const pb = { x: 0, y: 0, z: 0 };
     const pt = { x: 0, y: 0, z: 0 };
@@ -1773,7 +2026,7 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#68707c', 0.9, fogArr, f));
 
   // Subtle FIA/circuit sponsor trim stripe along wall face
-  const stripeIdx = Math.abs(Math.floor(s0.s / 5.5)) % 4;
+  const stripeIdx = Math.abs(Math.floor(s0.s / 6.0)) % 4;
   const sponsorCol = stripeIdx === 0 ? '#181c24' : (stripeIdx === 2 ? '#c91d1d' : '#1f2937');
   slicePointCam(s0, wallD0, 0.62, _q0);
   slicePointCam(s0, wallD0, 0.86, _q1);
@@ -1816,7 +2069,7 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
     drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, rgbaStr(160, 174, 190, 0.08 * (1 - f * 0.8)));
 
     // Crisp angled steel fence posts every ~7m
-    if (Math.floor(s0.s / 7.0) !== Math.floor(s1.s / 7.0)) {
+    if (Math.floor(s0.s / 12.0) !== Math.floor(s1.s / 12.0)) {
       const pb = { x: 0, y: 0, z: 0 };
       const pt = { x: 0, y: 0, z: 0 };
       slicePointCam(s0, wallD0, 1.05, pb);
@@ -1833,9 +2086,9 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
   }
 
   // 3. Team-branded pit-wall command booths/stands behind fence (every 11m bay!)
-  const bayIdx = Math.abs(Math.floor(s0.s / 11)) % GARAGE_COLORS.length;
-  const bayLocal = s0.s - Math.floor(s0.s / 11) * 11;
-  if (bayLocal >= 2.2 && bayLocal <= 8.6 && s0.dist < 200) {
+  const bayIdx = Math.abs(Math.floor(s0.s / 12)) % GARAGE_COLORS.length;
+  const bayLocal = s0.s - Math.floor(s0.s / 12) * 12;
+  if (bayLocal >= 2.0 && bayLocal <= 9.5 && s0.dist < 200) {
     const teamCol = GARAGE_COLORS[bayIdx];
     const gIn0 = wallD0 + sgn * 0.10;
     const gOut0 = wallD0 + sgn * 1.48;
@@ -1991,8 +2244,8 @@ function drawPitGaragesSlice(ctx, cam, s0, s1, side, fogArr) {
   // Architectural white pit-garage building behind pit lane (10.6m setback)
   const garD0 = sgn * (s0.halfW + 10.6);
   const garD1 = sgn * (s1.halfW + 10.6);
-  const bayIdx = Math.abs(Math.floor(s0.s / 11)) % GARAGE_COLORS.length;
-  const bayLocal = s0.s - Math.floor(s0.s / 11) * 11;
+  const bayIdx = Math.abs(Math.floor(s0.s / 12)) % GARAGE_COLORS.length;
+  const bayLocal = s0.s - Math.floor(s0.s / 12) * 12;
   slicePointCam(s0, garD0, 0, _q0);
   slicePointCam(s0, garD0, 6.75, _q1);
   slicePointCam(s1, garD1, 6.75, _q2);
@@ -2093,7 +2346,7 @@ function drawTunnelArchSlice(ctx, cam, s0, s1, fogArr) {
   const segs = 6;
   const concA = shadeHex('#2c2f34', 0.95, fogArr, s0.fog * 0.45);
   const concB = shadeHex('#24272b', 0.95, fogArr, s0.fog * 0.45);
-  const band = (Math.floor(s0.s / 9) & 1) === 0 ? concA : concB;
+  const band = (Math.floor(s0.s / 12) & 1) === 0 ? concA : concB;
 
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * PI;
@@ -2114,7 +2367,7 @@ function drawTunnelArchSlice(ctx, cam, s0, s1, fogArr) {
   }
 
   // Warm recessed sodium ceiling lights every ~14m
-  if (Math.floor(s0.s / 14) !== Math.floor(s1.s / 14)) {
+  if (Math.floor(s0.s / 24) !== Math.floor(s1.s / 24)) {
     const lp = { x: 0, y: 0, z: 0 };
     slicePointCam(s0, 0, 4.65, lp);
     if (lp.z > Z_NEAR + 0.3) {
@@ -2135,7 +2388,7 @@ function drawBarrierAndFence(ctx, cam, s0, s1, side, fogArr, isMonaco) {
   const r1 = side < 0 ? s1.runoffL : s1.runoffR;
   const d0 = sgn * (s0.halfW + r0);
   const d1 = sgn * (s1.halfW + r1);
-  const blockIdx = Math.floor(s0.s / 4.0);
+  const blockIdx = Math.floor(s0.s / 6.0);
   const highRisk = Math.abs(s0.curvature) > 0.008 || isMonaco;
 
   // Armco metallic double rail or TecPro red/white foam barrier blocks
@@ -2173,7 +2426,7 @@ function drawBarrierAndFence(ctx, cam, s0, s1, side, fogArr, isMonaco) {
     slicePointCam(s1, d1, 3.05, _q3);
     drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, postCol);
 
-    if (Math.floor(s0.s / 10) !== Math.floor(s1.s / 10)) {
+    if (Math.floor(s0.s / 12) !== Math.floor(s1.s / 12)) {
       slicePointCam(s0, d0, 1.05, _q0);
       slicePointCam(s0, d0, 3.35, _q1);
       slicePointCam(s0, d0, 3.35, _q2);
@@ -2238,17 +2491,17 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     const s1 = slices[i + 1]; // farther from camera
     if (s0.cZ < Z_NEAR && s1.cZ < Z_NEAR) continue;
 
-    const band = Math.floor(s0.s / 6.0);
+    const band = Math.floor(s0.s / 12.0);
     const bandAlt = (band & 1) === 0;
     const f = s0.fog;
     const isPitZone = s0.isPitBox || s0.isPitEntry || s0.isPitExit;
 
     // 1. Extended Ground Plane / Grass / Urban Paving
-    const gCol = fogRGB(bandAlt ? preset.groundA : preset.groundB, fogArr, clamp(f * 0.92, 0, 0.94));
+    const gCol = fogRGB(preset.groundA, fogArr, clamp(f * 0.92, 0, 0.94));
     const gDark = [
-      (bandAlt ? preset.groundA[0] : preset.groundB[0]) * lerp(1, 0.62, wet),
-      (bandAlt ? preset.groundA[1] : preset.groundB[1]) * lerp(1, 0.62, wet),
-      (bandAlt ? preset.groundA[2] : preset.groundB[2]) * lerp(1, 0.62, wet),
+      preset.groundA[0] * lerp(1, 0.62, wet),
+      preset.groundA[1] * lerp(1, 0.62, wet),
+      preset.groundA[2] * lerp(1, 0.62, wet),
     ];
     const groundFill = fogRGB(gDark, fogArr, f);
     const gSpan = 135;
@@ -2265,7 +2518,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
 
     // 3. Main Multi-Band Asphalt (darker inside Monaco tunnel!)
     const tunMult = s0.isTunnel ? 0.62 : 1.0;
-    const baseAsp = bandAlt ? aspA : aspB;
+    const baseAsp = aspA;
     const roadRGB = fogRGB([baseAsp[0] * tunMult, baseAsp[1] * tunMult, baseAsp[2] * tunMult], fogArr, f);
     drawTrackStrip(ctx, cam, s0, s1, -s0.halfW, s0.halfW, -s1.halfW, s1.halfW, 0, 0, roadRGB);
 
@@ -2303,8 +2556,8 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
 
       // Crisp yellow/white U-brackets, diagonal entry arrows & team pads in inner Working Lane!
       if (s0.isPitBox && s0.dist < 185) {
-        const bayIdx = Math.floor(s0.s / 11);
-        const localM = s0.s - bayIdx * 11;
+        const bayIdx = Math.floor(s0.s / 12);
+        const localM = s0.s - bayIdx * 12;
         const boxCenter = ps * (s0.halfW + 8.30);
         const boxHW = 1.55;
         const bayAccent = shadeHex(GARAGE_COLORS[Math.abs(bayIdx) % GARAGE_COLORS.length], 0.96, fogArr, f * 0.72);
@@ -2325,12 +2578,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
     }
 
-    // Subtle longitudinal grain micro-stripes for crisp speed feedback
-    if (!isMirror && s0.dist < 130) {
-      const grainCol = fogRGB(bandAlt ? [aspA[0] + 6, aspA[1] + 6, aspA[2] + 6] : [aspA[0] - 4, aspA[1] - 4, aspA[2] - 4], fogArr, f);
-      drawTrackStrip(ctx, cam, s0, s1, -s0.halfW * 0.56, -s0.halfW * 0.52, -s1.halfW * 0.56, -s1.halfW * 0.52, 0.01, 0.01, grainCol);
-      drawTrackStrip(ctx, cam, s0, s1, s0.halfW * 0.52, s0.halfW * 0.56, s1.halfW * 0.52, s1.halfW * 0.56, 0.01, 0.01, grainCol);
-    }
+
 
     // Darkened Rubbered Racing Groove along racing line
     if (s0.dist < 280) {
@@ -2368,7 +2616,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     drawTrackStrip(ctx, cam, s0, s1, s0.halfW - lw, s0.halfW, s1.halfW - lw, s1.halfW, 0.02, 0.02, wlCol);
 
     // 4. Raised 3D Kerbs (alternating world-locked blocks!)
-    const kBlock = Math.floor(s0.s / 2.0);
+    const kBlock = Math.floor(s0.s / 3.0);
     if (s0.kerbWL > 0.05) {
       const kc = getKerbColor(preset, kBlock, -1, fogArr, f);
       drawTrackStrip(ctx, cam, s0, s1, -s0.halfW - s0.kerbWL, -s0.halfW, -s1.halfW - (s1.kerbWL || s0.kerbWL), -s1.halfW, 0.08, 0.02, kc);
@@ -2395,7 +2643,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     // 7. Monaco Vaulted Tunnel Arch OR Exterior Scenery (Grandstands, Garages, Pit Wall, Trees/Villas)
     if (s0.isTunnel && !isMirror) {
       drawTunnelArchSlice(ctx, cam, s0, s1, fogArr);
-    } else if (!isMirror && s0.dist < 320) {
+    } else if (!isMirror && s0.dist < 640) {
       if (s0.isPitBox) {
         if (camInPit) {
           drawPitWallSlice(ctx, cam, s0, s1, pitSide, fogArr);
@@ -2417,8 +2665,8 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
 
       // Trees / Riviera Villas on world-locked intervals
-      const propBucket0 = Math.floor(s0.s / 18);
-      const propBucket1 = Math.floor(s1.s / 18);
+      const propBucket0 = Math.floor(s0.s / 24);
+      const propBucket1 = Math.floor(s1.s / 24);
       if (propBucket0 !== propBucket1 || (i === 0 && propBucket0 >= 0)) {
         const seed = hashInt(propBucket0 * 31 + ((track && track.scenerySeed) || 17));
         if (s0.treesL && !(isPitZone && pitSide < 0) && !s0.grandstandL) {
@@ -2432,13 +2680,13 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
 
       // Yas Marina glowing twilight floodlight masts lining both sides of track
-      if (preset.hasFloodlights && Math.floor(s0.s / 42) !== Math.floor(s1.s / 42)) {
+      if (preset.hasFloodlights && Math.floor(s0.s / 48) !== Math.floor(s1.s / 48)) {
         drawFloodlightMast(ctx, cam, s0, -1, fogArr);
         drawFloodlightMast(ctx, cam, s0, 1, fogArr);
       }
 
       // Active Aero Zone trackside vertical LED markers
-      if (s0.activeAeroZone && Math.floor(s0.s / 34) !== Math.floor(s1.s / 34)) {
+      if (s0.activeAeroZone && Math.floor(s0.s / 48) !== Math.floor(s1.s / 48)) {
         drawAeroMarker(ctx, cam, s0, s0.isOvertakeZone, fogArr);
       }
 
@@ -2504,7 +2752,7 @@ function drawRunoffStrip(ctx, cam, s0, s1, side, preset, runoffTarmac, fogArr, b
     }
     // World-locked speckled stone/pebble flecks in near-to-mid field
     if (s0.dist < 85) {
-      const seedBase = hashInt(Math.floor(s0.s / 2.2) * 37 + (side > 0 ? 11 : 5));
+      const seedBase = hashInt(Math.floor(s0.s / 6.0) * 37 + (side > 0 ? 11 : 5));
       const pLight = fogRGB([Math.min(255, gr[0] * 1.18), Math.min(255, gr[1] * 1.16), Math.min(255, gr[2] * 1.12)], fogArr, s0.fog);
       const pDark = fogRGB([gr[0] * 0.58, gr[1] * 0.55, gr[2] * 0.50], fogArr, s0.fog);
       for (let p = 0; p < 3; p++) {
@@ -3260,13 +3508,14 @@ function drawCar3D(ctx, cam, car, info, fogArr, fogDensity, wetness, time, isMir
       }
     }
 
-    // 6. Rounded sloping Engine Cover + Oval Rollhoop Airbox Intake
-    drawCarQuad(ctx, cam, -0.24, 0.56, -0.08, -0.11, 0.93, -0.04, -0.06, 0.58, -1.46, -0.16, 0.44, -1.46, shadeHex(liv.body, 0.84, fogArr, f));
-    drawCarQuad(ctx, cam, 0.24, 0.56, -0.08, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, 0.16, 0.44, -1.46, shadeHex(liv.body, 0.96, fogArr, f));
-    drawCarQuad(ctx, cam, -0.11, 0.93, -0.04, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, -0.06, 0.58, -1.46, shadeHex(liv.body, 1.14, fogArr, f));
+    // 6. Rounded sloping Engine Cover + Oval Rollhoop Airbox Intake (white SF-26 cowl for Ferrari!)
+    const cowlCol = (car.team && car.team.id === 'ferrari') ? '#f3f5f8' : liv.body;
+    drawCarQuad(ctx, cam, -0.24, 0.56, -0.08, -0.11, 0.93, -0.04, -0.06, 0.58, -1.46, -0.16, 0.44, -1.46, shadeHex(cowlCol, 0.86, fogArr, f));
+    drawCarQuad(ctx, cam, 0.24, 0.56, -0.08, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, 0.16, 0.44, -1.46, shadeHex(cowlCol, 0.96, fogArr, f));
+    drawCarQuad(ctx, cam, -0.11, 0.93, -0.04, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, -0.06, 0.58, -1.46, shadeHex(cowlCol, 1.10, fogArr, f));
     // Oval rollhoop fairing
     const rhPt = carPt(cam, 0, 0.85, -0.03, _carPtA);
-    ctx.fillStyle = shadeHex(liv.body, 1.06, fogArr, f);
+    ctx.fillStyle = shadeHex(cowlCol, 1.04, fogArr, f);
     drawEllipseFill(ctx, rhPt.x, rhPt.y, Math.max(1.8, 0.115 * sc), Math.max(1.6, 0.092 * sc));
     if (!info.fromRear) {
       ctx.fillStyle = '#080a0f';
@@ -3940,12 +4189,13 @@ export function createRenderer3D() {
   const carTmpSample = makeEmptySample();
 
   // Pre-allocated pools (avoids per-frame GC allocations!)
-  const mainSlices = ADAPTIVE_STEPS.map(() => makeSlice());
+  const mainSlices = Array.from({ length: 112 }, () => makeSlice());
   const mirrorSlices = MIRROR_STEPS.map(() => makeSlice());
   const visibleCars = [];
   const placedTags = [];
   const prevRollPitch = { pitch: 0, roll: 0 };
   let tunnelBlend = 0;
+  let smoothWetness = -1;
   let internalTime = 0;
   let gravelDustBlend = 0;
   let pitReleaseTimer = 0;
@@ -4005,7 +4255,13 @@ export function createRenderer3D() {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
     internalTime += safeDt;
     const time = (raceState && Number.isFinite(raceState.time)) ? raceState.time : internalTime;
-    const wetness = clamp((raceState && raceState.wetness) || 0, 0, 1);
+    const rawWetness = clamp((raceState && raceState.wetness) || 0, 0, 1);
+    if (smoothWetness < 0 || Math.abs(rawWetness - smoothWetness) > 0.35) {
+      smoothWetness = rawWetness;
+    } else {
+      smoothWetness = lerp(smoothWetness, rawWetness, clamp(safeDt * 0.65, 0.01, 0.08));
+    }
+    const wetness = smoothWetness;
     const rainRate = (raceState && raceState.rainRate) || 0;
     const preset = getSkyPreset(track);
     mainCam.sunAzimuth = (track && typeof track.sunAngle === 'number') ? track.sunAngle : preset.sunAzimuthDefault;
@@ -4016,31 +4272,48 @@ export function createRenderer3D() {
 
     fillCameraBasis(mainCam, track, cameraCar, width, height, refSample, safeDt, prevRollPitch, false, 0);
 
-    // Smooth ambient shift entering/exiting Monaco tunnel
+    // Gentle ambient shift entering/exiting tunnels (avoids abrupt sky/background flashes!)
     const targetTunnel = mainCam.inTunnel ? 1.0 : 0.0;
-    tunnelBlend = lerp(tunnelBlend, targetTunnel, clamp(safeDt * 8, 0.08, 1));
+    tunnelBlend = lerp(tunnelBlend, targetTunnel, clamp(safeDt * 1.8, 0.02, 0.14));
 
-    const fogDensity = lerp(preset.fogDensityDry, preset.fogDensityWet, wetness) * (1 + tunnelBlend * 0.45);
+    const fogDensity = lerp(preset.fogDensityDry, preset.fogDensityWet, wetness) * (1 + tunnelBlend * 0.25);
 
     // 1. Sky, Sun, Clouds, Sea, Distant Mountains
     drawSkyAndHorizon(ctx, mainCam, preset, wetness, time, false, tunnelBlend, 0, 0);
 
     const qPreset = (raceState && raceState.qualityPreset) || null;
-    const maxDraw = qPreset && Number.isFinite(qPreset.maxDrawDistM) ? clamp(qPreset.maxDrawDistM, 260, 560) : MAX_DRAW_DIST;
+    const maxDraw = qPreset && Number.isFinite(qPreset.maxDrawDistM) ? clamp(qPreset.maxDrawDistM, 520, 1080) : MAX_DRAW_DIST;
     const distScale = maxDraw / MAX_DRAW_DIST;
     const maxCarDraw = MAX_CAR_DIST * distScale;
-    const sliceLimit = qPreset?.id === 'LITE'
-      ? Math.max(24, Math.floor(ADAPTIVE_STEPS.length * 0.65))
-      : ADAPTIVE_STEPS.length;
+    const effectiveMaxDraw = qPreset?.id === 'LITE' ? Math.min(maxDraw, 650) : maxDraw;
 
-    // 2. Build Adaptive 3D Track Ribbon Slices (starting at -14m so bottom of CHASE viewport is covered!)
+    // 2. World-Locked Adaptive 3D Track Ribbon Slices (eliminates sliding threshold flicker!)
     const s0 = mainCam.refS;
+    const trackLenW = (track && track.length) || 5000;
     let activeSlices = 0;
-    for (let i = 0; i < sliceLimit; i++) {
-      const dist = ADAPTIVE_STEPS[i];
-      if (dist > maxDraw && activeSlices > 18) break;
-      populateSlice(mainSlices[activeSlices], mainCam, track, s0 + dist, dist, fogDensity, tmpSample);
+    const nearEnd = s0 + (qPreset?.id === 'LITE' ? 36 : 48);
+    const midEnd = s0 + (qPreset?.id === 'LITE' ? 96 : 120);
+    const farEnd = s0 + 264;
+    const ultraEnd = s0 + 504;
+    let rawS = Math.floor((s0 - 18.0) / 3.0) * 3.0;
+    while (activeSlices < mainSlices.length && rawS <= s0 + effectiveMaxDraw) {
+      const dist = rawS - s0;
+      const wrappedS = ((rawS % trackLenW) + trackLenW) % trackLenW;
+      populateSlice(mainSlices[activeSlices], mainCam, track, wrappedS, dist, fogDensity, tmpSample);
       activeSlices++;
+      let step;
+      if (rawS < nearEnd) {
+        step = 3.0;
+      } else if (rawS < midEnd) {
+        step = 6.0;
+      } else if (rawS < farEnd) {
+        step = 12.0;
+      } else if (rawS < ultraEnd) {
+        step = 24.0;
+      } else {
+        step = 48.0;
+      }
+      rawS = Math.ceil((rawS + 0.01) / step) * step;
     }
 
     // 3. Draw Track Ribbon, Pit Apron, Kerbs, Barriers, Pit Wall + Command Booths, Garages, Grandstands, Trees & Tunnel

@@ -32,7 +32,6 @@ import {
   stepRaceDirector,
   pushRadio,
   requestPitStop,
-  triggerQuickPitService,
 } from './rules.js';
 import { createInputController } from './input.js';
 import { createRenderer3D } from './renderer3d.js';
@@ -209,6 +208,7 @@ function initGame() {
     overtakeArmed: false,
   };
   let prevPitState = 'NONE';
+  let prevInPitLane = false;
   let prevAeroState = false;
   let prevOvertakeElig = false;
   let prevLightsCount = -1;
@@ -264,6 +264,7 @@ function initGame() {
     input.setPitLimiter(false);
     pendingAeroToggle = false;
     prevPitState = 'NONE';
+    prevInPitLane = false;
     prevAeroState = false;
     prevOvertakeElig = false;
     prevLightsCount = -1;
@@ -368,7 +369,7 @@ function initGame() {
     }
   }
 
-  function handlePitRequest(compoundOverride, forceQuick = false) {
+  function handlePitRequest(compoundOverride) {
     const car = playerCar();
     if (!car || !raceState || raceState.phase !== 'RACING' || car.dnf) return;
     const targetComp = (compoundOverride && TYRE_COMPOUNDS[compoundOverride])
@@ -377,12 +378,7 @@ function initGame() {
     car.nextPitCompound = targetComp;
     if (car.pitState === 'STOPPING') return;
 
-    const sInfo = sampleTrack(track, car.s);
-    if (forceQuick || car.inPitLane || sInfo?.isPitBox || sInfo?.isPitEntry) {
-      triggerQuickPitService(car, raceState, targetComp);
-    } else {
-      requestPitStop(car, raceState, targetComp);
-    }
+    requestPitStop(car, raceState, targetComp);
   }
 
   const callbacks = {
@@ -425,15 +421,15 @@ function initGame() {
     },
     onPitRequest(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, true);
+      handlePitRequest(compoundId);
     },
     onRequestPit(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, false);
+      handlePitRequest(compoundId);
     },
     onQuickPit(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, true);
+      handlePitRequest(compoundId);
     },
     onResume() {
       audio.unlock();
@@ -658,11 +654,6 @@ function initGame() {
         car.aeroMode = 'AUTO';
         if (aiCtrl.wantPit && !inMenu && !inFinished && raceState.phase === 'RACING' && car.pitState === 'NONE' && !car.dnf) {
           requestPitStop(car, raceState, aiCtrl.pitCompound);
-          const sInfo = sampleTrack(track, car.s);
-          const pastLaunch = (car.totalDistance || 0) > track.length * 0.30;
-          if (pastLaunch && sInfo && (sInfo.isPitEntry || sInfo.isPitBox || car.inPitLane)) {
-            triggerQuickPitService(car, raceState, aiCtrl.pitCompound);
-          }
         }
         controls = {
           throttle: inMenu ? Math.min(0.86, aiCtrl.throttle) : aiCtrl.throttle,
@@ -710,10 +701,16 @@ function initGame() {
       }
       prevOvertakeElig = !!pCar.overtakeEligible;
 
-      if (prevPitState === 'STOPPING' && pCar.pitState !== 'STOPPING') {
+      if (prevPitState === 'STOPPING' && pCar.pitState !== 'STOPPING' && !pCar.inPitLane) {
+        input.setPitLimiter(false);
+        pCar.pitLimiter = false;
+      } else if (pCar.inPitLane && pCar.pitState !== 'STOPPING') {
+        input.setPitLimiter(true);
+      } else if (prevInPitLane && !pCar.inPitLane) {
         input.setPitLimiter(false);
         pCar.pitLimiter = false;
       }
+      prevInPitLane = Boolean(pCar.inPitLane);
       prevPitState = pCar.pitState;
 
       const aeroNow = pCar.aeroOpen > 0.25;

@@ -110,7 +110,9 @@ export const CAR_CONSTANTS = {
   defaultEngineBrake: 3,
   pitSpeedLimitMs: 80 / 3.6, // 80 km/h (22.22 m/s)
   maxSteerAngleRad: 0.33,    // ~19 deg front lock
-  steerWheelMaxDeg: 118,     // visual cockpit steering rotation
+  straightLineStableRad: 0.04, // deadband/stability damping threshold near straight-ahead
+  steerWheelMaxDeg: 118,     // legacy cockpit steering rotation clamp
+  wheelMaxVisualDeg: 180,    // full lock-to-lock 360° visual steering wheel rotation
   gearRatios: [0, 3.05, 2.38, 1.92, 1.58, 1.33, 1.15, 1.01, 0.90], // N, 1..8 (ALL AUTO)
   finalDrive: 4.95,          // tuned so 345 km/h sits at ~11,500 RPM peak power plateau!
   iceMaxRpm: 15000,
@@ -150,9 +152,9 @@ export const SESSION_MODE_ORDER = ['PRACTICE', 'QUALI', 'RACE'];
 
 // Graphics Optimization Presets (keeps cockpit, cars, kerbs, gravel & pit box sharp!)
 export const QUALITY_PRESETS = {
-  LITE:     { id: 'LITE',     label: 'Lite',     dprCap: 1.0,  maxDrawDistM: 340, crowdDetail: false, particleScale: 0.45 },
-  BALANCED: { id: 'BALANCED', label: 'Balanced', dprCap: 1.5,  maxDrawDistM: 430, crowdDetail: true,  particleScale: 0.80 },
-  HIGH:     { id: 'HIGH',     label: 'High',     dprCap: 1.75, maxDrawDistM: 500, crowdDetail: true,  particleScale: 1.00 },
+  LITE:     { id: 'LITE',     label: 'Lite',     dprCap: 1.0,  maxDrawDistM: 760,  crowdDetail: false, particleScale: 0.45 },
+  BALANCED: { id: 'BALANCED', label: 'Balanced', dprCap: 1.5,  maxDrawDistM: 980,  crowdDetail: true,  particleScale: 0.80 },
+  HIGH:     { id: 'HIGH',     label: 'High',     dprCap: 1.75, maxDrawDistM: 1150, crowdDetail: true,  particleScale: 1.00 },
 };
 export const QUALITY_ORDER = ['LITE', 'BALANCED', 'HIGH'];
 
@@ -758,6 +760,125 @@ const TEAM_RELIABILITY_2026 = {
 for (let i = 0; i < TEAMS_2026.length; i++) {
   const team = TEAMS_2026[i];
   if (team.traits) team.traits.reliability = TEAM_RELIABILITY_2026[team.id] ?? 0.90;
+}
+
+// Researched 2026 chassis cornering multipliers, kerb compliance, DHL/F1DataDesktop pit stops & strategy profiles
+const TEAM_PROFILES_2026 = {
+  mercedes: {
+    traits: {
+      cornerHighSpeed: 1.046, cornerMedSpeed: 1.048, cornerLowSpeed: 1.024,
+      kerbHandling: 1.038, tractionMult: 1.015, rotationMult: 1.020, straightLineMult: 1.026,
+      qualyPaceMult: 1.012, racePaceMult: 1.008,
+    },
+    pitStop: { pitStopMedianSec: 2.43, pitStopBestSec: 2.02, pitStopErrorChance: 0.04 },
+    strategy: { bias: 'UNDERCUT', undercutAggression: 0.88, targetWearTrigger: 0.58, fakePitChance: 0.14, startLapFrac: 0.36 },
+  },
+  ferrari: {
+    traits: {
+      cornerHighSpeed: 1.018, cornerMedSpeed: 1.026, cornerLowSpeed: 1.042,
+      kerbHandling: 1.016, tractionMult: 1.044, rotationMult: 1.024, straightLineMult: 0.992,
+      qualyPaceMult: 1.004, racePaceMult: 1.010,
+    },
+    pitStop: { pitStopMedianSec: 2.58, pitStopBestSec: 2.05, pitStopErrorChance: 0.06 },
+    strategy: { bias: 'OVERCUT', undercutAggression: 0.52, targetWearTrigger: 0.69, fakePitChance: 0.16, startLapFrac: 0.52 },
+  },
+  redbull: {
+    traits: {
+      cornerHighSpeed: 1.008, cornerMedSpeed: 1.022, cornerLowSpeed: 1.045,
+      kerbHandling: 0.985, tractionMult: 1.022, rotationMult: 1.042, straightLineMult: 1.028,
+      qualyPaceMult: 1.006, racePaceMult: 1.004,
+    },
+    pitStop: { pitStopMedianSec: 2.82, pitStopBestSec: 2.04, pitStopErrorChance: 0.06 },
+    strategy: { bias: 'UNDERCUT', undercutAggression: 0.92, targetWearTrigger: 0.59, fakePitChance: 0.18, startLapFrac: 0.38 },
+  },
+  mclaren: {
+    traits: {
+      cornerHighSpeed: 1.040, cornerMedSpeed: 1.042, cornerLowSpeed: 1.014,
+      kerbHandling: 1.048, tractionMult: 1.012, rotationMult: 1.018, straightLineMult: 1.032,
+      qualyPaceMult: 1.005, racePaceMult: 1.003,
+    },
+    pitStop: { pitStopMedianSec: 2.95, pitStopBestSec: 2.10, pitStopErrorChance: 0.07 },
+    strategy: { bias: 'UNDERCUT', undercutAggression: 0.78, targetWearTrigger: 0.60, fakePitChance: 0.12, startLapFrac: 0.40 },
+  },
+  racingbulls: {
+    traits: {
+      cornerHighSpeed: 0.998, cornerMedSpeed: 1.004, cornerLowSpeed: 1.008,
+      kerbHandling: 1.006, tractionMult: 1.002, rotationMult: 1.008, straightLineMult: 0.996,
+      qualyPaceMult: 1.000, racePaceMult: 1.002,
+    },
+    pitStop: { pitStopMedianSec: 2.66, pitStopBestSec: 1.91, pitStopErrorChance: 0.07 },
+    strategy: { bias: 'BALANCED', undercutAggression: 0.72, targetWearTrigger: 0.64, fakePitChance: 0.10, startLapFrac: 0.46 },
+  },
+  alpine: {
+    traits: {
+      cornerHighSpeed: 1.002, cornerMedSpeed: 0.996, cornerLowSpeed: 0.984,
+      kerbHandling: 0.986, tractionMult: 0.988, rotationMult: 0.985, straightLineMult: 1.014,
+      qualyPaceMult: 1.009, racePaceMult: 0.996,
+    },
+    pitStop: { pitStopMedianSec: 3.00, pitStopBestSec: 2.24, pitStopErrorChance: 0.09 },
+    strategy: { bias: 'BALANCED', undercutAggression: 0.62, targetWearTrigger: 0.62, fakePitChance: 0.09, startLapFrac: 0.44 },
+  },
+  haas: {
+    traits: {
+      cornerHighSpeed: 0.982, cornerMedSpeed: 0.988, cornerLowSpeed: 0.994,
+      kerbHandling: 0.984, tractionMult: 1.010, rotationMult: 0.990, straightLineMult: 0.998,
+      qualyPaceMult: 0.994, racePaceMult: 1.011,
+    },
+    pitStop: { pitStopMedianSec: 3.54, pitStopBestSec: 2.48, pitStopErrorChance: 0.12 },
+    strategy: { bias: 'OVERCUT', undercutAggression: 0.44, targetWearTrigger: 0.68, fakePitChance: 0.07, startLapFrac: 0.54 },
+  },
+  audi: {
+    traits: {
+      cornerHighSpeed: 0.978, cornerMedSpeed: 0.982, cornerLowSpeed: 0.984,
+      kerbHandling: 0.982, tractionMult: 0.984, rotationMult: 0.982, straightLineMult: 0.978,
+      qualyPaceMult: 0.992, racePaceMult: 0.996,
+    },
+    pitStop: { pitStopMedianSec: 2.74, pitStopBestSec: 2.15, pitStopErrorChance: 0.08 },
+    strategy: { bias: 'BALANCED', undercutAggression: 0.66, targetWearTrigger: 0.66, fakePitChance: 0.08, startLapFrac: 0.48 },
+  },
+  williams: {
+    traits: {
+      cornerHighSpeed: 0.968, cornerMedSpeed: 0.972, cornerLowSpeed: 0.964,
+      kerbHandling: 0.972, tractionMult: 0.974, rotationMult: 0.968, straightLineMult: 1.020,
+      qualyPaceMult: 0.995, racePaceMult: 0.990,
+    },
+    pitStop: { pitStopMedianSec: 3.30, pitStopBestSec: 2.38, pitStopErrorChance: 0.11 },
+    strategy: { bias: 'OVERCUT', undercutAggression: 0.42, targetWearTrigger: 0.67, fakePitChance: 0.06, startLapFrac: 0.55 },
+  },
+  aston: {
+    traits: {
+      cornerHighSpeed: 0.988, cornerMedSpeed: 0.984, cornerLowSpeed: 0.974,
+      kerbHandling: 0.978, tractionMult: 0.968, rotationMult: 0.980, straightLineMult: 0.952,
+      qualyPaceMult: 0.991, racePaceMult: 0.990,
+    },
+    pitStop: { pitStopMedianSec: 3.13, pitStopBestSec: 2.31, pitStopErrorChance: 0.10 },
+    strategy: { bias: 'BALANCED', undercutAggression: 0.56, targetWearTrigger: 0.63, fakePitChance: 0.11, startLapFrac: 0.47 },
+  },
+  cadillac: {
+    traits: {
+      cornerHighSpeed: 0.946, cornerMedSpeed: 0.952, cornerLowSpeed: 0.956,
+      kerbHandling: 0.958, tractionMult: 0.966, rotationMult: 0.956, straightLineMult: 0.982,
+      qualyPaceMult: 0.986, racePaceMult: 0.988,
+    },
+    pitStop: { pitStopMedianSec: 3.80, pitStopBestSec: 2.72, pitStopErrorChance: 0.14 },
+    strategy: { bias: 'OVERCUT', undercutAggression: 0.35, targetWearTrigger: 0.72, fakePitChance: 0.05, startLapFrac: 0.58 },
+  },
+};
+
+for (let i = 0; i < TEAMS_2026.length; i++) {
+  const team = TEAMS_2026[i];
+  const prof = TEAM_PROFILES_2026[team.id];
+  if (!prof) continue;
+  if (team.traits) {
+    Object.assign(team.traits, prof.traits, prof.pitStop);
+  }
+  team.pitStop = {
+    medianSec: prof.pitStop.pitStopMedianSec,
+    bestSec: prof.pitStop.pitStopBestSec,
+    errorChance: prof.pitStop.pitStopErrorChance,
+    ...prof.pitStop,
+  };
+  team.strategy = { ...prof.strategy };
 }
 
 export const DIFFICULTY_PRESETS = {

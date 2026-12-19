@@ -2407,9 +2407,9 @@ const SESSION_MODE_ORDER = ['PRACTICE', 'QUALI', 'RACE'];
 
 // Graphics Optimization Presets (keeps cockpit, cars, kerbs, gravel & pit box sharp!)
 const QUALITY_PRESETS = {
-  LITE:     { id: 'LITE',     label: 'Lite',     dprCap: 1.0,  maxDrawDistM: 340, crowdDetail: false, particleScale: 0.45 },
-  BALANCED: { id: 'BALANCED', label: 'Balanced', dprCap: 1.5,  maxDrawDistM: 430, crowdDetail: true,  particleScale: 0.80 },
-  HIGH:     { id: 'HIGH',     label: 'High',     dprCap: 1.75, maxDrawDistM: 500, crowdDetail: true,  particleScale: 1.00 },
+  LITE:     { id: 'LITE',     label: 'Lite',     dprCap: 1.0,  maxDrawDistM: 650,  crowdDetail: false, particleScale: 0.45 },
+  BALANCED: { id: 'BALANCED', label: 'Balanced', dprCap: 1.5,  maxDrawDistM: 920,  crowdDetail: true,  particleScale: 0.80 },
+  HIGH:     { id: 'HIGH',     label: 'High',     dprCap: 1.75, maxDrawDistM: 1080, crowdDetail: true,  particleScale: 1.00 },
 };
 const QUALITY_ORDER = ['LITE', 'BALANCED', 'HIGH'];
 
@@ -7383,11 +7383,14 @@ function stepCarPhysics(car, dt, track, regSpec, allCars, wetness = 0, controls 
 
     car.elevation = safeNum(sample.y, car.elevation);
 
-    // Pit limiter enforcement (manual toggle, pit lane, or pit box approach while box requested).
+    // Pit limiter enforcement (manual toggle or physically inside the pit lane).
+    const pitSideSign = String(track?.pitLane?.side || 'RIGHT').toUpperCase() === 'LEFT' ? -1 : 1;
     const inPitSpan = Boolean(sample.isPitEntry || sample.isPitBox || sample.isPitExit);
-    if (car.pitRequested && (sample.isPitEntry || sample.isPitBox)) {
+    if (car.inPitLane) {
       car.pitLimiter = true;
-    } else if (!car.inPitLane && !inPitSpan && !ctrl.pitLimiter) {
+    } else if (!inPitSpan && !ctrl.pitLimiter) {
+      car.pitLimiter = false;
+    } else if (!ctrl.pitLimiter && !car.inPitLane) {
       car.pitLimiter = false;
     }
     const limiterOn = car.pitLimiter || car.inPitLane;
@@ -7773,6 +7776,14 @@ function stepCarPhysics(car, dt, track, regSpec, allCars, wetness = 0, controls 
     car.d += vLat * subDt;
     car.yawErr = wrapAngle(car.yawErr + (car.yawRate - k * dsDt) * subDt);
 
+    // Gentle optional pit-entry lane pull when armed and already moving to pit side
+    if (!inLights && !car.dnf && car.pitState !== 'STOPPING' && car.pitRequested && sample.isPitEntry && !car.inPitLane) {
+      if (pitSideSign * car.d > halfRoad * 0.15) {
+        const pullTarget = pitSideSign * (halfRoad + 3.2);
+        car.d += (pullTarget - car.d) * Math.min(1, subDt * 2.2);
+      }
+    }
+
     if (ds > 0) {
       accumDistM += ds;
     }
@@ -7780,9 +7791,28 @@ function stepCarPhysics(car, dt, track, regSpec, allCars, wetness = 0, controls 
     // Barrier bounce/slide physics + glancing deflection torque + clearance nudge (> 8 m/s damage).
     let wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
     let wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
-    if (car.inPitLane && (sample.isPitEntry || sample.isPitBox || sample.isPitExit)) {
+    const pitSpanOpen = Boolean(sample.isPitEntry || sample.isPitBox || sample.isPitExit);
+    if (sample.isPitBox) {
+      // Solid concrete dividing wall between live track and pit lane!
+      if (car.inPitLane) {
+        const pitOuter = halfRoad + 10.2;
+        const innerPitWall = halfRoad + 1.85;
+        if (pitSideSign < 0) {
+          wallLeft = Math.min(wallLeft, -pitOuter);
+          wallRight = Math.min(wallRight, -innerPitWall);
+        } else {
+          wallRight = Math.max(wallRight, pitOuter);
+          wallLeft = Math.max(wallLeft, innerPitWall);
+        }
+      } else {
+        // Live track cars CANNOT cross sideways through the concrete pit wall into the pit boxes!
+        const liveSideWall = halfRoad + 1.32;
+        if (pitSideSign < 0) wallLeft = Math.max(wallLeft, -liveSideWall);
+        else wallRight = Math.min(wallRight, liveSideWall);
+      }
+    } else if ((car.inPitLane || (car.pitRequested && sample.isPitEntry)) && pitSpanOpen) {
       const pitOuter = halfRoad + 10.2;
-      if (car.d < 0) wallLeft = Math.min(wallLeft, -pitOuter);
+      if (pitSideSign < 0) wallLeft = Math.min(wallLeft, -pitOuter);
       else wallRight = Math.max(wallRight, pitOuter);
     }
     const minD = wallLeft + halfCarW;
@@ -8015,7 +8045,7 @@ function stepCarPhysics(car, dt, track, regSpec, allCars, wetness = 0, controls 
   car.sprayLevel += (targetSpray - car.sprayLevel) * (1 - Math.exp(-10 * totalDt));
 }
 
-function clampCarToWalls(car, sample) {
+function clampCarToWalls(car, sample, pitSideSign = 0) {
   if (!sample) return;
   const halfCarW = CAR_CONSTANTS.widthM * 0.5;
   const halfRoad = Math.max(3.5, safeNum(sample.roadWidth, 12) * 0.5);
@@ -8025,9 +8055,26 @@ function clampCarToWalls(car, sample) {
   const runoffR = Math.max(0.5, safeNum(sample.runoffRight, 4.0));
   let wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
   let wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
-  if (car.inPitLane && (sample.isPitEntry || sample.isPitBox || sample.isPitExit)) {
+  const ps = pitSideSign !== 0 ? pitSideSign : (car.d < 0 ? -1 : 1);
+  if (sample.isPitBox) {
+    if (car.inPitLane) {
+      const pitOuter = halfRoad + 10.2;
+      const innerPitWall = halfRoad + 1.85;
+      if (ps < 0) {
+        wallLeft = Math.min(wallLeft, -pitOuter);
+        wallRight = Math.min(wallRight, -innerPitWall);
+      } else {
+        wallRight = Math.max(wallRight, pitOuter);
+        wallLeft = Math.max(wallLeft, innerPitWall);
+      }
+    } else {
+      const liveSideWall = halfRoad + 1.32;
+      if (ps < 0) wallLeft = Math.max(wallLeft, -liveSideWall);
+      else wallRight = Math.min(wallRight, liveSideWall);
+    }
+  } else if ((car.inPitLane || (car.pitRequested && sample.isPitEntry)) && (sample.isPitEntry || sample.isPitBox || sample.isPitExit)) {
     const pitOuter = halfRoad + 10.2;
-    if (car.d < 0) wallLeft = Math.min(wallLeft, -pitOuter);
+    if (ps < 0) wallLeft = Math.min(wallLeft, -pitOuter);
     else wallRight = Math.max(wallRight, pitOuter);
   }
   car.d = clamp(car.d, wallLeft + halfCarW, wallRight - halfCarW);
@@ -8546,10 +8593,11 @@ function createAIProfile(team, driver, difficultyPreset, index = 0) {
   profile.aggressionSeed = clamp(aggression + (r1 - 0.5) * 0.14, 0.25, 0.99);
   profile.cornerBrakeBias = clamp(1.0 + (skill - 0.99) * 1.4 + (r2 - 0.5) * 0.06, 0.93, 1.06);
 
-  // Elite drivers react slightly sharper, still strictly inside [0.12s, 0.38s]
-  const skillQuickBonus = clamp((skill - 0.975) * 2.2, 0, 0.08);
-  profile.reactionDelay = clamp(0.12 + r3 * 0.26 - skillQuickBonus * 0.45, 0.12, 0.38);
-  profile.launchMod = clamp(0.84 + r4 * 0.14 + (skill - 0.99) * 0.5, 0.80, 0.99);
+  // Realistic human reaction spread across grid [0.18s, 0.52s], slight stagger by row index
+  const skillQuickBonus = clamp((skill - 0.975) * 1.8, 0, 0.06);
+  const gridRowJitter = Math.min(0.08, (index % 8) * 0.011);
+  profile.reactionDelay = clamp(0.18 + r3 * 0.28 + gridRowJitter - skillQuickBonus * 0.45, 0.18, 0.54);
+  profile.launchMod = clamp(0.76 + r4 * 0.16 + (skill - 0.99) * 0.4, 0.72, 0.94);
   profile.errorCooldown = 3.0 + r5 * 8.0;
   // Combine driver index stratum + jitter so 21 bots distribute organically across the pit window
   profile.pitWindowFrac = clamp(((index % 7) + 0.15 + r6 * 0.70) / 7.0, 0, 0.999);
@@ -8847,10 +8895,23 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
         };
       }
     } else if (speed < 3.5 && ai.startTimer > ai.reactionDelay + 0.4) {
-      ai.stuckTimer = Math.min(20, fin(ai.stuckTimer, 0) + stepDt);
+      // Do NOT trigger grid-jam reverse if simply politely stopped behind another car right ahead!
+      let blockedDirectlyAheadByCar = false;
+      if (Array.isArray(allCars)) {
+        for (let bi = 0; bi < allCars.length; bi++) {
+          const o = allCars[bi];
+          if (!o || o === car || o.dnf || o.pitState === 'STOPPING' || Boolean(o.inPitLane) !== inPitLane) continue;
+          const ga = getGapDistance(track, fin(o.s, 0), fin(car.s, 0));
+          if (ga > 0.2 && ga < 9.5 && Math.abs(fin(o.d, 0) - d) < 2.6) {
+            blockedDirectlyAheadByCar = true;
+            break;
+          }
+        }
+      }
+      ai.stuckTimer = blockedDirectlyAheadByCar ? 0 : Math.min(20, fin(ai.stuckTimer, 0) + stepDt);
       const nearWall = Boolean(car.hitWall) || Math.abs(d) > Math.max(1.8, halfW - 0.5);
       const nosePinned = nearWall && Math.abs(yawErr) > 0.72 && speed < 4.0;
-      const deeplyStalled = ai.stuckTimer > 1.8 && speed < 2.2;
+      const deeplyStalled = !blockedDirectlyAheadByCar && ai.stuckTimer > 1.8 && speed < 2.2;
       if ((nosePinned || deeplyStalled) && fin(ai.reverseCooldown, 0) <= 0) {
         ai.reverseTimer = 0.65 + (ai.index % 4) * 0.08; // 0.65..0.89s un-pin maneuver
         ai.reverseWallSide = Math.abs(d) > 0.8 ? (d >= 0 ? 1 : -1) : (yawErr >= 0 ? 1 : -1);
@@ -9013,19 +9074,41 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     }
   }
 
-  // Pit lane speed limiter (inPitLane already declared above for stuck detection)
+  // Pit lane entry approach & speed limiter (real physical drive-in!)
+  const pitSideSign = String(track.pitLane?.side || '').toUpperCase() === 'LEFT' ? -1 : 1;
+  const pitLimitMs = fin(track?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
+  const aheadPitEntrySample = safeSample(track, s + 95, currSample);
+  const wantBoxNow = Boolean(ai.pitRequestedLatch || car.pitRequested);
+  const enteringPitLane = !inPitLane && wantBoxNow && Boolean(currSample.isPitEntry);
+  const approachingPitEntry = !inPitLane && wantBoxNow && !currSample.isPitEntry && Boolean(aheadPitEntrySample.isPitEntry);
+
   let pitLimiter = false;
   if (inPitLane) {
     pitLimiter = true;
-    const pitLimitMs = fin(track?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
     const pitTarget = pitLimitMs - 0.5;
     if (pitTarget < targetSpeed) targetSpeed = pitTarget;
+  } else if (enteringPitLane) {
+    const pitTarget = pitLimitMs - 0.8;
+    if (pitTarget < targetSpeed) targetSpeed = pitTarget;
+  } else if (approachingPitEntry) {
+    const approachTarget = Math.max(pitLimitMs + 2.0, pitLimitMs * 1.18);
+    if (approachTarget < targetSpeed) targetSpeed = approachTarget;
+  }
+
+  // Opening-sector / starting-procedure cautious pace ramp (AI is NOT full-send immediately!)
+  const currentLapEarly = Math.max(1, fin(car.lap, 1));
+  const inStartProcedure = !inPitLane && phase === 'RACING' && (ai.startTimer < 14.0 || (currentLapEarly <= 1 && fin(car.totalDistance, 0) < 420));
+  if (inStartProcedure) {
+    const rampProg = clamp(ai.startTimer / 12.0, 0, 1);
+    const cornerCaution = (maxAbsCurvNear > 0.012 || distToHardBrake < 55) ? 0.91 + 0.09 * rampProg : 0.96 + 0.04 * rampProg;
+    targetSpeed *= cornerCaution;
   }
 
   // Occasional small human-like consistency mistakes (scaled by difficulty mistakeRate)
   if (
     !inPitLane &&
-    ai.startTimer > 4.0 &&
+    !enteringPitLane &&
+    ai.startTimer > 8.0 &&
     ai.errorTimer <= 0 &&
     ai.errorCooldown <= 0 &&
     maxAbsCurvNear > 0.012 &&
@@ -9050,9 +9133,16 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
   let baseLine = 0;
   if (inPitLane) {
-    const pitSideSign = String(track.pitLane?.side || '').toUpperCase() === 'LEFT' ? -1 : 1;
-    const rawPitOffset = track.pitLane?.offsetD;
-    baseLine = Number.isFinite(rawPitOffset) ? Math.abs(rawPitOffset) * pitSideSign : d;
+    // Stay in Fast Lane on entry/exit, move into Working Lane inside pit box!
+    if (currSample.isPitBox && wantBoxNow) {
+      baseLine = pitSideSign * (halfW + 7.2);
+    } else {
+      baseLine = pitSideSign * (halfW + 3.6);
+    }
+  } else if (enteringPitLane) {
+    baseLine = pitSideSign * (halfW + 3.8);
+  } else if (approachingPitEntry) {
+    baseLine = pitSideSign * Math.max(1.2, halfW - 1.3);
   } else {
     // Weighted blend: outside before turn-in, inside apex (+sign(k)), wide on exit (-sign(kBehind))
     const apexWeight = clamp((Math.abs(k0) * 0.58 + Math.abs(k15) * 0.42) / 0.011, 0, 1);
@@ -9074,21 +9164,28 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
       baseLine = clamp(baseLine + ai.errorOffset, -halfW + 0.9, halfW - 0.9);
     }
 
-    // Hold launch grid lane briefly off the line to prevent diagonal T0 pileups
+    // Hold launch grid lane briefly off the line ONLY if clear ahead (avoids diagonal pileups while still dodging stalled cars!)
     if (ai.startLaneInitialized && ai.startTimer < ai.reactionDelay + 1.0) {
       const releaseBlend = clamp((ai.startTimer - ai.reactionDelay - 0.25) / 0.75, 0, 1);
       baseLine = ai.startLaneLock + (baseLine - ai.startLaneLock) * releaseBlend;
     }
   }
 
-  // === 4. Wheel-to-Wheel Racecraft (-12m .. +45m) ===
-  const currentLapEarly = Math.max(1, fin(car.lap, 1));
-  const onLap1Launch = !inPitLane && currentLapEarly <= 1 && fin(car.totalDistance, 0) < 250;
+  // === 4. Wheel-to-Wheel Racecraft & Start-Procedure Collision Avoidance (-12m .. +48m) ===
+  const onLap1Launch = inStartProcedure;
+  const threatLaneHalfW = inStartProcedure ? 2.85 : 2.35;
+  const maxPassOff = Math.max(maxLineOffset, halfW - 1.15);
 
   let closestAheadGap = 999;
   let closestAheadD = 0;
   let closestAheadSpeed = speed;
   let closestAheadWidthBlocked = false;
+
+  // Dedicated path-threat tracker so a distant side car never hides a stalled/slow player directly in front!
+  let threatAheadGap = 999;
+  let threatAheadD = 0;
+  let threatAheadSpeed = speed;
+  let threatAheadIsPlayer = false;
 
   let closestBehindGap = 999;
   let closestBehindD = 0;
@@ -9096,6 +9193,10 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
   let sideLeftBlocked = false;
   let sideRightBlocked = false;
+  let avoidLeftBlocked = false;
+  let avoidRightBlocked = false;
+  let nearestSideLeftD = -99;
+  let nearestSideRightD = 99;
 
   if (Array.isArray(allCars) && allCars.length > 1) {
     for (let i = 0; i < allCars.length; i++) {
@@ -9109,19 +9210,42 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
       const gapAhead = getGapDistance(track, otherS, s);
       const gapBehind = getGapDistance(track, s, otherS);
+      const latDiff = otherD - d;
 
-      // Alongside clearance check (car length ~5.45m -> 6.4m buffer)
-      if (gapAhead <= 6.4 || gapBehind <= 6.4) {
-        const latDiff = otherD - d;
-        if (latDiff < -0.35 && latDiff > -4.6) sideLeftBlocked = true;
-        if (latDiff > 0.35 && latDiff < 4.6) sideRightBlocked = true;
+      // Alongside clearance check (car length ~5.45m -> 7.2m buffer during start procedure)
+      const sideBuf = inStartProcedure ? 7.2 : 6.4;
+      if (gapAhead <= sideBuf || gapBehind <= sideBuf) {
+        if (latDiff < -0.35 && latDiff > -4.8) {
+          sideLeftBlocked = true;
+          if (otherD > nearestSideLeftD) nearestSideLeftD = otherD;
+        }
+        if (latDiff > 0.35 && latDiff < 4.8) {
+          sideRightBlocked = true;
+          if (otherD < nearestSideRightD) nearestSideRightD = otherD;
+        }
       }
 
-      if (gapAhead > 0.2 && gapAhead <= 45 && gapAhead < closestAheadGap) {
+      // Extended lane-availability check ignores fast cars pulling away so bots use the open wide lane
+      const otherMovingAway = gapAhead > 2.0 && otherSpeed > speed + 3.0 && otherSpeed > 7.0;
+      if (!otherMovingAway && (gapAhead <= 20.0 || gapBehind <= 8.0)) {
+        if (latDiff < -1.1 && latDiff > -5.2) avoidLeftBlocked = true;
+        if (latDiff > 1.1 && latDiff < 5.2) avoidRightBlocked = true;
+      }
+
+      if (gapAhead > 0.2 && gapAhead <= 48 && gapAhead < closestAheadGap) {
         closestAheadGap = gapAhead;
         closestAheadD = otherD;
         closestAheadSpeed = otherSpeed;
-        closestAheadWidthBlocked = Math.abs(otherD - d) < (onLap1Launch ? 2.55 : 2.25);
+        closestAheadWidthBlocked = Math.abs(latDiff) < threatLaneHalfW;
+      }
+
+      // Direct-path threat (slightly wider margin around player/stalled cars during start procedure)
+      const effHalfW = threatLaneHalfW + (other.isPlayer && inStartProcedure ? 0.35 : 0);
+      if (gapAhead > 0.2 && gapAhead <= 40 && Math.abs(latDiff) < effHalfW && gapAhead < threatAheadGap) {
+        threatAheadGap = gapAhead;
+        threatAheadD = otherD;
+        threatAheadSpeed = otherSpeed;
+        threatAheadIsPlayer = Boolean(other.isPlayer);
       }
 
       if (gapBehind > 0.2 && gapBehind <= 42 && gapBehind < closestBehindGap) {
@@ -9132,12 +9256,18 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     }
   }
 
+  // Fallback to closestAhead if no direct-path threat was found
+  const activeAheadGap = threatAheadGap < 999 ? threatAheadGap : closestAheadGap;
+  const activeAheadD = threatAheadGap < 999 ? threatAheadD : closestAheadD;
+  const activeAheadSpeed = threatAheadGap < 999 ? threatAheadSpeed : closestAheadSpeed;
+  const activeAheadBlocked = threatAheadGap < 999 ? true : closestAheadWidthBlocked;
+
   let tacticalLane = baseLine;
   let blueFlagLift = 1.0;
   let antiRamBrake = 0;
   let antiRamThrottleCap = 1.0;
 
-  if (!inPitLane) {
+  if (!inPitLane && !enteringPitLane) {
     if (inStuckRecovery || surface === 'GRAVEL' || (surface === 'GRASS' && Math.abs(d) > halfW + 0.4)) {
       // Steer smoothly back toward track center d = 0 during stuck, gravel, or deep grass recovery.
       tacticalLane = 0;
@@ -9163,50 +9293,63 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
           blueFlagLift = 0.86;
         }
       }
-    } else if (
-      ai.startTimer > ai.reactionDelay + (onLap1Launch ? 0.22 : 0.5)
-    ) {
-      // Attack / overtake slower cars ahead cleanly (tighter fan-out dodge on Lap 1 launch)
-      const closingSpeed = speed - closestAheadSpeed;
-      const launchBlockedAhead =
-        onLap1Launch &&
-        closestAheadGap < 20 &&
-        closestAheadWidthBlocked &&
-        (closingSpeed > 0.5 || closestAheadGap < 12);
+    } else {
+      // Immediate evasive action around slow/stalled/player cars ahead (zero dead-zone when path is blocked!)
+      const closingSpeed = speed - activeAheadSpeed;
+      const slowHazardAhead =
+        activeAheadBlocked &&
+        activeAheadGap < (inStartProcedure ? 30 : 24) &&
+        (closingSpeed > 0.3 || activeAheadSpeed < speed * 0.72 || activeAheadGap < 14);
       const inExtremeHairpin = maxAbsCurvNear >= 0.042 && !onLap1Launch;
-      const shouldAttemptPass =
+      const canRaceOvertake =
+        ai.startTimer > ai.reactionDelay + (onLap1Launch ? 0.08 : 0.45) &&
         !inExtremeHairpin &&
-        (launchBlockedAhead ||
-          (closestAheadGap < 42 &&
-            (closingSpeed > 0.8 || closestAheadGap < 18 || targetSpeed > closestAheadSpeed + 2.0) &&
-            (Math.abs(k15) < 0.018 || closestAheadGap < 16)));
+        !approachingPitEntry;
+      const shouldAttemptPass =
+        (slowHazardAhead && !approachingPitEntry) ||
+        (canRaceOvertake &&
+          (activeAheadGap < 42 &&
+            (closingSpeed > 0.8 || activeAheadGap < 18 || targetSpeed > activeAheadSpeed + 2.0) &&
+            (Math.abs(k15) < 0.018 || activeAheadGap < 16)));
 
       if (shouldAttemptPass && ai.overtakeCooldown <= 0) {
-        const spaceLeft = closestAheadD - -maxLineOffset;
-        const spaceRight = maxLineOffset - closestAheadD;
+        const spaceLeft = activeAheadD - (-maxPassOff);
+        const spaceRight = maxPassOff - activeAheadD;
         let pickSide = ai.overtakeSide;
 
-        // Pick or re-evaluate side with hysteresis so cars never weave wildly
-        if (pickSide === 0 || ai.laneTimer <= 0 || (pickSide < 0 && sideLeftBlocked) || (pickSide > 0 && sideRightBlocked)) {
-          if (sideLeftBlocked && !sideRightBlocked) pickSide = 1;
-          else if (sideRightBlocked && !sideLeftBlocked) pickSide = -1;
-          else if (spaceLeft > spaceRight + 0.6) pickSide = -1;
-          else if (spaceRight > spaceLeft + 0.6) pickSide = 1;
-          else pickSide = d < closestAheadD ? -1 : 1;
+        const leftFree = !sideLeftBlocked && !avoidLeftBlocked && spaceLeft > 2.35;
+        const rightFree = !sideRightBlocked && !avoidRightBlocked && spaceRight > 2.35;
+
+        // Pick or re-evaluate open lane checking ALL nearby cars & total track width!
+        if (
+          pickSide === 0 ||
+          ai.laneTimer <= 0 ||
+          (pickSide < 0 && (!leftFree || sideLeftBlocked)) ||
+          (pickSide > 0 && (!rightFree || sideRightBlocked))
+        ) {
+          if (leftFree && !rightFree) pickSide = -1;
+          else if (rightFree && !leftFree) pickSide = 1;
+          else if (spaceLeft > spaceRight + 1.0 && spaceLeft > 2.35 && !sideLeftBlocked) pickSide = -1;
+          else if (spaceRight > spaceLeft + 1.0 && spaceRight > 2.35 && !sideRightBlocked) pickSide = 1;
+          else if (sideLeftBlocked && !sideRightBlocked && spaceRight > 2.2) pickSide = 1;
+          else if (sideRightBlocked && !sideLeftBlocked && spaceLeft > 2.2) pickSide = -1;
+          else pickSide = spaceLeft >= spaceRight ? -1 : 1;
 
           ai.overtakeSide = pickSide;
-          ai.laneTimer = onLap1Launch ? 0.65 : 1.15;
+          ai.laneTimer = slowHazardAhead ? 0.55 : (onLap1Launch ? 0.70 : 1.15);
         }
 
-        const minSep = CAR_CONSTANTS.widthM + (onLap1Launch ? 1.05 : 1.45); // tighter Lap 1 fan-out
-        const desiredPassD = closestAheadD + pickSide * minSep;
-        tacticalLane = clamp(desiredPassD, -maxLineOffset, maxLineOffset);
+        const minSep = CAR_CONSTANTS.widthM + (inStartProcedure ? 1.65 : 1.45) + (threatAheadIsPlayer ? 0.30 : 0);
+        const desiredPassD = activeAheadD + pickSide * minSep;
+        tacticalLane = clamp(desiredPassD, -maxPassOff, maxPassOff);
         ai.defendSide = 0;
       } else {
-        if (closestAheadGap > 45) ai.overtakeSide = 0;
+        if (activeAheadGap > 45) ai.overtakeSide = 0;
 
-        // One-move defense against car attacking closely behind (<= 18m)
+        // Avoid aggressive defense during the opening starting procedure; defend only once race settles!
         const shouldDefend =
+          !inStartProcedure &&
+          !approachingPitEntry &&
           closestBehindGap <= 18 &&
           (closestBehindFast || closestBehindGap <= 12) &&
           ai.aggressionSeed > 0.42 &&
@@ -9214,7 +9357,6 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
         if (shouldDefend) {
           if (ai.defendTimer <= 0 || ai.defendSide === 0) {
-            // Defend inside line of upcoming turn, or mirror opposite if attacker already pulled wide
             const kUp = Math.abs(k35) > 0.004 ? k35 : k65;
             if (Math.abs(kUp) > 0.004) {
               ai.defendSide = kUp > 0 ? 1 : -1;
@@ -9233,26 +9375,57 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
         }
       }
 
-      // Prevent rear-ending if stuck directly behind slower car
-      if (closestAheadGap < 11.5 && closestAheadWidthBlocked && closingSpeed > 1.2) {
-        antiRamThrottleCap = 0.0;
-        antiRamBrake = clamp((closingSpeed - 0.8) / 8.0 + (11.5 - closestAheadGap) * 0.06, 0, 0.88);
-      } else if (closestAheadGap < 18.0 && closestAheadWidthBlocked && closingSpeed > 3.5) {
-        antiRamThrottleCap = 0.30;
-        antiRamBrake = clamp((closingSpeed - 3.0) / 14.0, 0, 0.45);
+      // Proactive Time-To-Collision anti-ram lift & brake — hold ZERO throttle while laterally overlapping a stopped/slow car ahead!
+      if (activeAheadBlocked && activeAheadGap < 28) {
+        const latGap = Math.abs(activeAheadD - d);
+        const netGap = Math.max(0.2, activeAheadGap - 5.4);
+        const ttc = closingSpeed > 0.25 ? netGap / closingSpeed : 99;
+        const tightFollow = inStartProcedure ? 12.5 : 9.5;
+        if (activeAheadGap < 10.5 && latGap < 2.25) {
+          // Do NOT accelerate past while nose still overlaps the stalled/slow car's rear!
+          antiRamThrottleCap = 0.0;
+          antiRamBrake = clamp(Math.max(0.28, (10.5 - activeAheadGap) * 0.14), 0.25, 0.96);
+        } else if (ttc < 1.9 || (activeAheadGap < tightFollow && closingSpeed > 0.15) || activeAheadGap < 7.8) {
+          antiRamThrottleCap = 0.0;
+          const distTerm = clamp((tightFollow - activeAheadGap) * 0.08, 0, 0.75);
+          const ttcTerm = ttc < 2.5 ? clamp((2.5 - ttc) * 0.42, 0, 0.85) : 0;
+          antiRamBrake = clamp(Math.max(distTerm, ttcTerm, closingSpeed > 1.2 ? (closingSpeed - 0.5) / 8.5 : 0), 0.10, 0.94);
+        } else if (ttc < 3.4 || (activeAheadGap < (inStartProcedure ? 18.0 : 14.5) && closingSpeed > 0.5)) {
+          antiRamThrottleCap = inStartProcedure ? 0.18 : 0.30;
+          antiRamBrake = clamp((closingSpeed - 0.5) / 14.0 + (inStartProcedure && activeAheadGap < 14 ? 0.18 : 0), 0, 0.45);
+        }
       }
     }
 
-    // Never steer into a car directly alongside
-    if (sideLeftBlocked && tacticalLane < d - 0.2) tacticalLane = Math.max(tacticalLane, d + 0.1);
-    if (sideRightBlocked && tacticalLane > d + 0.2) tacticalLane = Math.min(tacticalLane, d - 0.1);
+    // Never steer into a car directly alongside — and gently hold extra room side-by-side!
+    const roomBuf = inStartProcedure ? 2.85 : 2.45;
+    if (sideLeftBlocked) {
+      const safeRightOfLeft = nearestSideLeftD + roomBuf;
+      if (tacticalLane < safeRightOfLeft && (!sideRightBlocked || safeRightOfLeft < nearestSideRightD - 2.2)) {
+        tacticalLane = Math.max(tacticalLane, safeRightOfLeft);
+      } else if (tacticalLane < d - 0.15) {
+        tacticalLane = d + 0.05;
+      }
+    }
+    if (sideRightBlocked) {
+      const safeLeftOfRight = nearestSideRightD - roomBuf;
+      if (tacticalLane > safeLeftOfRight && (!sideLeftBlocked || safeLeftOfRight > nearestSideLeftD + 2.2)) {
+        tacticalLane = Math.min(tacticalLane, safeLeftOfRight);
+      } else if (tacticalLane > d + 0.15) {
+        tacticalLane = d - 0.05;
+      }
+    }
 
-    // Keep safely inside track margins
-    tacticalLane = clamp(tacticalLane, -halfW + 1.35, halfW - 1.35);
+    // Keep safely inside track margins (except when actually entering pit lane!)
+    if (!approachingPitEntry) {
+      tacticalLane = clamp(tacticalLane, -halfW + 1.35, halfW - 1.35);
+    } else {
+      tacticalLane = clamp(tacticalLane, -halfW + 0.9, halfW - 0.9);
+    }
   }
 
   ai.targetLane = tacticalLane;
-  const laneRate = car.blueFlag ? 4.5 : (onLap1Launch ? 7.5 : (4.8 + ai.racecraftIQ * 1.4));
+  const laneRate = car.blueFlag ? 4.5 : (inPitLane || enteringPitLane ? 6.5 : (inStartProcedure ? 6.8 : (4.8 + ai.racecraftIQ * 1.4)));
   const laneAlpha = 1.0 - Math.exp(-stepDt * laneRate);
   ai.smoothedTargetLane += (tacticalLane - ai.smoothedTargetLane) * laneAlpha;
 
@@ -9338,12 +9511,13 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     rawThrottle *= clamp(1.0 - (Math.abs(slipAngle) - 0.16) * 2.2, 0.35, 1.0);
   }
 
-  // Subtle staggered race-start launch modulation
-  if (ai.startTimer >= ai.reactionDelay && ai.startTimer < ai.reactionDelay + 1.65) {
-    const launchProgress = clamp((ai.startTimer - ai.reactionDelay) / 1.65, 0, 1);
-    const wetLaunchScale = clamp(1.0 - wetness * 0.28, 0.68, 1.0);
-    const lowStartScale = car.lowPowerStart ? 0.85 : 1.0;
-    const launchCap = clamp((ai.launchMod * 0.72 + launchProgress * 0.36) * wetLaunchScale * lowStartScale, 0.45, 1.0);
+  // Human-like staggered race-start launch modulation over 2.6s (not full rocket-launch!)
+  if (ai.startTimer >= ai.reactionDelay && ai.startTimer < ai.reactionDelay + 2.6) {
+    const launchProgress = clamp((ai.startTimer - ai.reactionDelay) / 2.6, 0, 1);
+    const wetLaunchScale = clamp(1.0 - wetness * 0.30, 0.66, 1.0);
+    const lowStartScale = car.lowPowerStart ? 0.82 : 1.0;
+    const smoothCurve = launchProgress * launchProgress * (3 - 2 * launchProgress);
+    const launchCap = clamp((ai.launchMod * 0.56 + smoothCurve * 0.44) * wetLaunchScale * lowStartScale, 0.38, 1.0);
     rawThrottle = Math.min(rawThrottle, launchCap);
   }
 
@@ -9432,7 +9606,8 @@ function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     battMJ > 0.7 &&
     boostTrigger &&
     wetBoostOk &&
-    ai.startTimer > ai.reactionDelay + 1.8
+    ai.startTimer > ai.reactionDelay + 6.5 &&
+    !inStartProcedure
   ) {
     ai.boostActive = true;
   }
@@ -11003,6 +11178,11 @@ function stepRaceDirector(raceState, cars, track, regSpec, dt) {
     const sample = activeTrack ? sampleTrack(activeTrack, currS) : null;
     const inPitBoxNow = !!(sample && sample.isPitBox);
     const inPitSpanNow = !!(sample && (sample.isPitEntry || sample.isPitBox || sample.isPitExit));
+    const pitSideSign = String(activeTrack?.pitLane?.side || 'RIGHT').toUpperCase() === 'LEFT' ? -1 : 1;
+    const halfTrackW = sample ? Math.max(4.0, finiteOr(sample.roadWidth, 12) * 0.5) : 6.0;
+    const pitSideDist = pitSideSign * finiteOr(car.d, 0);
+    const pitLimitMs = finiteOr(activeTrack?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
+    const pitLimitKmh = Math.round(finiteOr(activeTrack?.pitLane?.speedLimitKmh, pitLimitMs * 3.6));
 
     // Pit release cooldown & DONE state clear timer
     if (car._pitReleaseCooldown > 0) {
@@ -11015,6 +11195,68 @@ function stepRaceDirector(raceState, cars, track, regSpec, dt) {
       }
     }
 
+    // Real physical pit-lane entry: strictly via the open pitEntry gap AFTER launch (prevents Monaco back-row grid overlap!)
+    if (
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      !car.inPitLane &&
+      car.pitState !== 'STOPPING' &&
+      !(car._pitReleaseCooldown > 0) &&
+      (car.totalDistance || 0) > trackLen * 0.15 &&
+      sample?.isPitEntry
+    ) {
+      const crossedIntoPit = pitSideDist > halfTrackW - 0.85;
+      const armedInEntry = Boolean(car.pitRequested && pitSideDist > halfTrackW * 0.25);
+      if (crossedIntoPit || armedInEntry) {
+        car.inPitLane = true;
+        car._pitSpeedPenaltyGiven = false;
+        if (!car.isPlayer) {
+          car.pitLimiter = true;
+        }
+        if (car.isPlayer) {
+          pushRadio(
+            raceState,
+            `IN PIT LANE • LIMIT ${pitLimitKmh} KM/H`,
+            'info',
+            2.6
+          );
+        }
+      }
+    }
+
+    // Pit-lane speeding penalty (+5s once per pit visit if overspeeding > limit + 2.5 m/s)
+    if (
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      car.inPitLane &&
+      car.pitState !== 'STOPPING' &&
+      !car._pitSpeedPenaltyGiven &&
+      finiteOr(car.speed, 0) > pitLimitMs + 2.5
+    ) {
+      car._pitSpeedPenaltyGiven = true;
+      car.penaltySec = finiteOr(car.penaltySec, 0) + 5;
+      if (car.isPlayer) {
+        raceState.playerPenaltyToast = { text: 'PIT SPEEDING • +5s PENALTY', severity: 'red', ttl: 4.0 };
+        pushRadio(raceState, 'SPEEDING IN PIT LANE • +5s', 'warning', 3.5);
+      }
+    }
+
+    // Missed pit entry notification if player stayed on track past pit span
+    if (
+      car.isPlayer &&
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      car.pitRequested &&
+      !car.inPitLane &&
+      car._prevInPitSpan &&
+      !inPitSpanNow
+    ) {
+      pushRadio(raceState, 'MISSED PIT ENTRY • BOX NEXT LAP', 'warning', 3.0);
+    }
+
     // Clear inPitLane cleanly after exiting drive-through pitExit onto track
     if (
       car.inPitLane &&
@@ -11024,22 +11266,27 @@ function stepRaceDirector(raceState, cars, track, regSpec, dt) {
     ) {
       car.inPitLane = false;
       car.pitLimiter = false;
+      car._pitSpeedPenaltyGiven = false;
     }
     car._prevInPitSpan = inPitSpanNow;
 
-    // Drive-through pit-box stop (strictly requires car.inPitLane && speed < 35)
+    // Drive-through pit-box stop (strictly requires physically being in car.inPitLane & speed < 35)
     if (
       isRacing &&
       !car.finished &&
       !car.dnf &&
       inPitBoxNow &&
-      !car._prevInPitBox &&
+      (!car._prevInPitBox || car.pitRequested) &&
       car.pitState !== 'STOPPING' &&
       !(car._pitReleaseCooldown > 0) &&
       car.inPitLane &&
       finiteOr(car.speed, 0) < 35
     ) {
       const target = beginPitService(car, raceState, car.nextPitCompound, false);
+      // Slide cleanly into working pit box lane so crew/gantry line up realistically
+      car.d = pitSideSign * (halfTrackW + 7.2);
+      car.yawErr = 0;
+      car.yawRate = 0;
       if (car.isPlayer) {
         const suffix = car._replacingWing ? ' + WING' : '';
         pushRadio(raceState, `STOPPING • ${target}${suffix}`, 'info', 2.8);
@@ -11090,11 +11337,15 @@ function stepRaceDirector(raceState, cars, track, regSpec, dt) {
         car._doneClearTimer = 1.5;
         car._pitReleaseCooldown = 8.0;
         car.pitRequested = false;
-        car.pitLimiter = false;
         car.brake = 0;
-        // Clear inPitLane on quick stops immediately, or drive-through if past pitExit/no exit span
-        if (car._pitWasQuick || !inPitSpanNow) {
+        // Keep inPitLane & pitLimiter active until car physically clears isPitExit!
+        if (!inPitSpanNow) {
           car.inPitLane = false;
+          car.pitLimiter = false;
+          car._pitSpeedPenaltyGiven = false;
+        } else {
+          car.inPitLane = true;
+          car.pitLimiter = true;
         }
         car._pitWasQuick = false;
 
@@ -12469,10 +12720,10 @@ const { CAR_CONSTANTS, TYRE_COMPOUNDS, BROADCAST_COLORS } = __mod_0_src_constant
 // ---------------------------------------------------------------------------
 const Z_NEAR = 1.1;
 const EYE_HEIGHT = 1.08;          // Broad F1 driver/T-cam eye height above track surface (m)
-const MAX_DRAW_DIST = 465;        // Forward lookahead distance (m)
+const MAX_DRAW_DIST = 1080;       // Far horizon lookahead distance (m) matching reference vista
 const MIRROR_DRAW_DIST = 190;     // Rear-view mirror lookback distance (m)
-const MAX_CAR_DIST = 340;         // Max rival car draw distance (m)
-const TAG_MAX_DIST = 82;          // Max distance for floating 3-letter broadcast tags (m)
+const MAX_CAR_DIST = 820;         // Max rival car draw distance (m)
+const TAG_MAX_DIST = 98;          // Max distance for floating 3-letter broadcast tags (m)
 const V_FOV_TAN = 0.62;           // ~63 deg vertical / ~96 deg horizontal broad F1 FOV
 const HORIZON_FRAC = 0.43;        // Balanced horizon showing more road, apexes & kerbs
 const PI = Math.PI;
@@ -12541,7 +12792,7 @@ const SKY_PRESETS = {
     kerbAlt: '#008c45',
     hasSea: false,
     treeType: 'cypress',
-    fogDensityDry: 0.00145,
+    fogDensityDry: 0.00061,
     fogDensityWet: 0.0038,
     ambientBright: 1.0,
     asphaltBase: [56, 58, 63],
@@ -12574,7 +12825,7 @@ const SKY_PRESETS = {
     isSilverstoneKerb: true,
     hasSea: false,
     treeType: 'oak',
-    fogDensityDry: 0.0018,
+    fogDensityDry: 0.00076,
     fogDensityWet: 0.0044,
     ambientBright: 0.96,
     asphaltBase: [54, 57, 62],
@@ -12605,7 +12856,7 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasSea: false,
     treeType: 'pine',
-    fogDensityDry: 0.00235,
+    fogDensityDry: 0.00099,
     fogDensityWet: 0.0052,
     ambientBright: 0.89,
     asphaltBase: [50, 53, 58],
@@ -12636,7 +12887,7 @@ const SKY_PRESETS = {
     kerbAlt: '#1e293b',
     hasSea: true,
     treeType: 'villa',
-    fogDensityDry: 0.00135,
+    fogDensityDry: 0.00057,
     fogDensityWet: 0.0036,
     ambientBright: 1.04,
     asphaltBase: [58, 61, 66],
@@ -12667,7 +12918,7 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasLake: true,
     treeType: 'oak',
-    fogDensityDry: 0.0014,
+    fogDensityDry: 0.00059,
     fogDensityWet: 0.0038,
     ambientBright: 1.03,
     asphaltBase: [55, 58, 64],
@@ -12698,7 +12949,7 @@ const SKY_PRESETS = {
     kerbAlt: '#f8fafc',
     hasFerrisWheel: true,
     treeType: 'pine',
-    fogDensityDry: 0.00165,
+    fogDensityDry: 0.00069,
     fogDensityWet: 0.0042,
     ambientBright: 0.99,
     asphaltBase: [52, 55, 61],
@@ -12730,7 +12981,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isTwilight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0017,
+    fogDensityDry: 0.00071,
     fogDensityWet: 0.0040,
     ambientBright: 0.86,
     asphaltBase: [54, 54, 62],
@@ -12762,7 +13013,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isNight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0019,
+    fogDensityDry: 0.0008,
     fogDensityWet: 0.0044,
     ambientBright: 0.78,
     asphaltBase: [46, 48, 56],
@@ -12794,7 +13045,7 @@ const SKY_PRESETS = {
     hasFloodlights: true,
     isNight: true,
     treeType: 'palm',
-    fogDensityDry: 0.0018,
+    fogDensityDry: 0.00076,
     fogDensityWet: 0.0042,
     ambientBright: 0.80,
     asphaltBase: [48, 48, 56],
@@ -12825,7 +13076,7 @@ const SKY_PRESETS = {
     kerbAlt: '#f43f5e',
     hasSea: true,
     treeType: 'palm',
-    fogDensityDry: 0.00185,
+    fogDensityDry: 0.00078,
     fogDensityWet: 0.0048,
     ambientBright: 1.02,
     asphaltBase: [54, 58, 64],
@@ -12856,7 +13107,7 @@ const SKY_PRESETS = {
     kerbAlt: '#1e293b',
     hasSea: true,
     treeType: 'pine',
-    fogDensityDry: 0.00195,
+    fogDensityDry: 0.00082,
     fogDensityWet: 0.0048,
     ambientBright: 0.95,
     asphaltBase: [54, 56, 62],
@@ -12887,7 +13138,7 @@ const SKY_PRESETS = {
     kerbAlt: '#dc2626',
     hasLake: true,
     treeType: 'oak',
-    fogDensityDry: 0.00155,
+    fogDensityDry: 0.00065,
     fogDensityWet: 0.0041,
     ambientBright: 1.0,
     asphaltBase: [54, 57, 62],
@@ -12918,7 +13169,7 @@ const SKY_PRESETS = {
     kerbAlt: '#eab308',
     hasSea: false,
     treeType: 'pine',
-    fogDensityDry: 0.0015,
+    fogDensityDry: 0.00063,
     fogDensityWet: 0.0042,
     ambientBright: 1.02,
     asphaltBase: [53, 56, 62],
@@ -13241,24 +13492,24 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
 
   if (!isMirror) {
     // Subtle physics G-force head movement + physical impact shake (NO mouse-look!)
-    const heave = clamp(cameraCar?.heave || 0, -0.05, 0.05);
-    const rumble = (cameraCar?.kerbRumble || 0) * Math.sin(s0 * 2.8) * 0.012;
+    const heave = clamp(cameraCar?.heave || 0, -0.04, 0.04);
+    const rumble = (cameraCar?.kerbRumble || 0) * Math.sin(s0 * 2.8) * 0.004;
     const imp = clamp(cameraCar?.impactShake || 0, 0, 1);
-    const shakeX = imp * Math.sin(s0 * 9.7 + (cameraCar?.speed || 1) * 3.1) * 0.16;
-    const shakeY = imp * Math.cos(s0 * 13.3) * 0.11;
+    const shakeX = imp * Math.sin(s0 * 9.7 + (cameraCar?.speed || 1) * 3.1) * 0.14;
+    const shakeY = imp * Math.cos(s0 * 13.3) * 0.08;
     const mode = cam.cameraMode || 'CHASE';
     const isChase = mode === 'CHASE';
     const isTCam = mode === 'TCAM';
 
     const rawPitch = isChase
-      ? slope0 - 0.068 + clamp((cameraCar?.pitch || 0) * 0.35, -0.02, 0.02)
+      ? slope0 * 0.65 - 0.048
       : isTCam
-        ? slope0 - 0.048 + clamp((cameraCar?.pitch || 0) * 0.45, -0.022, 0.022)
-        : slope0 + clamp((cameraCar?.pitch || 0) * 0.85, -0.035, 0.035) - clamp((cameraCar?.ax || 0) * 0.00055, -0.018, 0.018);
+        ? slope0 * 0.78 - 0.042 + clamp((cameraCar?.pitch || 0) * 0.14, -0.008, 0.008)
+        : slope0 * 0.88 + clamp((cameraCar?.pitch || 0) * 0.32, -0.014, 0.014);
     const rawRoll = isChase
-      ? bank0 * 0.35 + clamp((cameraCar?.roll || 0) * 0.4, -0.03, 0.03)
-      : bank0 * 0.55 + clamp((cameraCar?.roll || 0) * 0.65, -0.045, 0.045) + clamp(-(cameraCar?.ay || 0) * 0.00045, -0.024, 0.024);
-    const smooth = clamp((dt || 0.016) * (isChase ? 10 : 14), 0.12, 1.0);
+      ? bank0 * 0.10
+      : bank0 * 0.24 + clamp((cameraCar?.roll || 0) * 0.22, -0.014, 0.014);
+    const smooth = clamp((dt || 0.016) * (isChase ? 3.5 : 6.0), 0.04, 0.60);
     if (prevRollPitch) {
       prevRollPitch.pitch = lerp(prevRollPitch.pitch, rawPitch, smooth);
       prevRollPitch.roll = lerp(prevRollPitch.roll, rawRoll, smooth);
@@ -13269,8 +13520,8 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
       cam.roll = rawRoll;
     }
 
-    const backDist = isChase ? 6.45 : isTCam ? 0.25 : 0;
-    const camHeight = isChase ? 2.02 : isTCam ? 1.54 : EYE_HEIGHT;
+    const backDist = isChase ? 6.70 : isTCam ? 0.25 : 0;
+    const camHeight = isChase ? 2.12 : isTCam ? 1.54 : EYE_HEIGHT;
     const baseLatX = refSample.x + refSample.nx * d0;
     const baseLatZ = refSample.z + refSample.nz * d0;
     cam.camX = baseLatX - carFX * backDist + carRX * shakeX;
@@ -13282,7 +13533,7 @@ function fillCameraBasis(cam, track, cameraCar, width, height, refSample, dt, pr
     cam.rZ = carRZ;
     cam.focal = (height * 0.5) / (isChase ? 0.55 : isTCam ? 0.60 : V_FOV_TAN);
     cam.cxCenter = width * 0.5;
-    cam.horizonY = height * (isChase ? 0.40 : isTCam ? 0.42 : HORIZON_FRAC);
+    cam.horizonY = height * (isChase ? 0.41 : isTCam ? 0.42 : HORIZON_FRAC);
     cam.isMirror = false;
     cam.mirrorSide = 0;
   } else {
@@ -13578,13 +13829,13 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
   mixRGBArr(preset.cloudLight, OVERCAST_CLOUD_L, overcast, _tmpCL);
   mixRGBArr(preset.cloudShade, OVERCAST_CLOUD_D, overcast, _tmpCD);
 
-  // Darken interior slightly when inside Monaco tunnel
-  const darkT = clamp(tunnelBlend || 0, 0, 0.78);
+  // Darken interior gently when inside Monaco/Madring tunnel (never slams background black)
+  const darkT = clamp(tunnelBlend || 0, 0, 0.55);
   if (darkT > 0.01) {
     for (let i = 0; i < 3; i++) {
-      _tmpZen[i] *= (1 - darkT * 0.75);
-      _tmpMid[i] *= (1 - darkT * 0.65);
-      _tmpHor[i] *= (1 - darkT * 0.5);
+      _tmpZen[i] *= (1 - darkT * 0.62);
+      _tmpMid[i] *= (1 - darkT * 0.52);
+      _tmpHor[i] *= (1 - darkT * 0.38);
     }
   }
 
@@ -13599,13 +13850,13 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
   ctx.fillRect(xOff, skyTop, w, h);
 
   // Lower horizon base ground fill (prevents gaps under steep crests)
-  const gndMult = lerp(1.0, 0.56, overcast) * (1 - darkT * 0.65);
+  const gndMult = lerp(1.0, 0.64, overcast) * (1 - darkT * 0.48);
   mixRGBArr(preset.groundA, _tmpFog, clamp(0.28 + wet * 0.25, 0, 0.7), _tmpGndA);
   ctx.fillStyle = rgbStr(_tmpGndA[0] * gndMult, _tmpGndA[1] * gndMult, _tmpGndA[2] * gndMult);
   const gStart = yOff + clamp(hy - 2, 0, h);
   ctx.fillRect(xOff, gStart, w, h - (gStart - yOff) + 2);
 
-  if (darkT > 0.7) return; // Inside deep tunnel skip distant sky/clouds
+  if (darkT > 0.65) return; // Inside deep tunnel skip distant sky/clouds
 
   // Sun disc & atmospheric halo (fades gracefully in overcast/rain)
   const sunVis = clamp(1 - overcast * 1.4, 0, 1);
@@ -13614,7 +13865,7 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
     const relAz = wrapPi(sunAz - cam.heading) * (isMirror ? -1 : 1);
     if (Math.abs(relAz) < 1.25) {
       const sunX = xOff + cam.cxCenter + relAz * cam.focal * 0.92;
-      const sunElevY = preset.sunElev + cam.pitch * 0.75;
+      const sunElevY = preset.sunElev;
       const sunY = yOff + hy - sunElevY * cam.focal * 0.72;
       if (sunY < yOff + hy + 40 && sunY > yOff - 120) {
         const haloR = (isMirror ? 24 : 96) * (h / 720);
@@ -13630,14 +13881,14 @@ function drawSkyAndHorizon(ctx, cam, preset, wetness, time, isMirror, tunnelBlen
     }
   }
 
-  // Drifting parallax cloud layer (rotating cleanly with true compass heading)
-  const cloudOpacityBoost = lerp(0.75, 1.0, overcast);
+  // Calm parallax cloud layer (slow drift, steady vertical anchor against road bumps)
+  const cloudOpacityBoost = lerp(0.42, 0.78, overcast);
   for (let i = 0; i < CLOUD_PUFFS.length; i++) {
     const cl = CLOUD_PUFFS[i];
-    const rel = wrapPi(cl.az + time * cl.drift - cam.heading) * (isMirror ? -1 : 1);
+    const rel = wrapPi(cl.az + time * cl.drift * 0.14 - cam.heading) * (isMirror ? -1 : 1);
     if (Math.abs(rel) > 1.35) continue;
     const px = xOff + cam.cxCenter + rel * cam.focal * 0.9;
-    const py = yOff + hy - (cl.elev + cam.pitch * 0.52) * cam.focal * 0.65;
+    const py = yOff + hy - cl.elev * cam.focal * 0.62;
     const pw = cl.w * cam.focal * (isMirror ? 0.55 : 1.0);
     const ph = cl.h * cam.focal * (isMirror ? 0.55 : 1.0);
     if (py + ph < yOff || py - ph > yOff + hy + 10) continue;
@@ -13756,7 +14007,7 @@ function drawMountainLayer(ctx, cam, baseArr, fogArr, fogMix, amp, freq, phase, 
       Math.sin(az * freq * 2.17 + phase * 1.9) * 0.28 +
       Math.cos(az * freq * 3.8 + phase * 0.5) * 0.16;
     const hPx = (amp * 0.65 + Math.max(-0.45, ridge) * amp) * cam.focal;
-    const rollShift = (sx - (xOff + cam.cxCenter)) * cam.sinR * 0.22 * rollScale;
+    const rollShift = 0;
     ctx.lineTo(sx, yOff + hy + 2 - hPx + rollShift);
   }
   ctx.lineTo(xOff + w, yOff + hy + 20);
@@ -13807,7 +14058,7 @@ function drawRainStreaks(ctx, w, h, wetness, rainRate, speedMs, lateralAy, time)
 function drawTreeProp(ctx, cam, wx, wy, wz, treeType, seed, fogAmt, fogArr, scale) {
   const p = { x: 0, y: 0, z: 0 };
   worldToCam(cam, wx, wy, wz, p);
-  if (p.z < Z_NEAR + 0.5 || p.z > 430) return;
+  if (p.z < Z_NEAR + 0.5 || p.z > 880) return;
   const sx = camToScreenX(cam, p.x, p.z);
   const sy = camToScreenY(cam, p.y, p.z);
   const sc = (cam.focal / p.z) * (scale || 1);
@@ -14148,7 +14399,7 @@ function drawGrandstandSlice(ctx, cam, s0, s1, side, fogArr) {
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#3e4550', 0.92, fogArr, s0.fog));
 
   // Realistic muted stadium crowd tones (avoids cartoonish rainbow stripes)
-  const stripe = Math.floor(s0.s / 4.2);
+  const stripe = Math.floor(s0.s / 6.0);
   const crowdCols = ['#3a404a', '#49505c', '#5a3a3d', '#344254', '#575d66', '#6c7078'];
   for (let row = 0; row < 3; row++) {
     const f0 = 0.16 + row * 0.27;
@@ -14178,7 +14429,7 @@ function drawGrandstandSlice(ctx, cam, s0, s1, side, fogArr) {
   slicePointCam(s1, baseOff1 - sgn * 0.6, 8.9, _q2);
   slicePointCam(s1, baseOff1 - sgn * 0.6, 8.65, _q3);
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#64748b', 0.85, fogArr, s0.fog));
-  if (Math.floor(s0.s / 18) !== Math.floor(s1.s / 18) && s0.dist < 240) {
+  if (Math.floor(s0.s / 24) !== Math.floor(s1.s / 24) && s0.dist < 320) {
     const colCol = shadeHex('#475569', 0.9, fogArr, s0.fog * 0.85);
     const pb = { x: 0, y: 0, z: 0 };
     const pt = { x: 0, y: 0, z: 0 };
@@ -14226,7 +14477,7 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
   drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, shadeHex('#68707c', 0.9, fogArr, f));
 
   // Subtle FIA/circuit sponsor trim stripe along wall face
-  const stripeIdx = Math.abs(Math.floor(s0.s / 5.5)) % 4;
+  const stripeIdx = Math.abs(Math.floor(s0.s / 6.0)) % 4;
   const sponsorCol = stripeIdx === 0 ? '#181c24' : (stripeIdx === 2 ? '#c91d1d' : '#1f2937');
   slicePointCam(s0, wallD0, 0.62, _q0);
   slicePointCam(s0, wallD0, 0.86, _q1);
@@ -14269,7 +14520,7 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
     drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, rgbaStr(160, 174, 190, 0.08 * (1 - f * 0.8)));
 
     // Crisp angled steel fence posts every ~7m
-    if (Math.floor(s0.s / 7.0) !== Math.floor(s1.s / 7.0)) {
+    if (Math.floor(s0.s / 12.0) !== Math.floor(s1.s / 12.0)) {
       const pb = { x: 0, y: 0, z: 0 };
       const pt = { x: 0, y: 0, z: 0 };
       slicePointCam(s0, wallD0, 1.05, pb);
@@ -14286,9 +14537,9 @@ function drawPitWallSlice(ctx, cam, s0, s1, side, fogArr) {
   }
 
   // 3. Team-branded pit-wall command booths/stands behind fence (every 11m bay!)
-  const bayIdx = Math.abs(Math.floor(s0.s / 11)) % GARAGE_COLORS.length;
-  const bayLocal = s0.s - Math.floor(s0.s / 11) * 11;
-  if (bayLocal >= 2.2 && bayLocal <= 8.6 && s0.dist < 200) {
+  const bayIdx = Math.abs(Math.floor(s0.s / 12)) % GARAGE_COLORS.length;
+  const bayLocal = s0.s - Math.floor(s0.s / 12) * 12;
+  if (bayLocal >= 2.0 && bayLocal <= 9.5 && s0.dist < 200) {
     const teamCol = GARAGE_COLORS[bayIdx];
     const gIn0 = wallD0 + sgn * 0.10;
     const gOut0 = wallD0 + sgn * 1.48;
@@ -14444,8 +14695,8 @@ function drawPitGaragesSlice(ctx, cam, s0, s1, side, fogArr) {
   // Architectural white pit-garage building behind pit lane (10.6m setback)
   const garD0 = sgn * (s0.halfW + 10.6);
   const garD1 = sgn * (s1.halfW + 10.6);
-  const bayIdx = Math.abs(Math.floor(s0.s / 11)) % GARAGE_COLORS.length;
-  const bayLocal = s0.s - Math.floor(s0.s / 11) * 11;
+  const bayIdx = Math.abs(Math.floor(s0.s / 12)) % GARAGE_COLORS.length;
+  const bayLocal = s0.s - Math.floor(s0.s / 12) * 12;
   slicePointCam(s0, garD0, 0, _q0);
   slicePointCam(s0, garD0, 6.75, _q1);
   slicePointCam(s1, garD1, 6.75, _q2);
@@ -14546,7 +14797,7 @@ function drawTunnelArchSlice(ctx, cam, s0, s1, fogArr) {
   const segs = 6;
   const concA = shadeHex('#2c2f34', 0.95, fogArr, s0.fog * 0.45);
   const concB = shadeHex('#24272b', 0.95, fogArr, s0.fog * 0.45);
-  const band = (Math.floor(s0.s / 9) & 1) === 0 ? concA : concB;
+  const band = (Math.floor(s0.s / 12) & 1) === 0 ? concA : concB;
 
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * PI;
@@ -14567,7 +14818,7 @@ function drawTunnelArchSlice(ctx, cam, s0, s1, fogArr) {
   }
 
   // Warm recessed sodium ceiling lights every ~14m
-  if (Math.floor(s0.s / 14) !== Math.floor(s1.s / 14)) {
+  if (Math.floor(s0.s / 24) !== Math.floor(s1.s / 24)) {
     const lp = { x: 0, y: 0, z: 0 };
     slicePointCam(s0, 0, 4.65, lp);
     if (lp.z > Z_NEAR + 0.3) {
@@ -14588,7 +14839,7 @@ function drawBarrierAndFence(ctx, cam, s0, s1, side, fogArr, isMonaco) {
   const r1 = side < 0 ? s1.runoffL : s1.runoffR;
   const d0 = sgn * (s0.halfW + r0);
   const d1 = sgn * (s1.halfW + r1);
-  const blockIdx = Math.floor(s0.s / 4.0);
+  const blockIdx = Math.floor(s0.s / 6.0);
   const highRisk = Math.abs(s0.curvature) > 0.008 || isMonaco;
 
   // Armco metallic double rail or TecPro red/white foam barrier blocks
@@ -14626,7 +14877,7 @@ function drawBarrierAndFence(ctx, cam, s0, s1, side, fogArr, isMonaco) {
     slicePointCam(s1, d1, 3.05, _q3);
     drawWorldQuad(ctx, cam, _q0, _q1, _q2, _q3, postCol);
 
-    if (Math.floor(s0.s / 10) !== Math.floor(s1.s / 10)) {
+    if (Math.floor(s0.s / 12) !== Math.floor(s1.s / 12)) {
       slicePointCam(s0, d0, 1.05, _q0);
       slicePointCam(s0, d0, 3.35, _q1);
       slicePointCam(s0, d0, 3.35, _q2);
@@ -14691,17 +14942,17 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     const s1 = slices[i + 1]; // farther from camera
     if (s0.cZ < Z_NEAR && s1.cZ < Z_NEAR) continue;
 
-    const band = Math.floor(s0.s / 6.0);
+    const band = Math.floor(s0.s / 12.0);
     const bandAlt = (band & 1) === 0;
     const f = s0.fog;
     const isPitZone = s0.isPitBox || s0.isPitEntry || s0.isPitExit;
 
     // 1. Extended Ground Plane / Grass / Urban Paving
-    const gCol = fogRGB(bandAlt ? preset.groundA : preset.groundB, fogArr, clamp(f * 0.92, 0, 0.94));
+    const gCol = fogRGB(preset.groundA, fogArr, clamp(f * 0.92, 0, 0.94));
     const gDark = [
-      (bandAlt ? preset.groundA[0] : preset.groundB[0]) * lerp(1, 0.62, wet),
-      (bandAlt ? preset.groundA[1] : preset.groundB[1]) * lerp(1, 0.62, wet),
-      (bandAlt ? preset.groundA[2] : preset.groundB[2]) * lerp(1, 0.62, wet),
+      preset.groundA[0] * lerp(1, 0.62, wet),
+      preset.groundA[1] * lerp(1, 0.62, wet),
+      preset.groundA[2] * lerp(1, 0.62, wet),
     ];
     const groundFill = fogRGB(gDark, fogArr, f);
     const gSpan = 135;
@@ -14718,7 +14969,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
 
     // 3. Main Multi-Band Asphalt (darker inside Monaco tunnel!)
     const tunMult = s0.isTunnel ? 0.62 : 1.0;
-    const baseAsp = bandAlt ? aspA : aspB;
+    const baseAsp = aspA;
     const roadRGB = fogRGB([baseAsp[0] * tunMult, baseAsp[1] * tunMult, baseAsp[2] * tunMult], fogArr, f);
     drawTrackStrip(ctx, cam, s0, s1, -s0.halfW, s0.halfW, -s1.halfW, s1.halfW, 0, 0, roadRGB);
 
@@ -14756,8 +15007,8 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
 
       // Crisp yellow/white U-brackets, diagonal entry arrows & team pads in inner Working Lane!
       if (s0.isPitBox && s0.dist < 185) {
-        const bayIdx = Math.floor(s0.s / 11);
-        const localM = s0.s - bayIdx * 11;
+        const bayIdx = Math.floor(s0.s / 12);
+        const localM = s0.s - bayIdx * 12;
         const boxCenter = ps * (s0.halfW + 8.30);
         const boxHW = 1.55;
         const bayAccent = shadeHex(GARAGE_COLORS[Math.abs(bayIdx) % GARAGE_COLORS.length], 0.96, fogArr, f * 0.72);
@@ -14778,12 +15029,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
     }
 
-    // Subtle longitudinal grain micro-stripes for crisp speed feedback
-    if (!isMirror && s0.dist < 130) {
-      const grainCol = fogRGB(bandAlt ? [aspA[0] + 6, aspA[1] + 6, aspA[2] + 6] : [aspA[0] - 4, aspA[1] - 4, aspA[2] - 4], fogArr, f);
-      drawTrackStrip(ctx, cam, s0, s1, -s0.halfW * 0.56, -s0.halfW * 0.52, -s1.halfW * 0.56, -s1.halfW * 0.52, 0.01, 0.01, grainCol);
-      drawTrackStrip(ctx, cam, s0, s1, s0.halfW * 0.52, s0.halfW * 0.56, s1.halfW * 0.52, s1.halfW * 0.56, 0.01, 0.01, grainCol);
-    }
+
 
     // Darkened Rubbered Racing Groove along racing line
     if (s0.dist < 280) {
@@ -14821,7 +15067,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     drawTrackStrip(ctx, cam, s0, s1, s0.halfW - lw, s0.halfW, s1.halfW - lw, s1.halfW, 0.02, 0.02, wlCol);
 
     // 4. Raised 3D Kerbs (alternating world-locked blocks!)
-    const kBlock = Math.floor(s0.s / 2.0);
+    const kBlock = Math.floor(s0.s / 3.0);
     if (s0.kerbWL > 0.05) {
       const kc = getKerbColor(preset, kBlock, -1, fogArr, f);
       drawTrackStrip(ctx, cam, s0, s1, -s0.halfW - s0.kerbWL, -s0.halfW, -s1.halfW - (s1.kerbWL || s0.kerbWL), -s1.halfW, 0.08, 0.02, kc);
@@ -14848,7 +15094,7 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
     // 7. Monaco Vaulted Tunnel Arch OR Exterior Scenery (Grandstands, Garages, Pit Wall, Trees/Villas)
     if (s0.isTunnel && !isMirror) {
       drawTunnelArchSlice(ctx, cam, s0, s1, fogArr);
-    } else if (!isMirror && s0.dist < 320) {
+    } else if (!isMirror && s0.dist < 640) {
       if (s0.isPitBox) {
         if (camInPit) {
           drawPitWallSlice(ctx, cam, s0, s1, pitSide, fogArr);
@@ -14870,8 +15116,8 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
 
       // Trees / Riviera Villas on world-locked intervals
-      const propBucket0 = Math.floor(s0.s / 18);
-      const propBucket1 = Math.floor(s1.s / 18);
+      const propBucket0 = Math.floor(s0.s / 24);
+      const propBucket1 = Math.floor(s1.s / 24);
       if (propBucket0 !== propBucket1 || (i === 0 && propBucket0 >= 0)) {
         const seed = hashInt(propBucket0 * 31 + ((track && track.scenerySeed) || 17));
         if (s0.treesL && !(isPitZone && pitSide < 0) && !s0.grandstandL) {
@@ -14885,13 +15131,13 @@ function renderTrackSlices(ctx, cam, slices, count, preset, wetness, track, race
       }
 
       // Yas Marina glowing twilight floodlight masts lining both sides of track
-      if (preset.hasFloodlights && Math.floor(s0.s / 42) !== Math.floor(s1.s / 42)) {
+      if (preset.hasFloodlights && Math.floor(s0.s / 48) !== Math.floor(s1.s / 48)) {
         drawFloodlightMast(ctx, cam, s0, -1, fogArr);
         drawFloodlightMast(ctx, cam, s0, 1, fogArr);
       }
 
       // Active Aero Zone trackside vertical LED markers
-      if (s0.activeAeroZone && Math.floor(s0.s / 34) !== Math.floor(s1.s / 34)) {
+      if (s0.activeAeroZone && Math.floor(s0.s / 48) !== Math.floor(s1.s / 48)) {
         drawAeroMarker(ctx, cam, s0, s0.isOvertakeZone, fogArr);
       }
 
@@ -14957,7 +15203,7 @@ function drawRunoffStrip(ctx, cam, s0, s1, side, preset, runoffTarmac, fogArr, b
     }
     // World-locked speckled stone/pebble flecks in near-to-mid field
     if (s0.dist < 85) {
-      const seedBase = hashInt(Math.floor(s0.s / 2.2) * 37 + (side > 0 ? 11 : 5));
+      const seedBase = hashInt(Math.floor(s0.s / 6.0) * 37 + (side > 0 ? 11 : 5));
       const pLight = fogRGB([Math.min(255, gr[0] * 1.18), Math.min(255, gr[1] * 1.16), Math.min(255, gr[2] * 1.12)], fogArr, s0.fog);
       const pDark = fogRGB([gr[0] * 0.58, gr[1] * 0.55, gr[2] * 0.50], fogArr, s0.fog);
       for (let p = 0; p < 3; p++) {
@@ -15713,13 +15959,14 @@ function drawCar3D(ctx, cam, car, info, fogArr, fogDensity, wetness, time, isMir
       }
     }
 
-    // 6. Rounded sloping Engine Cover + Oval Rollhoop Airbox Intake
-    drawCarQuad(ctx, cam, -0.24, 0.56, -0.08, -0.11, 0.93, -0.04, -0.06, 0.58, -1.46, -0.16, 0.44, -1.46, shadeHex(liv.body, 0.84, fogArr, f));
-    drawCarQuad(ctx, cam, 0.24, 0.56, -0.08, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, 0.16, 0.44, -1.46, shadeHex(liv.body, 0.96, fogArr, f));
-    drawCarQuad(ctx, cam, -0.11, 0.93, -0.04, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, -0.06, 0.58, -1.46, shadeHex(liv.body, 1.14, fogArr, f));
+    // 6. Rounded sloping Engine Cover + Oval Rollhoop Airbox Intake (white SF-26 cowl for Ferrari!)
+    const cowlCol = (car.team && car.team.id === 'ferrari') ? '#f3f5f8' : liv.body;
+    drawCarQuad(ctx, cam, -0.24, 0.56, -0.08, -0.11, 0.93, -0.04, -0.06, 0.58, -1.46, -0.16, 0.44, -1.46, shadeHex(cowlCol, 0.86, fogArr, f));
+    drawCarQuad(ctx, cam, 0.24, 0.56, -0.08, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, 0.16, 0.44, -1.46, shadeHex(cowlCol, 0.96, fogArr, f));
+    drawCarQuad(ctx, cam, -0.11, 0.93, -0.04, 0.11, 0.93, -0.04, 0.06, 0.58, -1.46, -0.06, 0.58, -1.46, shadeHex(cowlCol, 1.10, fogArr, f));
     // Oval rollhoop fairing
     const rhPt = carPt(cam, 0, 0.85, -0.03, _carPtA);
-    ctx.fillStyle = shadeHex(liv.body, 1.06, fogArr, f);
+    ctx.fillStyle = shadeHex(cowlCol, 1.04, fogArr, f);
     drawEllipseFill(ctx, rhPt.x, rhPt.y, Math.max(1.8, 0.115 * sc), Math.max(1.6, 0.092 * sc));
     if (!info.fromRear) {
       ctx.fillStyle = '#080a0f';
@@ -16393,12 +16640,13 @@ function createRenderer3D() {
   const carTmpSample = makeEmptySample();
 
   // Pre-allocated pools (avoids per-frame GC allocations!)
-  const mainSlices = ADAPTIVE_STEPS.map(() => makeSlice());
+  const mainSlices = Array.from({ length: 112 }, () => makeSlice());
   const mirrorSlices = MIRROR_STEPS.map(() => makeSlice());
   const visibleCars = [];
   const placedTags = [];
   const prevRollPitch = { pitch: 0, roll: 0 };
   let tunnelBlend = 0;
+  let smoothWetness = -1;
   let internalTime = 0;
   let gravelDustBlend = 0;
   let pitReleaseTimer = 0;
@@ -16458,7 +16706,13 @@ function createRenderer3D() {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
     internalTime += safeDt;
     const time = (raceState && Number.isFinite(raceState.time)) ? raceState.time : internalTime;
-    const wetness = clamp((raceState && raceState.wetness) || 0, 0, 1);
+    const rawWetness = clamp((raceState && raceState.wetness) || 0, 0, 1);
+    if (smoothWetness < 0 || Math.abs(rawWetness - smoothWetness) > 0.35) {
+      smoothWetness = rawWetness;
+    } else {
+      smoothWetness = lerp(smoothWetness, rawWetness, clamp(safeDt * 0.65, 0.01, 0.08));
+    }
+    const wetness = smoothWetness;
     const rainRate = (raceState && raceState.rainRate) || 0;
     const preset = getSkyPreset(track);
     mainCam.sunAzimuth = (track && typeof track.sunAngle === 'number') ? track.sunAngle : preset.sunAzimuthDefault;
@@ -16469,31 +16723,48 @@ function createRenderer3D() {
 
     fillCameraBasis(mainCam, track, cameraCar, width, height, refSample, safeDt, prevRollPitch, false, 0);
 
-    // Smooth ambient shift entering/exiting Monaco tunnel
+    // Gentle ambient shift entering/exiting tunnels (avoids abrupt sky/background flashes!)
     const targetTunnel = mainCam.inTunnel ? 1.0 : 0.0;
-    tunnelBlend = lerp(tunnelBlend, targetTunnel, clamp(safeDt * 8, 0.08, 1));
+    tunnelBlend = lerp(tunnelBlend, targetTunnel, clamp(safeDt * 1.8, 0.02, 0.14));
 
-    const fogDensity = lerp(preset.fogDensityDry, preset.fogDensityWet, wetness) * (1 + tunnelBlend * 0.45);
+    const fogDensity = lerp(preset.fogDensityDry, preset.fogDensityWet, wetness) * (1 + tunnelBlend * 0.25);
 
     // 1. Sky, Sun, Clouds, Sea, Distant Mountains
     drawSkyAndHorizon(ctx, mainCam, preset, wetness, time, false, tunnelBlend, 0, 0);
 
     const qPreset = (raceState && raceState.qualityPreset) || null;
-    const maxDraw = qPreset && Number.isFinite(qPreset.maxDrawDistM) ? clamp(qPreset.maxDrawDistM, 260, 560) : MAX_DRAW_DIST;
+    const maxDraw = qPreset && Number.isFinite(qPreset.maxDrawDistM) ? clamp(qPreset.maxDrawDistM, 520, 1080) : MAX_DRAW_DIST;
     const distScale = maxDraw / MAX_DRAW_DIST;
     const maxCarDraw = MAX_CAR_DIST * distScale;
-    const sliceLimit = qPreset?.id === 'LITE'
-      ? Math.max(24, Math.floor(ADAPTIVE_STEPS.length * 0.65))
-      : ADAPTIVE_STEPS.length;
+    const effectiveMaxDraw = qPreset?.id === 'LITE' ? Math.min(maxDraw, 650) : maxDraw;
 
-    // 2. Build Adaptive 3D Track Ribbon Slices (starting at -14m so bottom of CHASE viewport is covered!)
+    // 2. World-Locked Adaptive 3D Track Ribbon Slices (eliminates sliding threshold flicker!)
     const s0 = mainCam.refS;
+    const trackLenW = (track && track.length) || 5000;
     let activeSlices = 0;
-    for (let i = 0; i < sliceLimit; i++) {
-      const dist = ADAPTIVE_STEPS[i];
-      if (dist > maxDraw && activeSlices > 18) break;
-      populateSlice(mainSlices[activeSlices], mainCam, track, s0 + dist, dist, fogDensity, tmpSample);
+    const nearEnd = s0 + (qPreset?.id === 'LITE' ? 36 : 48);
+    const midEnd = s0 + (qPreset?.id === 'LITE' ? 96 : 120);
+    const farEnd = s0 + 264;
+    const ultraEnd = s0 + 504;
+    let rawS = Math.floor((s0 - 18.0) / 3.0) * 3.0;
+    while (activeSlices < mainSlices.length && rawS <= s0 + effectiveMaxDraw) {
+      const dist = rawS - s0;
+      const wrappedS = ((rawS % trackLenW) + trackLenW) % trackLenW;
+      populateSlice(mainSlices[activeSlices], mainCam, track, wrappedS, dist, fogDensity, tmpSample);
       activeSlices++;
+      let step;
+      if (rawS < nearEnd) {
+        step = 3.0;
+      } else if (rawS < midEnd) {
+        step = 6.0;
+      } else if (rawS < farEnd) {
+        step = 12.0;
+      } else if (rawS < ultraEnd) {
+        step = 24.0;
+      } else {
+        step = 48.0;
+      }
+      rawS = Math.ceil((rawS + 0.01) / step) * step;
     }
 
     // 3. Draw Track Ribbon, Pit Apron, Kerbs, Barriers, Pit Wall + Command Booths, Garages, Grandstands, Trees & Tunnel
@@ -22719,7 +22990,7 @@ function createHUD(rootEl, callbacks = {}) {
 
   const pitFoot = makeEl('div', 'pit-foot');
   const pitHint = makeEl('span', 'pit-hint', 'NEXT: MEDIUM');
-  const pitGoBtn = makeEl('button', 'cta-btn', 'Box Now');
+  const pitGoBtn = makeEl('button', 'cta-btn', 'Box This Lap');
   pitGoBtn.type = 'button';
   pitGoBtn.style.minHeight = '32px';
   pitGoBtn.style.padding = '6px 14px';
@@ -22746,7 +23017,10 @@ function createHUD(rootEl, callbacks = {}) {
     pitPanelEl.classList.add('hidden');
   });
   on(pitGoBtn, 'click', () => {
-    cb.onQuickPit?.(selectedPitCompound);
+    (cb.onRequestPit || cb.onPitRequest)?.(selectedPitCompound);
+    pitDrawerOpen = false;
+    pitDrawerAutoOpenedByStop = false;
+    pitPanelEl.classList.add('hidden');
     lastDomUpdateMs = -1e9;
   });
 
@@ -24083,10 +24357,14 @@ function createHUD(rootEl, callbacks = {}) {
       setClassToggle(damageChip, 'is-warn', !danger, _uiCache, 'dmgWarn');
     }
 
-    const pitArmed = Boolean(playerCar?.pitRequested || pitDrawerOpen);
+    const pitArmed = Boolean(playerCar?.pitRequested || playerCar?.inPitLane || pitDrawerOpen);
+    const pitSideLabel = String(track?.pitLane?.side || 'RIGHT').toUpperCase() === 'LEFT' ? 'LEFT' : 'RIGHT';
+    const pitLimitKmhHud = Math.round(Number(track?.pitLane?.speedLimitKmh) || 80);
     setClassToggle(pitBtn, 'is-warn', pitArmed, _uiCache, 'pitCls');
-    if (playerCar?.pitRequested && playerCar?.nextPitCompound) {
-      setText(pitBtn, `BX ${getCompoundInfo(playerCar.nextPitCompound).code}`, _uiCache, 'pitTxt');
+    if (playerCar?.inPitLane && curPitState !== 'STOPPING') {
+      setText(pitBtn, `PIT ${pitLimitKmhHud}`, _uiCache, 'pitTxt');
+    } else if (playerCar?.pitRequested && playerCar?.nextPitCompound) {
+      setText(pitBtn, `BX ${getCompoundInfo(playerCar.nextPitCompound).code} • ${pitSideLabel[0]}`, _uiCache, 'pitTxt');
     } else {
       setText(pitBtn, 'BOX', _uiCache, 'pitTxt');
     }
@@ -24289,7 +24567,11 @@ function createHUD(rootEl, callbacks = {}) {
       const nextComp = playerCar?.nextPitCompound || selectedPitCompound;
       setText(
         pitHint,
-        playerCar?.pitRequested ? `ARMED: ${nextComp}` : `REC: ${rec} (${wetPct}% WET)`,
+        playerCar?.inPitLane
+          ? `IN PIT LANE • LIMIT ${pitLimitKmhHud} KM/H`
+          : playerCar?.pitRequested
+            ? `ARMED: ${nextComp} • STAY ${pitSideLabel} FOR PIT ENTRY`
+            : `REC: ${rec} (${wetPct}% WET) • ${pitSideLabel} ENTRY`,
         _uiCache,
         'pitHint'
       );
@@ -24362,7 +24644,11 @@ function createHUD(rootEl, callbacks = {}) {
     lastDomUpdateMs = -1e9;
   }
   function confirmPit() {
-    if (typeof cb.onPitRequest === 'function') cb.onPitRequest(selectedPitCompound);
+    const fn = cb.onRequestPit || cb.onPitRequest;
+    if (typeof fn === 'function') fn(selectedPitCompound);
+    pitDrawerOpen = false;
+    pitDrawerAutoOpenedByStop = false;
+    pitPanelEl.classList.add('hidden');
     lastDomUpdateMs = -1e9;
   }
 
@@ -24391,7 +24677,7 @@ const { cycleErsMode, cycleDeployMode, adjustEngineBrake } = __mod_2_src_powerun
 const { fitTyreCompound } = __mod_3_src_tyres;
 const { createCarState, stepCarPhysics, resolveCarCollisions } = __mod_5_src_physics;
 const { createAIProfile, computeAIControls } = __mod_6_src_ai;
-const { createRaceState, startRaceLights, stepRaceDirector, pushRadio, requestPitStop, triggerQuickPitService } = __mod_7_src_rules;
+const { createRaceState, startRaceLights, stepRaceDirector, pushRadio, requestPitStop } = __mod_7_src_rules;
 const { createInputController } = __mod_8_src_input;
 const { createRenderer3D } = __mod_9_src_renderer3d;
 const { createCockpit } = __mod_10_src_cockpit;
@@ -24586,6 +24872,7 @@ function initGame() {
     overtakeArmed: false,
   };
   let prevPitState = 'NONE';
+  let prevInPitLane = false;
   let prevAeroState = false;
   let prevOvertakeElig = false;
   let prevLightsCount = -1;
@@ -24641,6 +24928,7 @@ function initGame() {
     input.setPitLimiter(false);
     pendingAeroToggle = false;
     prevPitState = 'NONE';
+    prevInPitLane = false;
     prevAeroState = false;
     prevOvertakeElig = false;
     prevLightsCount = -1;
@@ -24745,7 +25033,7 @@ function initGame() {
     }
   }
 
-  function handlePitRequest(compoundOverride, forceQuick = false) {
+  function handlePitRequest(compoundOverride) {
     const car = playerCar();
     if (!car || !raceState || raceState.phase !== 'RACING' || car.dnf) return;
     const targetComp = (compoundOverride && TYRE_COMPOUNDS[compoundOverride])
@@ -24754,12 +25042,7 @@ function initGame() {
     car.nextPitCompound = targetComp;
     if (car.pitState === 'STOPPING') return;
 
-    const sInfo = sampleTrack(track, car.s);
-    if (forceQuick || car.inPitLane || sInfo?.isPitBox || sInfo?.isPitEntry) {
-      triggerQuickPitService(car, raceState, targetComp);
-    } else {
-      requestPitStop(car, raceState, targetComp);
-    }
+    requestPitStop(car, raceState, targetComp);
   }
 
   const callbacks = {
@@ -24802,15 +25085,15 @@ function initGame() {
     },
     onPitRequest(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, true);
+      handlePitRequest(compoundId);
     },
     onRequestPit(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, false);
+      handlePitRequest(compoundId);
     },
     onQuickPit(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, true);
+      handlePitRequest(compoundId);
     },
     onResume() {
       audio.unlock();
@@ -25035,11 +25318,6 @@ function initGame() {
         car.aeroMode = 'AUTO';
         if (aiCtrl.wantPit && !inMenu && !inFinished && raceState.phase === 'RACING' && car.pitState === 'NONE' && !car.dnf) {
           requestPitStop(car, raceState, aiCtrl.pitCompound);
-          const sInfo = sampleTrack(track, car.s);
-          const pastLaunch = (car.totalDistance || 0) > track.length * 0.30;
-          if (pastLaunch && sInfo && (sInfo.isPitEntry || sInfo.isPitBox || car.inPitLane)) {
-            triggerQuickPitService(car, raceState, aiCtrl.pitCompound);
-          }
         }
         controls = {
           throttle: inMenu ? Math.min(0.86, aiCtrl.throttle) : aiCtrl.throttle,
@@ -25087,10 +25365,16 @@ function initGame() {
       }
       prevOvertakeElig = !!pCar.overtakeEligible;
 
-      if (prevPitState === 'STOPPING' && pCar.pitState !== 'STOPPING') {
+      if (prevPitState === 'STOPPING' && pCar.pitState !== 'STOPPING' && !pCar.inPitLane) {
+        input.setPitLimiter(false);
+        pCar.pitLimiter = false;
+      } else if (pCar.inPitLane && pCar.pitState !== 'STOPPING') {
+        input.setPitLimiter(true);
+      } else if (prevInPitLane && !pCar.inPitLane) {
         input.setPitLimiter(false);
         pCar.pitLimiter = false;
       }
+      prevInPitLane = Boolean(pCar.inPitLane);
       prevPitState = pCar.pitState;
 
       const aeroNow = pCar.aeroOpen > 0.25;

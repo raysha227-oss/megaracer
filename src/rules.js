@@ -1409,6 +1409,11 @@ export function stepRaceDirector(raceState, cars, track, regSpec, dt) {
     const sample = activeTrack ? sampleTrack(activeTrack, currS) : null;
     const inPitBoxNow = !!(sample && sample.isPitBox);
     const inPitSpanNow = !!(sample && (sample.isPitEntry || sample.isPitBox || sample.isPitExit));
+    const pitSideSign = String(activeTrack?.pitLane?.side || 'RIGHT').toUpperCase() === 'LEFT' ? -1 : 1;
+    const halfTrackW = sample ? Math.max(4.0, finiteOr(sample.roadWidth, 12) * 0.5) : 6.0;
+    const pitSideDist = pitSideSign * finiteOr(car.d, 0);
+    const pitLimitMs = finiteOr(activeTrack?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
+    const pitLimitKmh = Math.round(finiteOr(activeTrack?.pitLane?.speedLimitKmh, pitLimitMs * 3.6));
 
     // Pit release cooldown & DONE state clear timer
     if (car._pitReleaseCooldown > 0) {
@@ -1421,6 +1426,68 @@ export function stepRaceDirector(raceState, cars, track, regSpec, dt) {
       }
     }
 
+    // Real physical pit-lane entry: strictly via the open pitEntry gap AFTER launch (prevents Monaco back-row grid overlap!)
+    if (
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      !car.inPitLane &&
+      car.pitState !== 'STOPPING' &&
+      !(car._pitReleaseCooldown > 0) &&
+      (car.totalDistance || 0) > trackLen * 0.15 &&
+      sample?.isPitEntry
+    ) {
+      const crossedIntoPit = pitSideDist > halfTrackW - 0.85;
+      const armedInEntry = Boolean(car.pitRequested && pitSideDist > halfTrackW * 0.25);
+      if (crossedIntoPit || armedInEntry) {
+        car.inPitLane = true;
+        car._pitSpeedPenaltyGiven = false;
+        if (!car.isPlayer) {
+          car.pitLimiter = true;
+        }
+        if (car.isPlayer) {
+          pushRadio(
+            raceState,
+            `IN PIT LANE • LIMIT ${pitLimitKmh} KM/H`,
+            'info',
+            2.6
+          );
+        }
+      }
+    }
+
+    // Pit-lane speeding penalty (+5s once per pit visit if overspeeding > limit + 2.5 m/s)
+    if (
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      car.inPitLane &&
+      car.pitState !== 'STOPPING' &&
+      !car._pitSpeedPenaltyGiven &&
+      finiteOr(car.speed, 0) > pitLimitMs + 2.5
+    ) {
+      car._pitSpeedPenaltyGiven = true;
+      car.penaltySec = finiteOr(car.penaltySec, 0) + 5;
+      if (car.isPlayer) {
+        raceState.playerPenaltyToast = { text: 'PIT SPEEDING • +5s PENALTY', severity: 'red', ttl: 4.0 };
+        pushRadio(raceState, 'SPEEDING IN PIT LANE • +5s', 'warning', 3.5);
+      }
+    }
+
+    // Missed pit entry notification if player stayed on track past pit span
+    if (
+      car.isPlayer &&
+      isRacing &&
+      !car.finished &&
+      !car.dnf &&
+      car.pitRequested &&
+      !car.inPitLane &&
+      car._prevInPitSpan &&
+      !inPitSpanNow
+    ) {
+      pushRadio(raceState, 'MISSED PIT ENTRY • BOX NEXT LAP', 'warning', 3.0);
+    }
+
     // Clear inPitLane cleanly after exiting drive-through pitExit onto track
     if (
       car.inPitLane &&
@@ -1430,22 +1497,27 @@ export function stepRaceDirector(raceState, cars, track, regSpec, dt) {
     ) {
       car.inPitLane = false;
       car.pitLimiter = false;
+      car._pitSpeedPenaltyGiven = false;
     }
     car._prevInPitSpan = inPitSpanNow;
 
-    // Drive-through pit-box stop (strictly requires car.inPitLane && speed < 35)
+    // Drive-through pit-box stop (strictly requires physically being in car.inPitLane & speed < 35)
     if (
       isRacing &&
       !car.finished &&
       !car.dnf &&
       inPitBoxNow &&
-      !car._prevInPitBox &&
+      (!car._prevInPitBox || car.pitRequested) &&
       car.pitState !== 'STOPPING' &&
       !(car._pitReleaseCooldown > 0) &&
       car.inPitLane &&
       finiteOr(car.speed, 0) < 35
     ) {
       const target = beginPitService(car, raceState, car.nextPitCompound, false);
+      // Slide cleanly into working pit box lane so crew/gantry line up realistically
+      car.d = pitSideSign * (halfTrackW + 7.2);
+      car.yawErr = 0;
+      car.yawRate = 0;
       if (car.isPlayer) {
         const suffix = car._replacingWing ? ' + WING' : '';
         pushRadio(raceState, `STOPPING • ${target}${suffix}`, 'info', 2.8);
@@ -1496,11 +1568,15 @@ export function stepRaceDirector(raceState, cars, track, regSpec, dt) {
         car._doneClearTimer = 1.5;
         car._pitReleaseCooldown = 8.0;
         car.pitRequested = false;
-        car.pitLimiter = false;
         car.brake = 0;
-        // Clear inPitLane on quick stops immediately, or drive-through if past pitExit/no exit span
-        if (car._pitWasQuick || !inPitSpanNow) {
+        // Keep inPitLane & pitLimiter active until car physically clears isPitExit!
+        if (!inPitSpanNow) {
           car.inPitLane = false;
+          car.pitLimiter = false;
+          car._pitSpeedPenaltyGiven = false;
+        } else {
+          car.inPitLane = true;
+          car.pitLimiter = true;
         }
         car._pitWasQuick = false;
 

@@ -302,10 +302,11 @@ export function createAIProfile(team, driver, difficultyPreset, index = 0) {
   profile.aggressionSeed = clamp(aggression + (r1 - 0.5) * 0.14, 0.25, 0.99);
   profile.cornerBrakeBias = clamp(1.0 + (skill - 0.99) * 1.4 + (r2 - 0.5) * 0.06, 0.93, 1.06);
 
-  // Elite drivers react slightly sharper, still strictly inside [0.12s, 0.38s]
-  const skillQuickBonus = clamp((skill - 0.975) * 2.2, 0, 0.08);
-  profile.reactionDelay = clamp(0.12 + r3 * 0.26 - skillQuickBonus * 0.45, 0.12, 0.38);
-  profile.launchMod = clamp(0.84 + r4 * 0.14 + (skill - 0.99) * 0.5, 0.80, 0.99);
+  // Realistic human reaction spread across grid [0.18s, 0.52s], slight stagger by row index
+  const skillQuickBonus = clamp((skill - 0.975) * 1.8, 0, 0.06);
+  const gridRowJitter = Math.min(0.08, (index % 8) * 0.011);
+  profile.reactionDelay = clamp(0.18 + r3 * 0.28 + gridRowJitter - skillQuickBonus * 0.45, 0.18, 0.54);
+  profile.launchMod = clamp(0.76 + r4 * 0.16 + (skill - 0.99) * 0.4, 0.72, 0.94);
   profile.errorCooldown = 3.0 + r5 * 8.0;
   // Combine driver index stratum + jitter so 21 bots distribute organically across the pit window
   profile.pitWindowFrac = clamp(((index % 7) + 0.15 + r6 * 0.70) / 7.0, 0, 0.999);
@@ -603,10 +604,23 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
         };
       }
     } else if (speed < 3.5 && ai.startTimer > ai.reactionDelay + 0.4) {
-      ai.stuckTimer = Math.min(20, fin(ai.stuckTimer, 0) + stepDt);
+      // Do NOT trigger grid-jam reverse if simply politely stopped behind another car right ahead!
+      let blockedDirectlyAheadByCar = false;
+      if (Array.isArray(allCars)) {
+        for (let bi = 0; bi < allCars.length; bi++) {
+          const o = allCars[bi];
+          if (!o || o === car || o.dnf || o.pitState === 'STOPPING' || Boolean(o.inPitLane) !== inPitLane) continue;
+          const ga = getGapDistance(track, fin(o.s, 0), fin(car.s, 0));
+          if (ga > 0.2 && ga < 9.5 && Math.abs(fin(o.d, 0) - d) < 2.6) {
+            blockedDirectlyAheadByCar = true;
+            break;
+          }
+        }
+      }
+      ai.stuckTimer = blockedDirectlyAheadByCar ? 0 : Math.min(20, fin(ai.stuckTimer, 0) + stepDt);
       const nearWall = Boolean(car.hitWall) || Math.abs(d) > Math.max(1.8, halfW - 0.5);
       const nosePinned = nearWall && Math.abs(yawErr) > 0.72 && speed < 4.0;
-      const deeplyStalled = ai.stuckTimer > 1.8 && speed < 2.2;
+      const deeplyStalled = !blockedDirectlyAheadByCar && ai.stuckTimer > 1.8 && speed < 2.2;
       if ((nosePinned || deeplyStalled) && fin(ai.reverseCooldown, 0) <= 0) {
         ai.reverseTimer = 0.65 + (ai.index % 4) * 0.08; // 0.65..0.89s un-pin maneuver
         ai.reverseWallSide = Math.abs(d) > 0.8 ? (d >= 0 ? 1 : -1) : (yawErr >= 0 ? 1 : -1);
@@ -769,19 +783,41 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     }
   }
 
-  // Pit lane speed limiter (inPitLane already declared above for stuck detection)
+  // Pit lane entry approach & speed limiter (real physical drive-in!)
+  const pitSideSign = String(track.pitLane?.side || '').toUpperCase() === 'LEFT' ? -1 : 1;
+  const pitLimitMs = fin(track?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
+  const aheadPitEntrySample = safeSample(track, s + 95, currSample);
+  const wantBoxNow = Boolean(ai.pitRequestedLatch || car.pitRequested);
+  const enteringPitLane = !inPitLane && wantBoxNow && Boolean(currSample.isPitEntry);
+  const approachingPitEntry = !inPitLane && wantBoxNow && !currSample.isPitEntry && Boolean(aheadPitEntrySample.isPitEntry);
+
   let pitLimiter = false;
   if (inPitLane) {
     pitLimiter = true;
-    const pitLimitMs = fin(track?.pitLane?.speedLimitMs, CAR_CONSTANTS.pitSpeedLimitMs);
     const pitTarget = pitLimitMs - 0.5;
     if (pitTarget < targetSpeed) targetSpeed = pitTarget;
+  } else if (enteringPitLane) {
+    const pitTarget = pitLimitMs - 0.8;
+    if (pitTarget < targetSpeed) targetSpeed = pitTarget;
+  } else if (approachingPitEntry) {
+    const approachTarget = Math.max(pitLimitMs + 2.0, pitLimitMs * 1.18);
+    if (approachTarget < targetSpeed) targetSpeed = approachTarget;
+  }
+
+  // Opening-sector / starting-procedure cautious pace ramp (AI is NOT full-send immediately!)
+  const currentLapEarly = Math.max(1, fin(car.lap, 1));
+  const inStartProcedure = !inPitLane && phase === 'RACING' && (ai.startTimer < 14.0 || (currentLapEarly <= 1 && fin(car.totalDistance, 0) < 420));
+  if (inStartProcedure) {
+    const rampProg = clamp(ai.startTimer / 12.0, 0, 1);
+    const cornerCaution = (maxAbsCurvNear > 0.012 || distToHardBrake < 55) ? 0.91 + 0.09 * rampProg : 0.96 + 0.04 * rampProg;
+    targetSpeed *= cornerCaution;
   }
 
   // Occasional small human-like consistency mistakes (scaled by difficulty mistakeRate)
   if (
     !inPitLane &&
-    ai.startTimer > 4.0 &&
+    !enteringPitLane &&
+    ai.startTimer > 8.0 &&
     ai.errorTimer <= 0 &&
     ai.errorCooldown <= 0 &&
     maxAbsCurvNear > 0.012 &&
@@ -806,9 +842,16 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
   let baseLine = 0;
   if (inPitLane) {
-    const pitSideSign = String(track.pitLane?.side || '').toUpperCase() === 'LEFT' ? -1 : 1;
-    const rawPitOffset = track.pitLane?.offsetD;
-    baseLine = Number.isFinite(rawPitOffset) ? Math.abs(rawPitOffset) * pitSideSign : d;
+    // Stay in Fast Lane on entry/exit, move into Working Lane inside pit box!
+    if (currSample.isPitBox && wantBoxNow) {
+      baseLine = pitSideSign * (halfW + 7.2);
+    } else {
+      baseLine = pitSideSign * (halfW + 3.6);
+    }
+  } else if (enteringPitLane) {
+    baseLine = pitSideSign * (halfW + 3.8);
+  } else if (approachingPitEntry) {
+    baseLine = pitSideSign * Math.max(1.2, halfW - 1.3);
   } else {
     // Weighted blend: outside before turn-in, inside apex (+sign(k)), wide on exit (-sign(kBehind))
     const apexWeight = clamp((Math.abs(k0) * 0.58 + Math.abs(k15) * 0.42) / 0.011, 0, 1);
@@ -830,21 +873,28 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
       baseLine = clamp(baseLine + ai.errorOffset, -halfW + 0.9, halfW - 0.9);
     }
 
-    // Hold launch grid lane briefly off the line to prevent diagonal T0 pileups
+    // Hold launch grid lane briefly off the line ONLY if clear ahead (avoids diagonal pileups while still dodging stalled cars!)
     if (ai.startLaneInitialized && ai.startTimer < ai.reactionDelay + 1.0) {
       const releaseBlend = clamp((ai.startTimer - ai.reactionDelay - 0.25) / 0.75, 0, 1);
       baseLine = ai.startLaneLock + (baseLine - ai.startLaneLock) * releaseBlend;
     }
   }
 
-  // === 4. Wheel-to-Wheel Racecraft (-12m .. +45m) ===
-  const currentLapEarly = Math.max(1, fin(car.lap, 1));
-  const onLap1Launch = !inPitLane && currentLapEarly <= 1 && fin(car.totalDistance, 0) < 250;
+  // === 4. Wheel-to-Wheel Racecraft & Start-Procedure Collision Avoidance (-12m .. +48m) ===
+  const onLap1Launch = inStartProcedure;
+  const threatLaneHalfW = inStartProcedure ? 2.85 : 2.35;
+  const maxPassOff = Math.max(maxLineOffset, halfW - 1.15);
 
   let closestAheadGap = 999;
   let closestAheadD = 0;
   let closestAheadSpeed = speed;
   let closestAheadWidthBlocked = false;
+
+  // Dedicated path-threat tracker so a distant side car never hides a stalled/slow player directly in front!
+  let threatAheadGap = 999;
+  let threatAheadD = 0;
+  let threatAheadSpeed = speed;
+  let threatAheadIsPlayer = false;
 
   let closestBehindGap = 999;
   let closestBehindD = 0;
@@ -852,6 +902,10 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
   let sideLeftBlocked = false;
   let sideRightBlocked = false;
+  let avoidLeftBlocked = false;
+  let avoidRightBlocked = false;
+  let nearestSideLeftD = -99;
+  let nearestSideRightD = 99;
 
   if (Array.isArray(allCars) && allCars.length > 1) {
     for (let i = 0; i < allCars.length; i++) {
@@ -865,19 +919,42 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
       const gapAhead = getGapDistance(track, otherS, s);
       const gapBehind = getGapDistance(track, s, otherS);
+      const latDiff = otherD - d;
 
-      // Alongside clearance check (car length ~5.45m -> 6.4m buffer)
-      if (gapAhead <= 6.4 || gapBehind <= 6.4) {
-        const latDiff = otherD - d;
-        if (latDiff < -0.35 && latDiff > -4.6) sideLeftBlocked = true;
-        if (latDiff > 0.35 && latDiff < 4.6) sideRightBlocked = true;
+      // Alongside clearance check (car length ~5.45m -> 7.2m buffer during start procedure)
+      const sideBuf = inStartProcedure ? 7.2 : 6.4;
+      if (gapAhead <= sideBuf || gapBehind <= sideBuf) {
+        if (latDiff < -0.35 && latDiff > -4.8) {
+          sideLeftBlocked = true;
+          if (otherD > nearestSideLeftD) nearestSideLeftD = otherD;
+        }
+        if (latDiff > 0.35 && latDiff < 4.8) {
+          sideRightBlocked = true;
+          if (otherD < nearestSideRightD) nearestSideRightD = otherD;
+        }
       }
 
-      if (gapAhead > 0.2 && gapAhead <= 45 && gapAhead < closestAheadGap) {
+      // Extended lane-availability check ignores fast cars pulling away so bots use the open wide lane
+      const otherMovingAway = gapAhead > 2.0 && otherSpeed > speed + 3.0 && otherSpeed > 7.0;
+      if (!otherMovingAway && (gapAhead <= 20.0 || gapBehind <= 8.0)) {
+        if (latDiff < -1.1 && latDiff > -5.2) avoidLeftBlocked = true;
+        if (latDiff > 1.1 && latDiff < 5.2) avoidRightBlocked = true;
+      }
+
+      if (gapAhead > 0.2 && gapAhead <= 48 && gapAhead < closestAheadGap) {
         closestAheadGap = gapAhead;
         closestAheadD = otherD;
         closestAheadSpeed = otherSpeed;
-        closestAheadWidthBlocked = Math.abs(otherD - d) < (onLap1Launch ? 2.55 : 2.25);
+        closestAheadWidthBlocked = Math.abs(latDiff) < threatLaneHalfW;
+      }
+
+      // Direct-path threat (slightly wider margin around player/stalled cars during start procedure)
+      const effHalfW = threatLaneHalfW + (other.isPlayer && inStartProcedure ? 0.35 : 0);
+      if (gapAhead > 0.2 && gapAhead <= 40 && Math.abs(latDiff) < effHalfW && gapAhead < threatAheadGap) {
+        threatAheadGap = gapAhead;
+        threatAheadD = otherD;
+        threatAheadSpeed = otherSpeed;
+        threatAheadIsPlayer = Boolean(other.isPlayer);
       }
 
       if (gapBehind > 0.2 && gapBehind <= 42 && gapBehind < closestBehindGap) {
@@ -888,12 +965,18 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     }
   }
 
+  // Fallback to closestAhead if no direct-path threat was found
+  const activeAheadGap = threatAheadGap < 999 ? threatAheadGap : closestAheadGap;
+  const activeAheadD = threatAheadGap < 999 ? threatAheadD : closestAheadD;
+  const activeAheadSpeed = threatAheadGap < 999 ? threatAheadSpeed : closestAheadSpeed;
+  const activeAheadBlocked = threatAheadGap < 999 ? true : closestAheadWidthBlocked;
+
   let tacticalLane = baseLine;
   let blueFlagLift = 1.0;
   let antiRamBrake = 0;
   let antiRamThrottleCap = 1.0;
 
-  if (!inPitLane) {
+  if (!inPitLane && !enteringPitLane) {
     if (inStuckRecovery || surface === 'GRAVEL' || (surface === 'GRASS' && Math.abs(d) > halfW + 0.4)) {
       // Steer smoothly back toward track center d = 0 during stuck, gravel, or deep grass recovery.
       tacticalLane = 0;
@@ -919,50 +1002,63 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
           blueFlagLift = 0.86;
         }
       }
-    } else if (
-      ai.startTimer > ai.reactionDelay + (onLap1Launch ? 0.22 : 0.5)
-    ) {
-      // Attack / overtake slower cars ahead cleanly (tighter fan-out dodge on Lap 1 launch)
-      const closingSpeed = speed - closestAheadSpeed;
-      const launchBlockedAhead =
-        onLap1Launch &&
-        closestAheadGap < 20 &&
-        closestAheadWidthBlocked &&
-        (closingSpeed > 0.5 || closestAheadGap < 12);
+    } else {
+      // Immediate evasive action around slow/stalled/player cars ahead (zero dead-zone when path is blocked!)
+      const closingSpeed = speed - activeAheadSpeed;
+      const slowHazardAhead =
+        activeAheadBlocked &&
+        activeAheadGap < (inStartProcedure ? 30 : 24) &&
+        (closingSpeed > 0.3 || activeAheadSpeed < speed * 0.72 || activeAheadGap < 14);
       const inExtremeHairpin = maxAbsCurvNear >= 0.042 && !onLap1Launch;
-      const shouldAttemptPass =
+      const canRaceOvertake =
+        ai.startTimer > ai.reactionDelay + (onLap1Launch ? 0.08 : 0.45) &&
         !inExtremeHairpin &&
-        (launchBlockedAhead ||
-          (closestAheadGap < 42 &&
-            (closingSpeed > 0.8 || closestAheadGap < 18 || targetSpeed > closestAheadSpeed + 2.0) &&
-            (Math.abs(k15) < 0.018 || closestAheadGap < 16)));
+        !approachingPitEntry;
+      const shouldAttemptPass =
+        (slowHazardAhead && !approachingPitEntry) ||
+        (canRaceOvertake &&
+          (activeAheadGap < 42 &&
+            (closingSpeed > 0.8 || activeAheadGap < 18 || targetSpeed > activeAheadSpeed + 2.0) &&
+            (Math.abs(k15) < 0.018 || activeAheadGap < 16)));
 
       if (shouldAttemptPass && ai.overtakeCooldown <= 0) {
-        const spaceLeft = closestAheadD - -maxLineOffset;
-        const spaceRight = maxLineOffset - closestAheadD;
+        const spaceLeft = activeAheadD - (-maxPassOff);
+        const spaceRight = maxPassOff - activeAheadD;
         let pickSide = ai.overtakeSide;
 
-        // Pick or re-evaluate side with hysteresis so cars never weave wildly
-        if (pickSide === 0 || ai.laneTimer <= 0 || (pickSide < 0 && sideLeftBlocked) || (pickSide > 0 && sideRightBlocked)) {
-          if (sideLeftBlocked && !sideRightBlocked) pickSide = 1;
-          else if (sideRightBlocked && !sideLeftBlocked) pickSide = -1;
-          else if (spaceLeft > spaceRight + 0.6) pickSide = -1;
-          else if (spaceRight > spaceLeft + 0.6) pickSide = 1;
-          else pickSide = d < closestAheadD ? -1 : 1;
+        const leftFree = !sideLeftBlocked && !avoidLeftBlocked && spaceLeft > 2.35;
+        const rightFree = !sideRightBlocked && !avoidRightBlocked && spaceRight > 2.35;
+
+        // Pick or re-evaluate open lane checking ALL nearby cars & total track width!
+        if (
+          pickSide === 0 ||
+          ai.laneTimer <= 0 ||
+          (pickSide < 0 && (!leftFree || sideLeftBlocked)) ||
+          (pickSide > 0 && (!rightFree || sideRightBlocked))
+        ) {
+          if (leftFree && !rightFree) pickSide = -1;
+          else if (rightFree && !leftFree) pickSide = 1;
+          else if (spaceLeft > spaceRight + 1.0 && spaceLeft > 2.35 && !sideLeftBlocked) pickSide = -1;
+          else if (spaceRight > spaceLeft + 1.0 && spaceRight > 2.35 && !sideRightBlocked) pickSide = 1;
+          else if (sideLeftBlocked && !sideRightBlocked && spaceRight > 2.2) pickSide = 1;
+          else if (sideRightBlocked && !sideLeftBlocked && spaceLeft > 2.2) pickSide = -1;
+          else pickSide = spaceLeft >= spaceRight ? -1 : 1;
 
           ai.overtakeSide = pickSide;
-          ai.laneTimer = onLap1Launch ? 0.65 : 1.15;
+          ai.laneTimer = slowHazardAhead ? 0.55 : (onLap1Launch ? 0.70 : 1.15);
         }
 
-        const minSep = CAR_CONSTANTS.widthM + (onLap1Launch ? 1.05 : 1.45); // tighter Lap 1 fan-out
-        const desiredPassD = closestAheadD + pickSide * minSep;
-        tacticalLane = clamp(desiredPassD, -maxLineOffset, maxLineOffset);
+        const minSep = CAR_CONSTANTS.widthM + (inStartProcedure ? 1.65 : 1.45) + (threatAheadIsPlayer ? 0.30 : 0);
+        const desiredPassD = activeAheadD + pickSide * minSep;
+        tacticalLane = clamp(desiredPassD, -maxPassOff, maxPassOff);
         ai.defendSide = 0;
       } else {
-        if (closestAheadGap > 45) ai.overtakeSide = 0;
+        if (activeAheadGap > 45) ai.overtakeSide = 0;
 
-        // One-move defense against car attacking closely behind (<= 18m)
+        // Avoid aggressive defense during the opening starting procedure; defend only once race settles!
         const shouldDefend =
+          !inStartProcedure &&
+          !approachingPitEntry &&
           closestBehindGap <= 18 &&
           (closestBehindFast || closestBehindGap <= 12) &&
           ai.aggressionSeed > 0.42 &&
@@ -970,7 +1066,6 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
 
         if (shouldDefend) {
           if (ai.defendTimer <= 0 || ai.defendSide === 0) {
-            // Defend inside line of upcoming turn, or mirror opposite if attacker already pulled wide
             const kUp = Math.abs(k35) > 0.004 ? k35 : k65;
             if (Math.abs(kUp) > 0.004) {
               ai.defendSide = kUp > 0 ? 1 : -1;
@@ -989,26 +1084,57 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
         }
       }
 
-      // Prevent rear-ending if stuck directly behind slower car
-      if (closestAheadGap < 11.5 && closestAheadWidthBlocked && closingSpeed > 1.2) {
-        antiRamThrottleCap = 0.0;
-        antiRamBrake = clamp((closingSpeed - 0.8) / 8.0 + (11.5 - closestAheadGap) * 0.06, 0, 0.88);
-      } else if (closestAheadGap < 18.0 && closestAheadWidthBlocked && closingSpeed > 3.5) {
-        antiRamThrottleCap = 0.30;
-        antiRamBrake = clamp((closingSpeed - 3.0) / 14.0, 0, 0.45);
+      // Proactive Time-To-Collision anti-ram lift & brake — hold ZERO throttle while laterally overlapping a stopped/slow car ahead!
+      if (activeAheadBlocked && activeAheadGap < 28) {
+        const latGap = Math.abs(activeAheadD - d);
+        const netGap = Math.max(0.2, activeAheadGap - 5.4);
+        const ttc = closingSpeed > 0.25 ? netGap / closingSpeed : 99;
+        const tightFollow = inStartProcedure ? 12.5 : 9.5;
+        if (activeAheadGap < 10.5 && latGap < 2.25) {
+          // Do NOT accelerate past while nose still overlaps the stalled/slow car's rear!
+          antiRamThrottleCap = 0.0;
+          antiRamBrake = clamp(Math.max(0.28, (10.5 - activeAheadGap) * 0.14), 0.25, 0.96);
+        } else if (ttc < 1.9 || (activeAheadGap < tightFollow && closingSpeed > 0.15) || activeAheadGap < 7.8) {
+          antiRamThrottleCap = 0.0;
+          const distTerm = clamp((tightFollow - activeAheadGap) * 0.08, 0, 0.75);
+          const ttcTerm = ttc < 2.5 ? clamp((2.5 - ttc) * 0.42, 0, 0.85) : 0;
+          antiRamBrake = clamp(Math.max(distTerm, ttcTerm, closingSpeed > 1.2 ? (closingSpeed - 0.5) / 8.5 : 0), 0.10, 0.94);
+        } else if (ttc < 3.4 || (activeAheadGap < (inStartProcedure ? 18.0 : 14.5) && closingSpeed > 0.5)) {
+          antiRamThrottleCap = inStartProcedure ? 0.18 : 0.30;
+          antiRamBrake = clamp((closingSpeed - 0.5) / 14.0 + (inStartProcedure && activeAheadGap < 14 ? 0.18 : 0), 0, 0.45);
+        }
       }
     }
 
-    // Never steer into a car directly alongside
-    if (sideLeftBlocked && tacticalLane < d - 0.2) tacticalLane = Math.max(tacticalLane, d + 0.1);
-    if (sideRightBlocked && tacticalLane > d + 0.2) tacticalLane = Math.min(tacticalLane, d - 0.1);
+    // Never steer into a car directly alongside — and gently hold extra room side-by-side!
+    const roomBuf = inStartProcedure ? 2.85 : 2.45;
+    if (sideLeftBlocked) {
+      const safeRightOfLeft = nearestSideLeftD + roomBuf;
+      if (tacticalLane < safeRightOfLeft && (!sideRightBlocked || safeRightOfLeft < nearestSideRightD - 2.2)) {
+        tacticalLane = Math.max(tacticalLane, safeRightOfLeft);
+      } else if (tacticalLane < d - 0.15) {
+        tacticalLane = d + 0.05;
+      }
+    }
+    if (sideRightBlocked) {
+      const safeLeftOfRight = nearestSideRightD - roomBuf;
+      if (tacticalLane > safeLeftOfRight && (!sideLeftBlocked || safeLeftOfRight > nearestSideLeftD + 2.2)) {
+        tacticalLane = Math.min(tacticalLane, safeLeftOfRight);
+      } else if (tacticalLane > d + 0.15) {
+        tacticalLane = d - 0.05;
+      }
+    }
 
-    // Keep safely inside track margins
-    tacticalLane = clamp(tacticalLane, -halfW + 1.35, halfW - 1.35);
+    // Keep safely inside track margins (except when actually entering pit lane!)
+    if (!approachingPitEntry) {
+      tacticalLane = clamp(tacticalLane, -halfW + 1.35, halfW - 1.35);
+    } else {
+      tacticalLane = clamp(tacticalLane, -halfW + 0.9, halfW - 0.9);
+    }
   }
 
   ai.targetLane = tacticalLane;
-  const laneRate = car.blueFlag ? 4.5 : (onLap1Launch ? 7.5 : (4.8 + ai.racecraftIQ * 1.4));
+  const laneRate = car.blueFlag ? 4.5 : (inPitLane || enteringPitLane ? 6.5 : (inStartProcedure ? 6.8 : (4.8 + ai.racecraftIQ * 1.4)));
   const laneAlpha = 1.0 - Math.exp(-stepDt * laneRate);
   ai.smoothedTargetLane += (tacticalLane - ai.smoothedTargetLane) * laneAlpha;
 
@@ -1094,12 +1220,13 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     rawThrottle *= clamp(1.0 - (Math.abs(slipAngle) - 0.16) * 2.2, 0.35, 1.0);
   }
 
-  // Subtle staggered race-start launch modulation
-  if (ai.startTimer >= ai.reactionDelay && ai.startTimer < ai.reactionDelay + 1.65) {
-    const launchProgress = clamp((ai.startTimer - ai.reactionDelay) / 1.65, 0, 1);
-    const wetLaunchScale = clamp(1.0 - wetness * 0.28, 0.68, 1.0);
-    const lowStartScale = car.lowPowerStart ? 0.85 : 1.0;
-    const launchCap = clamp((ai.launchMod * 0.72 + launchProgress * 0.36) * wetLaunchScale * lowStartScale, 0.45, 1.0);
+  // Human-like staggered race-start launch modulation over 2.6s (not full rocket-launch!)
+  if (ai.startTimer >= ai.reactionDelay && ai.startTimer < ai.reactionDelay + 2.6) {
+    const launchProgress = clamp((ai.startTimer - ai.reactionDelay) / 2.6, 0, 1);
+    const wetLaunchScale = clamp(1.0 - wetness * 0.30, 0.66, 1.0);
+    const lowStartScale = car.lowPowerStart ? 0.82 : 1.0;
+    const smoothCurve = launchProgress * launchProgress * (3 - 2 * launchProgress);
+    const launchCap = clamp((ai.launchMod * 0.56 + smoothCurve * 0.44) * wetLaunchScale * lowStartScale, 0.38, 1.0);
     rawThrottle = Math.min(rawThrottle, launchCap);
   }
 
@@ -1188,7 +1315,8 @@ export function computeAIControls(car, allCars, track, regSpec, raceState, dt) {
     battMJ > 0.7 &&
     boostTrigger &&
     wetBoostOk &&
-    ai.startTimer > ai.reactionDelay + 1.8
+    ai.startTimer > ai.reactionDelay + 6.5 &&
+    !inStartProcedure
   ) {
     ai.boostActive = true;
   }
