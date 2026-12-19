@@ -51,10 +51,12 @@ export function App() {
       unit: 'KM/H',
       haloMode: 'solid',
       powerMode: 'BALANCED',
+      mouseSteering: false,
       engineerMuted: true,
     };
   });
 
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -62,8 +64,28 @@ export function App() {
     return (
       <SessionHub
         teams={TEAM_IDENTITIES}
+        defaultSession={lastPrefs?.sessionMode}
+        defaultTrackId={lastPrefs?.track.id}
+        defaultTeamId={lastPrefs?.team.id}
+        defaultDriverId={lastPrefs?.driver.id}
+        defaultUnit={lastPrefs?.unit}
+        defaultHaloMode={lastPrefs?.haloMode}
+        defaultPowerMode={lastPrefs?.powerMode}
+        defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
+        defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
         onStartSession={(cfg) => {
+          setLastPrefs({
+            sessionMode: cfg.sessionMode,
+            track: cfg.track,
+            team: cfg.team,
+            driver: cfg.driver,
+            unit: cfg.unit,
+            haloMode: cfg.haloMode,
+            powerMode: cfg.powerMode,
+            mouseSteering: cfg.mouseSteering,
+            engineerMuted: cfg.engineerMuted,
+          });
           setFinishSummary(null);
           setActiveSession(cfg);
         }}
@@ -228,7 +250,8 @@ const GameViewport: React.FC<{
 
             <div className="f1-key-ref-grid">
               <span><strong>WASD / Arrows:</strong> Drive</span>
-              <span><strong>Mouse L / R + X:</strong> Accel / Brake / Steer</span>
+              <span><strong>{config.mouseSteering ? 'Mouse L / R + X:' : 'Mouse L / R:'}</strong> {config.mouseSteering ? 'Accel / Brake / Steer' : 'Accel / Brake'}</span>
+              <span><strong>Mouse Steer:</strong> {config.mouseSteering ? 'On (Locked)' : 'Off (Locked)'}</span>
               <span><strong>Space / E:</strong> Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
               <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>
@@ -237,8 +260,7 @@ const GameViewport: React.FC<{
               <span><strong>H:</strong> Halo Pillar Mode</span>
               <span><strong>L (hold):</strong> Look-Back</span>
               <span><strong>1:</strong> Autopilot (No PB/Quali)</span>
-              <span><strong>R:</strong> Reset to Track</span>
-              <span><strong>Esc:</strong> Pause / Resume</span>
+              <span><strong>R / Esc:</strong> Reset / Pause</span>
             </div>
 
             <div className="f1-modal-actions">

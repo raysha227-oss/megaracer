@@ -229,16 +229,20 @@ export class F1GameEngine {
 
     // 9. Cameras & Input
     this.camCtrl = new F1CameraController('TCAM');
-    this.inputCtrl = new F1InputController(this.container, {
-      onCycleCamera: () => this.camCtrl.cycleMode(this.playerRig),
-      onCycleHalo: () => {
-        const nextIdx = (HALO_MODES.indexOf(this.playerRig.haloMode) + 1) % HALO_MODES.length;
-        this.playerRig.setHaloMode(HALO_MODES[nextIdx]);
+    this.inputCtrl = new F1InputController(
+      this.container,
+      {
+        onCycleCamera: () => this.camCtrl.cycleMode(this.playerRig),
+        onCycleHalo: () => {
+          const nextIdx = (HALO_MODES.indexOf(this.playerRig.haloMode) + 1) % HALO_MODES.length;
+          this.playerRig.setHaloMode(HALO_MODES[nextIdx]);
+        },
+        onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
+        onTogglePause: () => this.setPaused(!this.paused),
+        onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
       },
-      onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
-      onTogglePause: () => this.setPaused(!this.paused),
-      onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
-    });
+      { mouseSteeringEnabled: opts.config.mouseSteering }
+    );
 
     if (this.debugCamMode) {
       this.placeCarRigFromState();

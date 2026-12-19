@@ -45,6 +45,7 @@ export interface SessionLaunchConfig {
   unit: 'KM/H' | 'MPH';
   haloMode: HaloMode;
   powerMode: PowerMode;
+  mouseSteering: boolean;
   engineerMuted: boolean;
 }
 
@@ -58,6 +59,7 @@ export interface SessionHubProps {
   defaultUnit?: 'KM/H' | 'MPH';
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
+  defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
   onStartSession: (config: SessionLaunchConfig) => void;
@@ -113,6 +115,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultUnit = 'KM/H',
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
+  defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
   onStartSession,
@@ -134,6 +137,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   const [unit, setUnit] = useState<'KM/H' | 'MPH'>(defaultUnit);
   const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
+  const [mouseSteering, setMouseSteering] = useState<boolean>(defaultMouseSteering);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
 
   const selectedTrack = useMemo(
@@ -187,6 +191,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       unit,
       haloMode,
       powerMode,
+      mouseSteering,
       engineerMuted,
     });
   };
@@ -212,6 +217,22 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                 onClick={() => setPowerMode(pm.id)}
               >
                 {pm.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="hub-segmented" role="group" aria-label="Steering input (locked during session)">
+            {([
+              [false, 'Mouse Steer: Off'],
+              [true, 'Mouse Steer: On'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={label}
+                type="button"
+                className={mouseSteering === val ? 'active' : ''}
+                onClick={() => setMouseSteering(val)}
+              >
+                {label}
               </button>
             ))}
           </div>

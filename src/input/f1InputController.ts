@@ -27,6 +27,11 @@ export interface InputCallbacks {
   onToggleAutopilot?: (enabled: boolean) => void;
 }
 
+export interface InputOptions {
+  /** Immutable for the session: enables horizontal mouse steering when true. */
+  mouseSteeringEnabled?: boolean;
+}
+
 const TYRES: TyreCompound[] = ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'];
 const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
 const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
@@ -35,6 +40,7 @@ const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
 export class F1InputController {
   private readonly targetEl: HTMLElement;
   private readonly callbacks: InputCallbacks;
+  private readonly mouseSteeringEnabled: boolean;
 
   private readonly keys = new Set<string>();
   private mouseLeftDown = false;
@@ -64,9 +70,10 @@ export class F1InputController {
     togglePit: false,
   };
 
-  constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}) {
+  constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}, options: InputOptions = {}) {
     this.targetEl = targetEl;
     this.callbacks = callbacks;
+    this.mouseSteeringEnabled = Boolean(options.mouseSteeringEnabled);
     this.attach();
   }
 
@@ -76,7 +83,9 @@ export class F1InputController {
     window.addEventListener('blur', this.onBlur);
     this.targetEl.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('mousemove', this.onMouseMove);
+    if (this.mouseSteeringEnabled) {
+      window.addEventListener('mousemove', this.onMouseMove);
+    }
     this.targetEl.addEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -86,7 +95,9 @@ export class F1InputController {
     window.removeEventListener('blur', this.onBlur);
     this.targetEl.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
-    window.removeEventListener('mousemove', this.onMouseMove);
+    if (this.mouseSteeringEnabled) {
+      window.removeEventListener('mousemove', this.onMouseMove);
+    }
     this.targetEl.removeEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -117,6 +128,7 @@ export class F1InputController {
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
+    if (!this.mouseSteeringEnabled) return;
     this.mouseActive = true;
     this.lastMouseMoveMs = performance.now();
 
@@ -235,7 +247,7 @@ export class F1InputController {
     let targetSteer = 0;
     if (kbSteer !== 0) {
       targetSteer = kbSteer;
-    } else if (this.mouseActive) {
+    } else if (this.mouseSteeringEnabled && this.mouseActive) {
       if (document.pointerLockElement === this.targetEl && nowMs - this.lastMouseMoveMs > 180) {
         this.mouseSteerTarget *= Math.exp(-5.0 * stepDt);
         if (Math.abs(this.mouseSteerTarget) < 0.008) this.mouseSteerTarget = 0;
