@@ -133,14 +133,18 @@ export class F1InputController {
     this.lastMouseMoveMs = performance.now();
 
     if (document.pointerLockElement === this.targetEl) {
-      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0032, -1, 1);
+      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0022, -1, 1);
     } else {
       const rect = this.targetEl.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const rel = (e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.36);
+      const rel = (e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.44);
       const absRel = Math.abs(rel);
-      const shaped = absRel < 0.04 ? 0 : Math.sign(rel) * ((absRel - 0.04) / 0.96);
-      this.mouseSteerTarget = clamp(shaped, -1, 1);
+      if (absRel < 0.05) {
+        this.mouseSteerTarget = 0;
+      } else {
+        const norm = clamp((absRel - 0.05) / 0.95, 0, 1);
+        this.mouseSteerTarget = Math.sign(rel) * Math.pow(norm, 1.35);
+      }
     }
   };
 
@@ -255,7 +259,7 @@ export class F1InputController {
       targetSteer = this.mouseSteerTarget;
     }
 
-    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 10.5 : 13.0;
+    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 5.6 : 7.8;
     this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 

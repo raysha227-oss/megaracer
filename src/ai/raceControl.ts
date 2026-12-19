@@ -72,6 +72,7 @@ export class RaceControl2026 {
   public weatherProgress = 0; // 0..1 smooth transition driver
   public lightsTimerSec = 0;
   public lightsLit = 0;
+  public greenLightTimerSec = 0;
   public raceStarted = false;
   public raceFinished = false;
   public scActive = false;
@@ -244,19 +245,25 @@ export class RaceControl2026 {
   public step(playerInput: DriverInput, autopilotActive: boolean, autopilotInvalidated: boolean, dt: number, nowMs: number): void {
     const stepDt = Math.min(dt, 0.05);
 
-    // 1. 5-red-light Race Start Procedure
-    if (!this.raceStarted) {
+    // 1. 5-red-light -> GREEN GO! Race Start Procedure
+    if (this.sessionMode === 'RACE') {
       this.lightsTimerSec += stepDt;
+    }
+    if (!this.raceStarted) {
       if (this.lightsTimerSec < 2.5) {
         this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 0.45) + 1);
       } else if (this.lightsTimerSec >= 3.15) {
         this.lightsLit = 0;
         this.raceStarted = true;
+        this.greenLightTimerSec = 1.65;
         this.flag = 'GREEN';
       }
-      this.track.updateStartLights(this.lightsLit);
-      // Allow player revs on grid without launching early
+      this.track.updateStartLights(this.lightsLit, this.raceStarted);
       return;
+    }
+    if (this.greenLightTimerSec > 0) {
+      this.greenLightTimerSec = Math.max(0, this.greenLightTimerSec - stepDt);
+      this.track.updateStartLights(0, this.greenLightTimerSec > 0);
     }
 
     // 2. Smooth Dynamic Weather Transitions (DRY -> DAMP -> WET)
@@ -305,11 +312,10 @@ export class RaceControl2026 {
       // Smooth slipstream behind car directly ahead within 32 m & lateral 2.6 m
       this.physicsCtx.slipstreamBonus = this.computeSlipstream(r);
       this.physicsCtx.rewardPitBonusSec = r.isPlayer ? this.engineer.rewards.pitStopBonusSec : 0;
+      this.track.sampleAt(r.state.t, this.tmpSample);
+      this.physicsCtx.roadCurvature = this.tmpSample.curv;
 
       if (r.isPlayer && !autopilotActive) {
-        if (this.lightsTimerSec < 3.6 && this.sessionMode === 'RACE' && playerInput.throttle < 0.01) {
-          // Hold stationary cleanly at lights out if throttle untouched
-        }
         stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
         if (autopilotInvalidated) r.state.lapInvalidated = true;
       } else {
@@ -425,7 +431,8 @@ export class RaceControl2026 {
     if (r.state.pitState !== 'ON_TRACK' || r.state.retired) return;
     const halfW = this.track.widthMeters * 0.5;
     const margin = this.track.data.trackLimits?.whiteLineMarginMeters ?? 0.2;
-    const fourWheelsOff = Math.abs(r.state.lateralOffset) > halfW + 1.1 + margin;
+    // Exact 4-wheels-outside white line check (car half-width = 0.95m)
+    const fourWheelsOff = Math.abs(r.state.lateralOffset) > halfW + 0.85 + margin;
     if (!fourWheelsOff) return;
     if (Math.abs(deltaT(r.state.lastLimitFlagT, r.state.t)) < 0.04) return;
     if (this.sessionMode === 'QUALIFYING') {
@@ -456,7 +463,28 @@ export class RaceControl2026 {
     return best;
   }
 
-  /** 5-State Smart AI Controller (`START_AVOID`, `RACE_AND_DEFEND`, `HAZARD_REACT`, `PIT_STRATEGY`, `ERROR_RECOVERY`). */
+  private isLaneClear(self: GridRacer, candLat: number, minBackM: number, maxFrontM: number, latPad = 2.65): boolean {
+    const halfW = this.track.widthMeters * 0.5;
+    if (Math.abs(candLat) > halfW - 1.25) return false;
+    for (let i = 0; i < this.racers.length; i++) {
+      const o = this.racers[i];
+      if (o === self || o.state.pitState !== 'ON_TRACK') continue;
+      const dLong = deltaT(self.state.t, o.state.t) * this.track.lengthMeters;
+      if (dLong >= minBackM && dLong <= maxFrontM && Math.abs(o.state.lateralOffset - candLat) < latPad) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Disciplined 5-State Smart AI & Autopilot Controller:
+   * - Multi-horizon braking look-ahead using true F1 lateral G grip formula
+   * - Curvature-feedforward steering (clean apex tracking, zero oscillation)
+   * - Verified clear-lane overtaking (never slashes across into rival cars!)
+   * - Smooth early split around stalled/parked cars (zero start-line wing clips)
+   * - Strict F1 YELLOW / VSC / SC single-file no-overtake + BLUE flag yielding
+   */
   private computeAiInput(r: GridRacer, dt: number, nowMs: number): void {
     const inp = this.aiInput;
     inp.throttle = 1;
@@ -465,22 +493,45 @@ export class RaceControl2026 {
     inp.deploy = false;
     inp.togglePit = false;
 
-    if (this.lightsTimerSec < 3.15 + r.startReactionSec && this.sessionMode === 'RACE') {
+    if (this.lightsTimerSec < 3.15 + r.startReactionSec && this.sessionMode === 'RACE' && !r.isPlayer) {
       inp.throttle = 0;
       return;
     }
 
-    // Determine target speed from upcoming spline curvature
-    this.track.sampleAt(wrapT(r.state.t + 0.018), this.tmpSample);
-    const curvAhead = Math.abs(this.tmpSample.curv);
-    const targetCornerSpeed = clamp(92 / (1 + curvAhead * 68), 22, 92);
-    const weatherPace = this.weather === 'WET' ? 0.80 * r.wetSkill : this.weather === 'DAMP' ? 0.90 * r.wetSkill : 1.0;
-    const basePace = (0.88 + (r.paceMult - 0.95) * 0.85) * weatherPace;
-    let targetSpeed = Math.min(targetCornerSpeed * basePace, this.physicsCtx.speedCapMs ?? 96);
+    const lenM = this.track.lengthMeters;
+    const halfW = this.track.widthMeters * 0.5;
+    const weatherPace = this.weather === 'WET' ? 0.72 * r.wetSkill : this.weather === 'DAMP' ? 0.86 * r.wetSkill : 1.0;
+    const basePace = r.isPlayer ? 0.96 : (0.90 + (r.paceMult - 0.95) * 0.75) * weatherPace;
+    const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
 
-    // State 1: START_AVOID (first 400 m of Lap 1 widen bubbles)
-    const distFromStart = r.state.totalProgress * this.track.lengthMeters;
-    if (distFromStart < 400 && this.sessionMode === 'RACE') {
+    // Sample current curvature for feedforward steering
+    this.track.sampleAt(r.state.t, this.tmpSample);
+    const curvNow = this.tmpSample.curv;
+
+    // Multi-horizon braking look-ahead (scans ~15 m .. ~260 m ahead!)
+    let targetSpeed = Math.min(93 * basePace, this.physicsCtx.speedCapMs ?? 96);
+    const horizDist = [16, 38, 72, 115, 165, 225];
+    for (let h = 0; h < horizDist.length; h++) {
+      const dm = horizDist[h];
+      this.track.sampleAt(wrapT(r.state.t + dm / lenM), this.tmpSample);
+      const absC = Math.abs(this.tmpSample.curv);
+      if (absC < 0.0018) continue;
+      // True F1 lateral accel ceiling (lower downforce in slow hairpins!)
+      const estSpeedRatio = absC > 0.04 ? 0.15 : absC > 0.02 ? 0.35 : 0.55;
+      const approxG = (20.2 + 28.0 * estSpeedRatio * estSpeedRatio) * (r.state.tyreWear > 0.6 ? 0.84 : 1.0) * weatherPace;
+      const marginMult = absC > 0.04 ? 0.74 : (r.isPlayer ? 0.86 : 0.84);
+      const safeCornerMs = clamp(Math.sqrt(approxG / absC) * marginMult, 11, 93);
+      // Braking distance envelope (15.5 m/s^2 safe threshold braking + early turn-in buffer)
+      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 15.5 * Math.max(0, dm - 18));
+      targetSpeed = Math.min(targetSpeed, entryAllowance);
+    }
+    if (this.physicsCtx.speedCapMs !== undefined) {
+      targetSpeed = Math.min(targetSpeed, this.physicsCtx.speedCapMs);
+    }
+
+    // Determine AI state
+    const distFromStart = r.state.totalProgress * lenM;
+    if (distFromStart < 450 && this.sessionMode === 'RACE') {
       r.brain = 'START_AVOID';
     } else if (r.errorTimerSec > 0) {
       r.brain = 'ERROR_RECOVERY';
@@ -491,43 +542,100 @@ export class RaceControl2026 {
       r.brain = 'RACE_AND_DEFEND';
     }
 
-    // Hazard detection (slow/retired/gravel cars directly ahead)
-    let steerTargetLat = r.preferredLane;
-    const halfW = this.track.widthMeters * 0.5;
+    // Find closest car directly ahead in our lane + gentle racing-line lateral goal
+    let steerTargetLat = clamp(r.preferredLane, -(halfW - 1.8), halfW - 1.8);
+    // Subtle corner apex anticipation on racing line when alone
+    if (Math.abs(curvNow) > 0.004 && r.brain === 'RACE_AND_DEFEND') {
+      const apexSide = curvNow > 0 ? 1 : -1;
+      steerTargetLat = apexSide * Math.min(halfW - 2.2, 2.2);
+    }
+
+    let closestAhead: GridRacer | null = null;
+    let closestDist = 999;
+    let leaderProgress = r.state.totalProgress;
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
+      if (o.state.totalProgress > leaderProgress) leaderProgress = o.state.totalProgress;
       if (o === r || o.state.pitState !== 'ON_TRACK') continue;
-      const distM = forwardDeltaT(r.state.t, o.state.t) * this.track.lengthMeters;
-      const latDiff = o.state.lateralOffset - r.state.lateralOffset;
-      const bubble = r.brain === 'START_AVOID' ? 3.2 : 2.5;
-      if (distM > 2 && distM < 28 && Math.abs(latDiff) < bubble) {
-        if (o.state.retired || o.state.speedMs < r.state.speedMs * 0.72) {
-          r.brain = 'HAZARD_REACT';
-          steerTargetLat = o.state.lateralOffset >= 0 ? -halfW * 0.52 : halfW * 0.52;
-        } else if (distM < 14 && r.brain === 'START_AVOID') {
-          targetSpeed = Math.min(targetSpeed, o.state.speedMs * 0.96);
-          steerTargetLat = o.state.lateralOffset >= 0 ? -2.8 : 2.8;
-        } else if (this.track.isInOvertakeZone(r.state.t) && !r.defendUsed && !r.isPlayer) {
-          // One clean defensive/attacking move
-          steerTargetLat = o.state.lateralOffset >= 0 ? -2.6 : 2.6;
-          r.defendUsed = true;
+      const distM = forwardDeltaT(r.state.t, o.state.t) * lenM;
+      const latDiff = Math.abs(o.state.lateralOffset - r.state.lateralOffset);
+      if (distM > 1.5 && distM < 42 && latDiff < 2.55) {
+        if (distM < closestDist) {
+          closestDist = distM;
+          closestAhead = o;
         }
       }
     }
 
-    // Error roll at circuit mistake zones (organic lockup/wide/gravel)
-    if (!r.isPlayer && r.brain === 'RACE_AND_DEFEND' && r.state.lap >= 2 && this.track.data.aiProfile?.mistakeZonesT) {
-      if (Math.random() < r.errorRate * 0.008 * dt) {
-        r.errorTimerSec = 2.6;
-        steerTargetLat = halfW + 2.2;
+    // Blue-flag yielding for lapped backmarkers
+    if (!r.isPlayer && leaderProgress - r.state.totalProgress > 0.85 && this.sessionMode === 'RACE') {
+      for (let i = 0; i < this.racers.length; i++) {
+        const o = this.racers[i];
+        if (o === r || o.state.pitState !== 'ON_TRACK') continue;
+        const behindM = forwardDeltaT(o.state.t, r.state.t) * lenM;
+        if (behindM > 2 && behindM < 24 && o.state.totalProgress > r.state.totalProgress + 0.5) {
+          const yieldLat = r.state.lateralOffset >= 0 ? halfW - 2.1 : -(halfW - 2.1);
+          if (this.isLaneClear(r, yieldLat, -10, 14, 2.2)) steerTargetLat = yieldLat;
+          targetSpeed *= 0.86;
+          break;
+        }
+      }
+    }
+
+    // Hazard / Traffic Avoidance & Clean Overtaking Discipline
+    if (closestAhead) {
+      const aheadSpeed = closestAhead.state.speedMs;
+      const isStalled = closestAhead.state.retired || aheadSpeed < 10;
+      const gapM = r.brain === 'START_AVOID' ? 11.0 : 8.5 + Math.min(10, r.state.speedMs * 0.14);
+
+      if (isStalled && closestDist < 38) {
+        // Early clean split around stalled/parked cars (zero wing clips!)
+        r.brain = 'HAZARD_REACT';
+        const leftCand = closestAhead.state.lateralOffset - 3.6;
+        const rightCand = closestAhead.state.lateralOffset + 3.6;
+        const pickLeft = leftCand > -(halfW - 1.4) && this.isLaneClear(r, leftCand, -5, 22, 2.4);
+        const pickRight = rightCand < halfW - 1.4 && this.isLaneClear(r, rightCand, -5, 22, 2.4);
+        if (pickLeft && (!pickRight || Math.abs(leftCand - r.state.lateralOffset) <= Math.abs(rightCand - r.state.lateralOffset))) {
+          steerTargetLat = leftCand;
+        } else if (pickRight) {
+          steerTargetLat = rightCand;
+        } else {
+          // Completely boxed in -> brake safely instead of ramming!
+          targetSpeed = Math.min(targetSpeed, aheadSpeed * 0.5);
+        }
+      } else if (!noOvertakeFlag && r.brain !== 'START_AVOID' && closestDist < 26 && targetSpeed > aheadSpeed + 1.5 && !closestAhead.state.retired) {
+        // Attempt clean verified pass only when target lane is completely clear
+        const passDir = closestAhead.state.lateralOffset >= 0 ? -1 : 1;
+        const candLat = clamp(closestAhead.state.lateralOffset + passDir * 3.1, -(halfW - 1.8), halfW - 1.8);
+        if (this.isLaneClear(r, candLat, -8, 26, 2.6)) {
+          steerTargetLat = candLat;
+          if (Math.abs(r.state.lateralOffset - closestAhead.state.lateralOffset) < 2.15 && closestDist < gapM) {
+            targetSpeed = Math.min(targetSpeed, aheadSpeed + 0.5);
+          }
+        } else {
+          // Blocked -> tuck smoothly behind at safe following distance
+          targetSpeed = Math.min(targetSpeed, aheadSpeed * (closestDist < gapM ? 0.85 : 0.98));
+        }
+      } else if (closestDist < gapM + 10) {
+        // Under YELLOW/VSC/SC or Lap 1 grid start -> hold clean single-file spacing!
+        const brakeRatio = clamp((closestDist - 5.5) / Math.max(4, gapM), 0, 1);
+        targetSpeed = Math.min(targetSpeed, aheadSpeed * (0.72 + 0.28 * brakeRatio));
+      }
+    }
+
+    // Error roll at circuit mistake zones (AI only, never Autopilot!)
+    if (!r.isPlayer && !noOvertakeFlag && r.brain === 'RACE_AND_DEFEND' && r.state.lap >= 2 && this.track.data.aiProfile?.mistakeZonesT) {
+      if (Math.random() < r.errorRate * 0.005 * dt) {
+        r.errorTimerSec = 2.4;
+        steerTargetLat = halfW + 1.8;
       }
     }
     if (r.brain === 'ERROR_RECOVERY') {
       targetSpeed *= 0.72;
-      if (r.errorTimerSec < 1.2) steerTargetLat = 0; // safely rejoin off line
+      if (r.errorTimerSec < 1.2) steerTargetLat = 0;
     }
 
-    // Pit strategy & undercut response + occasional fake pit dummy!
+    // Pit strategy & undercut response + occasional fake pit dummy (AI only)
     const pit = this.track.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     if (!r.isPlayer && r.state.pitState === 'ON_TRACK' && r.state.lap < this.totalLaps && this.sessionMode === 'RACE') {
@@ -535,12 +643,12 @@ export class RaceControl2026 {
         (this.weather === 'WET' && r.state.compound !== 'WET') ||
         (this.weather === 'DAMP' && r.state.compound !== 'INTER' && r.state.compound !== 'WET');
       const playerJustBoxed = this.player.state.pitState === 'AUTO_DRIVE_IN' || this.player.state.pitState === 'SERVICING';
-      const coverUndercut = playerJustBoxed && Math.abs(r.state.totalProgress - this.player.state.totalProgress) * this.track.lengthMeters < 180 && r.state.pitStopsDone === 0 && r.undercutAggression > 0.65;
+      const coverUndercut = playerJustBoxed && Math.abs(r.state.totalProgress - this.player.state.totalProgress) * lenM < 180 && r.state.pitStopsDone === 0 && r.undercutAggression > 0.65;
 
       if (r.state.tyreWear > 0.68 || wantWeatherPit || coverUndercut) {
         r.state.nextCompound = this.weather === 'WET' ? 'WET' : this.weather === 'DAMP' ? 'INTER' : r.state.compound === 'SOFT' ? 'HARD' : 'MEDIUM';
         inp.togglePit = true;
-        this.engineer.reportRivalPit(r.driverCode, 'BOXING', (r.state.totalProgress - this.player.state.totalProgress) * this.track.lengthMeters / 65, nowMs);
+        this.engineer.reportRivalPit(r.driverCode, 'BOXING', (r.state.totalProgress - this.player.state.totalProgress) * lenM / 65, nowMs);
       } else if (!r.fakePitAnnounced && isInRangeT(r.state.t, wrapT(pit.entryT - 0.08), pit.entryT) && Math.random() < r.fakePitProb * 0.04 * dt) {
         r.fakePitAnnounced = true;
         this.engineer.reportRivalPit(r.driverCode, 'FAKE_PIT', 2.0, nowMs);
@@ -552,49 +660,84 @@ export class RaceControl2026 {
       targetSpeed = pit.optimalTurnInSpeedKmh ? pit.optimalTurnInSpeedKmh / 3.6 : 30;
     }
 
-    // Smooth steering toward target lateral offset
-    const latErr = clamp((steerTargetLat - r.state.lateralOffset) * 0.18, -0.75, 0.75);
-    inp.steer = clamp(latErr - r.state.headingOffset * 1.15, -1, 1);
+    // Curvature-feedforward steering + smooth PD lateral/heading tracking (works seamlessly for BOTH AI & Autopilot!)
+    const speedRatio = clamp(r.state.speedMs / 96.5, 0, 1);
+    const maxFrontAngle = 0.36 * (1 - 0.82 * Math.pow(speedRatio, 0.68));
+    const neededFrontAngle = Math.atan(curvNow * 3.4);
+    const ffNorm = clamp(neededFrontAngle / Math.max(0.04, maxFrontAngle), -0.95, 0.95);
+    const latErr = clamp((steerTargetLat - r.state.lateralOffset) * 0.095, -0.42, 0.42);
+    const pdCorrection = latErr - r.state.headingOffset * 1.45;
+    const desiredLinear = clamp(ffNorm + pdCorrection, -1, 1);
+    // Invert the 1.48 nonlinear steering shaping curve inside f1Physics so AI tracks smoothly
+    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.48);
 
-    // Throttle / brake tracking
-    if (r.state.speedMs > targetSpeed + 1.5) {
+    // Smooth throttle / brake tracking
+    if (r.state.speedMs > targetSpeed + 1.2) {
       inp.throttle = 0;
-      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.09, 0.1, 1);
+      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.11, 0.12, 1);
+    } else if (r.state.speedMs > targetSpeed - 0.6) {
+      inp.throttle = 0.25;
+      inp.brake = 0;
     } else {
-      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.14 + 0.5, 0.2, 1);
+      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.14 + 0.48, 0.25, 1);
       inp.brake = 0;
     }
-    inp.deploy = !r.isPlayer && curvAhead < 0.002 && r.state.ersCharge > 45 && this.track.isInOvertakeZone(r.state.t);
+    inp.deploy = !r.isPlayer && !noOvertakeFlag && Math.abs(curvNow) < 0.002 && r.state.ersCharge > 45 && this.track.isInOvertakeZone(r.state.t);
   }
 
   private resolveCollisions(): void {
     const n = this.racers.length;
+    const lenM = this.track.lengthMeters;
     for (let i = 0; i < n; i++) {
       const a = this.racers[i];
       if (a.state.pitState !== 'ON_TRACK' || a.state.ghostTimerSec > 0 || a.state.retired) continue;
       for (let j = i + 1; j < n; j++) {
         const b = this.racers[j];
         if (b.state.pitState !== 'ON_TRACK' || b.state.ghostTimerSec > 0 || b.state.retired) continue;
-        const dLong = deltaT(a.state.t, b.state.t) * this.track.lengthMeters;
-        if (Math.abs(dLong) > 4.4) continue;
+        const dLong = deltaT(a.state.t, b.state.t) * lenM;
+        const absLong = Math.abs(dLong);
+        if (absLong > 4.9) continue;
         const dLat = b.state.lateralOffset - a.state.lateralOffset;
-        if (Math.abs(dLat) > 2.05) continue;
+        const absLat = Math.abs(dLat);
+        if (absLat > 2.02) continue;
 
-        // Solid lateral impulse + minor speed scrub + proportional wing damage
-        const pushLat = (2.05 - Math.abs(dLat)) * 0.52 * (dLat >= 0 ? 1 : -1);
-        a.state.lateralOffset -= pushLat;
-        b.state.lateralOffset += pushLat;
-        a.state.lateralVel -= pushLat * 2.5;
-        b.state.lateralVel += pushLat * 2.5;
+        // Separate cleanly along the shallower overlap axis (stops sticky overlapping cars!)
+        const penLat = 2.02 - absLat;
+        const penLong = 4.9 - absLong;
+        const relSpeedLong = a.state.speedMs - b.state.speedMs;
 
-        const relSpeed = Math.abs(a.state.speedMs - b.state.speedMs);
-        a.state.speedMs *= 0.94;
-        b.state.speedMs *= 0.94;
-        if (relSpeed > 5) {
-          const dmg = clamp((relSpeed - 4) * 0.015, 0, 0.25);
-          a.state.frontWingDamage = Math.min(1, a.state.frontWingDamage + dmg);
-          b.state.frontWingDamage = Math.min(1, b.state.frontWingDamage + dmg);
-          if (relSpeed > 18) this.yellowTimerSec = Math.max(this.yellowTimerSec, 6);
+        if (penLong < penLat * 1.8) {
+          // Longitudinal bump separation (rear-end touch)
+          const dir = dLong >= 0 ? 1 : -1;
+          const pushT = (penLong * 0.52) / lenM;
+          a.state.t = wrapT(a.state.t - dir * pushT);
+          b.state.t = wrapT(b.state.t + dir * pushT);
+          const closing = Math.abs(relSpeedLong);
+          if (closing > 0.5) {
+            const avg = (a.state.speedMs + b.state.speedMs) * 0.5;
+            a.state.speedMs = a.state.speedMs * 0.65 + avg * 0.35;
+            b.state.speedMs = b.state.speedMs * 0.65 + avg * 0.35;
+          }
+          if (closing > 7) {
+            const dmg = clamp((closing - 6) * 0.015, 0, 0.25);
+            a.state.frontWingDamage = Math.min(1, a.state.frontWingDamage + dmg);
+            b.state.frontWingDamage = Math.min(1, b.state.frontWingDamage + dmg * 0.5);
+            if (closing > 18) this.yellowTimerSec = Math.max(this.yellowTimerSec, 6);
+          }
+        } else {
+          // Lateral wheel-to-wheel rub separation
+          const dir = dLat >= 0 ? 1 : -1;
+          const pushLat = penLat * 0.52 * dir;
+          a.state.lateralOffset -= pushLat;
+          b.state.lateralOffset += pushLat;
+          a.state.lateralVel -= pushLat * 1.8;
+          b.state.lateralVel += pushLat * 1.8;
+          const relLat = Math.abs(a.state.lateralVel - b.state.lateralVel);
+          if (relLat > 4.5) {
+            const dmg = clamp((relLat - 4) * 0.014, 0, 0.22);
+            a.state.frontWingDamage = Math.min(1, a.state.frontWingDamage + dmg);
+            b.state.frontWingDamage = Math.min(1, b.state.frontWingDamage + dmg);
+          }
         }
       }
     }
@@ -635,6 +778,13 @@ export class RaceControl2026 {
       teamShortName: r.teamShortName,
       bestLapSec: r.bestQualiLapSec ?? r.state.bestLapSec ?? (90 + i * 0.14),
     }));
+  }
+
+  public getStartLightsHud(): { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number } {
+    if (this.sessionMode !== 'RACE') return { phase: 'HIDDEN', redLit: 0 };
+    if (!this.raceStarted) return { phase: 'COUNTDOWN', redLit: this.lightsLit };
+    if (this.greenLightTimerSec > 0) return { phase: 'GO', redLit: 0 };
+    return { phase: 'HIDDEN', redLit: 0 };
   }
 
   public getTrackData(): TrackData2026 {

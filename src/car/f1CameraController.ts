@@ -66,32 +66,35 @@ export class F1CameraController {
       return;
     }
 
-    // 2. T-Cam & Broadcast Offset T-Cam (clears Halo hoop cleanly, views nose + wishbones + front tyres)
+    // 2. T-Cam & Broadcast Offset T-Cam (clears Halo hoop cleanly, views nose + mirrors + front tyres)
     if (this.mode === 'TCAM' || this.mode === 'TCAM_OFFSET') {
       rig.setCockpitActive(false, true);
       const xOffset = this.mode === 'TCAM_OFFSET' ? 0.16 * this.tCamOffsetSide : 0;
-      this.desiredPos.set(xOffset + shakeX * 0.5, 1.20 + shakeY * 0.5, 0.42).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(xOffset + shakeX * 0.45, 1.22 + shakeY * 0.45, 0.44).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
-      camera.rotateX(-0.166); // -9.5 deg pitch
-      this.setFov(camera, 50);
+      const targetYaw = -state.steerInput * 0.022;
+      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-7 * stepDt));
+      camera.rotateY(this.apexYaw);
+      camera.rotateX(-0.158); // -9.0 deg pitch for long forward sightlines + solid nose
+      this.setFov(camera, 53);
       return;
     }
 
-    // 3. Cockpit Cam (subtle apex look-ahead ±2.4 deg for natural kerb sightlines)
+    // 3. Cockpit Cam (55° FOV clearly frames BOTH live wing mirrors + steering wheel + nose!)
     if (this.mode === 'COCKPIT') {
       rig.setCockpitActive(true);
-      this.desiredPos.set(shakeX, 0.76 + shakeY, -0.05).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(shakeX * 0.7, 0.76 + shakeY * 0.7, -0.02).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
 
-      const targetYaw = -state.steerInput * 0.042;
+      const targetYaw = -state.steerInput * 0.036;
       this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-8 * stepDt));
       camera.rotateY(this.apexYaw);
       camera.rotateX(-0.105); // -6 deg pitch
-      this.setFov(camera, 50);
+      this.setFov(camera, 55);
       return;
     }
 

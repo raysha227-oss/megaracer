@@ -412,6 +412,12 @@ export class CarRig2026 {
   private readonly lcdCanvas: HTMLCanvasElement;
   private readonly lcdCtx: CanvasRenderingContext2D;
   private readonly lcdTexture: THREE.CanvasTexture;
+  private readonly mirrorCanvasL: HTMLCanvasElement;
+  private readonly mirrorCanvasR: HTMLCanvasElement;
+  private readonly mirrorCtxL: CanvasRenderingContext2D;
+  private readonly mirrorCtxR: CanvasRenderingContext2D;
+  private readonly mirrorTexL: THREE.CanvasTexture;
+  private readonly mirrorTexR: THREE.CanvasTexture;
   private lcdTimer = 0;
   private deltaTimer = 0;
   private cachedDeltaText = '--.--';
@@ -424,8 +430,8 @@ export class CarRig2026 {
   private readonly debugSideCam = new THREE.OrthographicCamera(-3.0, 3.0, 1.5, -1.5, 0.1, 30);
   private readonly debugTopCam = new THREE.OrthographicCamera(-3.0, 3.0, 1.8, -1.8, 0.1, 30);
   private readonly debugFrontCam = new THREE.OrthographicCamera(-1.5, 1.5, 1.2, -0.4, 0.1, 30);
-  private readonly debugTCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
-  private readonly debugCockpitCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
+  private readonly debugTCam = new THREE.PerspectiveCamera(53, 16 / 9, 0.05, 500);
+  private readonly debugCockpitCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.05, 500);
   private readonly debugFollowCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 500);
   private readonly projVecA = new THREE.Vector3();
   private readonly projVecB = new THREE.Vector3();
@@ -597,36 +603,75 @@ export class CarRig2026 {
     noseMesh.name = 'sculptedNose';
     this.root.add(noseMesh);
 
-    // (b) Open cockpit lower belly (keeps driver sightline completely unobstructed above y = 0.44)
+    // (b) Solid enclosed cockpit monocoque lower tub + inner dark-carbon liner (ZERO hollow gaps!)
     const tubBellyGeo = this.trackGeo(
       createLoftedZ(
         [
-          { z: -0.78, cy: 0.27, halfW: 0.255, halfH: 0.17, flatBottom: 0.9, squareness: 3.0 },
-          { z: -0.35, cy: 0.27, halfW: 0.265, halfH: 0.17, flatBottom: 0.9, squareness: 3.0 },
-          { z: +0.16, cy: 0.29, halfW: 0.260, halfH: 0.19, flatBottom: 0.9, squareness: 3.0 },
+          { z: -0.82, cy: 0.27, halfW: 0.265, halfH: 0.18, flatBottom: 0.92, squareness: 3.0 },
+          { z: -0.35, cy: 0.27, halfW: 0.275, halfH: 0.18, flatBottom: 0.92, squareness: 3.0 },
+          { z: +0.20, cy: 0.30, halfW: 0.270, halfH: 0.20, flatBottom: 0.92, squareness: 3.0 },
         ],
         14
       )
     );
-    this.root.add(Object.assign(new THREE.Mesh(tubBellyGeo, secondaryMat), { name: 'tubBelly' }));
+    this.root.add(Object.assign(new THREE.Mesh(tubBellyGeo, bodyMat), { name: 'tubBelly' }));
 
-    // Sculpted side coaming shoulders framing the cockpit opening
+    // Dark carbon cockpit interior floor, inner side walls, front bulkhead & padded headrest collar
+    const innerFloor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.08, 0.92)), carbonMat);
+    innerFloor.position.set(0, 0.41, -0.34);
+    innerFloor.name = 'cockpitInnerFloor';
+    const frontBulkhead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.26, 0.22)), carbonMat);
+    frontBulkhead.position.set(0, 0.47, -0.70);
+    frontBulkhead.name = 'cockpitFrontBulkhead';
+    // Curved nose-to-cockpit fairing cowl bridging nose seamlessly up to (NOT overlapping!) steering wheel
+    const cowlGeo = this.trackGeo(
+      createLoftedZ(
+        [
+          { z: -0.86, cy: 0.47, halfW: 0.22, halfH: 0.085, flatBottom: 0.85, squareness: 2.5 },
+          { z: -0.68, cy: 0.49, halfW: 0.235, halfH: 0.068, flatBottom: 0.9, squareness: 2.4 },
+          { z: -0.56, cy: 0.48, halfW: 0.225, halfH: 0.052, flatBottom: 0.95, squareness: 2.2 },
+        ],
+        14
+      )
+    );
+    const cowlMesh = new THREE.Mesh(cowlGeo, bodyMat);
+    cowlMesh.name = 'cockpitFrontCowl';
+    // Tiny subtle smoked aero windscreen lip cleanly atop the front cowl
+    const screenLip = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.24, 0.024, 0.012)),
+      this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.55 }))
+    );
+    screenLip.position.set(0, 0.555, -0.62);
+    screenLip.rotation.x = -0.62;
+    screenLip.name = 'cockpitWindscreen';
+    // Steering column shaft joining bulkhead into steering wheel back
+    this.trackStrut(new THREE.Vector3(0, 0.52, -0.68), new THREE.Vector3(0, 0.59, -0.50), 0.026, carbonMat, 'steeringColumn');
+    // Padded ergonomic headrest surround wrapping behind the driver's head
+    const headrestBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.36, 0.24, 0.14)), carbonMat);
+    headrestBack.position.set(0, 0.64, +0.12);
+    headrestBack.name = 'cockpitHeadrestBack';
+    this.root.add(innerFloor, frontBulkhead, cowlMesh, screenLip, headrestBack);
+
+    // Sculpted solid side coaming walls & inner carbon liners (ZERO floating shoulder slabs!)
     for (const s of [-1, 1]) {
-      const shoulder = new THREE.Mesh(
+      const flank = new THREE.Mesh(
         this.trackGeo(
           createLoftedZ(
             [
-              { z: -0.78, cx: s * 0.23, cy: 0.52, halfW: 0.042, halfH: 0.085, squareness: 2.2 },
-              { z: -0.30, cx: s * 0.24, cy: 0.51, halfW: 0.045, halfH: 0.090, squareness: 2.2 },
-              { z: +0.16, cx: s * 0.22, cy: 0.58, halfW: 0.055, halfH: 0.130, squareness: 2.2 },
+              { z: -0.82, cx: s * 0.245, cy: 0.42, halfW: 0.046, halfH: 0.175, flatBottom: 0.9, squareness: 2.5 },
+              { z: -0.32, cx: s * 0.255, cy: 0.42, halfW: 0.050, halfH: 0.180, flatBottom: 0.9, squareness: 2.5 },
+              { z: +0.18, cx: s * 0.235, cy: 0.48, halfW: 0.060, halfH: 0.230, flatBottom: 0.9, squareness: 2.4 },
             ],
             12
           )
         ),
         bodyMat
       );
-      shoulder.name = `cockpitShoulder_${s < 0 ? 'L' : 'R'}`;
-      this.root.add(shoulder);
+      flank.name = `cockpitShoulder_${s < 0 ? 'L' : 'R'}`;
+      const innerPad = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.22, 0.78)), carbonMat);
+      innerPad.position.set(s * 0.205, 0.50, -0.26);
+      innerPad.name = `cockpitPad_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(flank, innerPad);
     }
 
     // (c) Roll-hoop airbox scoop & coke-bottle engine cover (starts cleanly behind helmet)
@@ -907,15 +952,52 @@ export class CarRig2026 {
     this.haloPillarMesh.name = 'haloCenterPillar';
     this.root.add(this.haloPillarMesh);
 
-    // --- 7. WING MIRRORS & AERO DRIVER HELMET ---
-    const mirrorGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.052, 0.08));
+    // --- 7. SCULPTED WING MIRRORS WITH LIVE REFLECTIVE GLASS (clearly inside Cockpit & T-Cam FOV!) ---
+    this.mirrorCanvasL = document.createElement('canvas');
+    this.mirrorCanvasL.width = 64;
+    this.mirrorCanvasL.height = 32;
+    this.mirrorCtxL = this.mirrorCanvasL.getContext('2d')!;
+    this.mirrorTexL = new THREE.CanvasTexture(this.mirrorCanvasL);
+    this.mirrorTexL.colorSpace = THREE.SRGBColorSpace;
+    this.mirrorTexL.generateMipmaps = false;
+    this.mirrorTexL.minFilter = THREE.LinearFilter;
+    this.mirrorTexL.magFilter = THREE.LinearFilter;
+
+    this.mirrorCanvasR = document.createElement('canvas');
+    this.mirrorCanvasR.width = 64;
+    this.mirrorCanvasR.height = 32;
+    this.mirrorCtxR = this.mirrorCanvasR.getContext('2d')!;
+    this.mirrorTexR = new THREE.CanvasTexture(this.mirrorCanvasR);
+    this.mirrorTexR.colorSpace = THREE.SRGBColorSpace;
+    this.mirrorTexR.generateMipmaps = false;
+    this.mirrorTexR.minFilter = THREE.LinearFilter;
+    this.mirrorTexR.magFilter = THREE.LinearFilter;
+
+    const mirrorShellGeo = this.trackGeo(new THREE.BoxGeometry(0.165, 0.068, 0.075));
+    const mirrorBezelGeo = this.trackGeo(new THREE.BoxGeometry(0.156, 0.058, 0.012));
+    const mirrorGlassGeo = this.trackGeo(new THREE.PlaneGeometry(0.142, 0.048));
     for (const s of [-1, 1]) {
-      const mirror = new THREE.Mesh(mirrorGeo, secondaryMat);
-      mirror.position.set(s * 0.54, 0.64, -0.56);
-      mirror.rotation.y = s * 0.08;
-      this.root.add(mirror);
-      this.trackStrut(new THREE.Vector3(s * 0.25, 0.58, -0.56), new THREE.Vector3(s * 0.47, 0.64, -0.56), 0.007, carbonMat, 'mirrorStalk');
+      const mGroup = new THREE.Group();
+      mGroup.position.set(s * 0.40, 0.655, -0.65);
+      mGroup.rotation.y = s * -0.26; // Angled smoothly back toward driver eye!
+      mGroup.name = `wingMirror_${s < 0 ? 'L' : 'R'}`;
+
+      const shell = new THREE.Mesh(mirrorShellGeo, secondaryMat);
+      const bezel = new THREE.Mesh(mirrorBezelGeo, carbonMat);
+      bezel.position.z = 0.036;
+      const glassMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ map: s < 0 ? this.mirrorTexL : this.mirrorTexR })
+      );
+      const glass = new THREE.Mesh(mirrorGlassGeo, glassMat);
+      glass.position.z = 0.043; // Faces +Z (directly back toward Cockpit & T-Cam!)
+      mGroup.add(shell, bezel, glass);
+      this.root.add(mGroup);
+
+      // Twin slender F1 aero mirror stalks anchored into cockpit shoulder + sidepod leading edge
+      this.trackStrut(new THREE.Vector3(s * 0.255, 0.56, -0.62), new THREE.Vector3(s * 0.36, 0.635, -0.65), 0.007, carbonMat, 'mirrorStalkInner');
+      this.trackStrut(new THREE.Vector3(s * 0.42, 0.54, -0.70), new THREE.Vector3(s * 0.43, 0.625, -0.65), 0.006, carbonMat, 'mirrorStalkOuter');
     }
+    this.updateWingMirrors([], 0, '#3d85c6', '#edf4fb', false);
 
     this.helmetMesh = new THREE.Mesh(
       this.trackGeo(new THREE.SphereGeometry(0.12, 12, 10)),
@@ -1183,6 +1265,86 @@ export class CarRig2026 {
     this.cockpitSubRig.visible = isCockpit;
   }
 
+  /** Paints live reflective F1 wing mirrors (zero extra WebGL pass — tiny 64x32 canvas @ 10 Hz). */
+  public updateWingMirrors(
+    blips: Array<{ relDistM: number; relLatM: number; colorHex: string }>,
+    count: number,
+    skyTop: string,
+    skyHoriz: string,
+    isNight: boolean
+  ): void {
+    const drawSide = (ctx: CanvasRenderingContext2D, tex: THREE.CanvasTexture, side: -1 | 1): void => {
+      const w = 64;
+      const h = 32;
+      // Sky gradient (upper half)
+      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.56);
+      sky.addColorStop(0, skyTop);
+      sky.addColorStop(1, skyHoriz);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h * 0.56);
+
+      // Asphalt surface receding to horizon (lower half)
+      ctx.fillStyle = isNight ? '#333a44' : '#565d68';
+      ctx.fillRect(0, h * 0.56, w, h * 0.44);
+
+      // Perspective white track-edge line on outer side of mirror
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (side < 0) {
+        ctx.moveTo(w * 0.85, h * 0.56);
+        ctx.lineTo(w * 0.2, h);
+      } else {
+        ctx.moveTo(w * 0.15, h * 0.56);
+        ctx.lineTo(w * 0.8, h);
+      }
+      ctx.stroke();
+
+      // Subtle glossy horizontal horizon sheen
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(0, h * 0.54, w, 1.5);
+
+      // Draw approaching chasing cars visible in this side's wing mirror (farthest first)
+      for (let i = 0; i < count; i++) {
+        const b = blips[i];
+        const distAbs = -b.relDistM; // positive meters behind
+        if (distAbs < 1.2 || distAbs > 75) continue;
+        // Left mirror shows cars behind-left/center (relLatM <= 2.2); right shows behind-right/center (relLatM >= -2.2)
+        if (side < 0 && b.relLatM > 2.2) continue;
+        if (side > 0 && b.relLatM < -2.2) continue;
+
+        // Horizontal mirror projection (mirrored horizontally as in a real car mirror!)
+        const horiz = side < 0
+          ? 0.58 + (b.relLatM + 3.5) * 0.08
+          : 0.42 + (b.relLatM - 3.5) * 0.08;
+        const cx = Math.max(4, Math.min(w - 4, horiz * w));
+        const scale = Math.max(0.24, Math.min(1.5, 16 / distAbs));
+        const cy = h * 0.56 + scale * 4.2;
+        const cw = 12 * scale;
+        const ch = 6.5 * scale;
+
+        // Dark tyre silhouette
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(cx - cw * 0.62, cy - ch * 0.18, cw * 1.24, ch * 0.52);
+        // Team livery nose/bodywork
+        ctx.fillStyle = b.colorHex;
+        ctx.fillRect(cx - cw * 0.36, cy - ch * 0.52, cw * 0.72, ch * 0.80);
+        // Bright subtle wing highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(cx - cw * 0.25, cy - ch * 0.46, cw * 0.50, 1.2);
+      }
+
+      // Faint glass rim reflection vignette
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+      tex.needsUpdate = true;
+    };
+
+    drawSide(this.mirrorCtxL, this.mirrorTexL, -1);
+    drawSide(this.mirrorCtxR, this.mirrorTexR, 1);
+  }
+
   public update(telemetry: CarTelemetrySnapshot, dt: number): void {
     const stepDt = Math.min(dt, 0.05);
 
@@ -1441,6 +1603,8 @@ export class CarRig2026 {
     this.clayMat.dispose();
     this.clayEdgeMat.dispose();
     this.lcdTexture.dispose();
+    this.mirrorTexL.dispose();
+    this.mirrorTexR.dispose();
     this.carbonTex.dispose();
     this.liveryTex.dispose();
     this.contactShadowTex.dispose();

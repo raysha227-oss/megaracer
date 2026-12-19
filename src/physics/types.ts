@@ -62,6 +62,7 @@ export interface CarState {
   speedMs: number;       // forward speed in m/s (1 m/s = 3.6 km/h)
   lateralVel: number;    // m/s sideways slide
   slipAngle: number;     // radians (visual rear-end step-out)
+  yawRate: number;       // rad/s rotational velocity around vertical axis
   wheelAngleDeg: number; // -180..+180 for cockpit steering wheel
   steerApplied: number;  // -1..1 last effective steering input
 
@@ -98,6 +99,7 @@ export interface CarState {
   teamBaseStopSec: number;
   pitCrewErrorProb: number;
   pitStopsDone: number;
+  pitExitMergeTimer: number; // > 0 smoothly blends laterally out of pit exit
 
   // Progress & Race Stats
   lap: number;
@@ -131,6 +133,7 @@ export function createInitialCarState(opts: {
     speedMs: 0,
     lateralVel: 0,
     slipAngle: 0,
+    yawRate: 0,
     wheelAngleDeg: 0,
     steerApplied: 0,
     compound: opts.compound,
@@ -161,6 +164,7 @@ export function createInitialCarState(opts: {
     teamBaseStopSec: opts.teamBaseStopSec,
     pitCrewErrorProb: opts.pitCrewErrorProb,
     pitStopsDone: 0,
+    pitExitMergeTimer: 0,
     lap: 1,
     totalProgress: opts.t,
     lapTimeSec: 0,

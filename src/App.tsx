@@ -56,6 +56,7 @@ export function App() {
     };
   });
 
+  const [sessionNonce, setSessionNonce] = useState(0);
   const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
@@ -87,6 +88,7 @@ export function App() {
             engineerMuted: cfg.engineerMuted,
           });
           setFinishSummary(null);
+          setSessionNonce((n) => n + 1);
           setActiveSession(cfg);
         }}
       />
@@ -95,16 +97,22 @@ export function App() {
 
   return (
     <GameViewport
+      key={`${activeSession.track.id}-${activeSession.sessionMode}-${sessionNonce}`}
       config={activeSession}
       debugCam={isDebugCam}
       qualifyingGrid={qualifyingGrid}
       finishSummary={finishSummary}
+      onRestartSession={() => {
+        setFinishSummary(null);
+        setSessionNonce((n) => n + 1);
+      }}
       onSessionFinish={(summary) => {
         if (summary.qualifyingGrid) setQualifyingGrid(summary.qualifyingGrid);
         setFinishSummary(summary);
       }}
       onStartRaceFromQuali={() => {
         setFinishSummary(null);
+        setSessionNonce((n) => n + 1);
         setActiveSession({
           ...activeSession,
           sessionMode: 'RACE',
@@ -127,6 +135,7 @@ const GameViewport: React.FC<{
   debugCam: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
   finishSummary: FinishSummary | null;
+  onRestartSession: () => void;
   onSessionFinish: (s: FinishSummary) => void;
   onStartRaceFromQuali: () => void;
   onExitToHub: () => void;
@@ -135,6 +144,7 @@ const GameViewport: React.FC<{
   debugCam,
   qualifyingGrid,
   finishSummary,
+  onRestartSession,
   onSessionFinish,
   onStartRaceFromQuali,
   onExitToHub,
@@ -284,10 +294,16 @@ const GameViewport: React.FC<{
               <button
                 type="button"
                 className="f1-btn"
-                style={{ gridColumn: 'span 2' }}
+                onClick={onRestartSession}
+              >
+                Restart {config.sessionMode === 'RACE' ? 'Race' : 'Session'}
+              </button>
+              <button
+                type="button"
+                className="f1-btn"
                 onClick={onExitToHub}
               >
-                Return to Session Hub
+                Return to Hub
               </button>
             </div>
           </div>
@@ -336,6 +352,13 @@ const GameViewport: React.FC<{
               <button
                 type="button"
                 className={`f1-btn ${finishSummary.sessionMode === 'QUALIFYING' ? '' : 'f1-btn-primary'}`}
+                onClick={onRestartSession}
+              >
+                Restart {finishSummary.sessionMode === 'RACE' ? 'Race' : 'Session'}
+              </button>
+              <button
+                type="button"
+                className="f1-btn"
                 onClick={onExitToHub}
               >
                 Return to Hub

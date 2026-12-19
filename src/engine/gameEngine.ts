@@ -104,6 +104,7 @@ export class F1GameEngine {
   private lastRenderMs = 0;
   private lastCalmMs = 0;
   private lastMirrorMs = 0;
+  private prevStartLightsKey = '';
   private renderCount = 0;
 
   private readonly gpuRendererName: string;
@@ -164,10 +165,10 @@ export class F1GameEngine {
     this.gpuRendererName = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
     console.info(`[F1_PERF] WebGL Renderer: ${this.gpuRendererName} | DPR: ${this.currentDpr} | AA: true`);
 
-    // 2. Crisp daylight 2-light rig (zero shadows, zero Point/Spot lights)
+    // 2. Crisp daylight broadcast 2-light rig (zero shadows, zero Point/Spot lights)
     this.scene = new THREE.Scene();
-    this.hemiLight = new THREE.HemisphereLight(0xf8fbff, 0x64748b, 1.15);
-    this.sunLight = new THREE.DirectionalLight(0xfffdf5, 1.25);
+    this.hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x6b7280, 1.32);
+    this.sunLight = new THREE.DirectionalLight(0xfffaf0, 1.38);
     this.sunLight.position.set(160, 290, -140);
     this.scene.add(this.hemiLight, this.sunLight);
 
@@ -477,7 +478,7 @@ export class F1GameEngine {
     this.stepParticles(dt);
 
     const inTunnel = this.track.isInTunnel(pState.t);
-    const targetHemi = inTunnel ? 0.55 : 1.15;
+    const targetHemi = inTunnel ? 0.55 : 1.32;
     this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, 5 * dt);
 
     this.camCtrl.update(this.camera, this.playerRig, {
@@ -536,7 +537,10 @@ export class F1GameEngine {
       this.publishRearMirror();
     }
 
-    if (nowMs - this.lastCalmMs >= 500) {
+    const lightsHud = this.raceCtrl.getStartLightsHud();
+    const lightsKey = `${lightsHud.phase}:${lightsHud.redLit}`;
+    if (lightsKey !== this.prevStartLightsKey || nowMs - this.lastCalmMs >= 500) {
+      this.prevStartLightsKey = lightsKey;
       this.lastCalmMs = nowMs;
       this.publishCalmSnapshot(nowMs);
     }
@@ -639,6 +643,10 @@ export class F1GameEngine {
       b.closingMs = r.state.speedMs - p.speedMs;
     }
     this.bridge.publishRearMirror(this.mirrorBlips, count);
+    const isNight = this.track.isNightTrack;
+    const skyTop = isNight ? '#0b101d' : this.track.data.id === 'abudhabi' ? '#3b4f8c' : '#3d85c6';
+    const skyHoriz = isNight ? '#24344d' : this.track.data.id === 'abudhabi' ? '#f6d2a4' : '#edf4fb';
+    this.playerRig.updateWingMirrors(this.mirrorBlips, count, skyTop, skyHoriz, isNight);
   }
 
   private computeLapDelta(): number | null {
@@ -726,6 +734,7 @@ export class F1GameEngine {
       fpsDisplay: this.fpsDisplay,
       frameMsDisplay: this.avgFrameMs,
       powerMode: this.powerMode,
+      startLightsState: this.raceCtrl.getStartLightsHud(),
     };
   }
 

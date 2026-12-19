@@ -103,6 +103,7 @@ export interface CalmHudSnapshot {
   fpsDisplay: number;
   frameMsDisplay: number;
   powerMode: PowerMode;
+  startLightsState: { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number };
 }
 
 export interface RearMirrorBlip {
