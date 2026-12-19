@@ -1,0 +1,1459 @@
+import * as THREE from 'three';
+
+export type TyreCompound = 'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET';
+export type ErsVisualState = 'HARVEST' | 'BALANCED' | 'DEPLOY' | 'BRAKE_WET';
+export type HaloMode = 'solid' | 'translucent' | 'hidden';
+
+export interface CarLiveryConfig {
+  primary: string;
+  secondary: string;
+  accent: string;
+  helmetColor?: string;
+}
+
+export interface CarTelemetrySnapshot {
+  speedMs: number;
+  gear: number; // 0 = N, 1..8
+  rpmNorm: number; // 0..1 for 15-LED shift strip
+  steerInput: number; // -1 (left) .. +1 (right)
+  wheelAngleDeg: number; // clamped -180..+180
+  corneringAero: boolean; // false = flat X-mode straight, true = Z-mode corner
+  ersCharge: number; // 0..100
+  ersState: ErsVisualState;
+  deltaSec: number | null;
+  compound: TyreCompound;
+  warningText?: string | null;
+  // Rotary knob indices driven by N, -/=, B, T
+  tyreIndex: number;
+  ersModeIndex: number;
+  brakeBiasIndex: number;
+  tcLevelIndex: number;
+}
+
+export interface CarRigOptions {
+  livery?: CarLiveryConfig;
+  clayMode?: boolean;
+  haloMode?: HaloMode;
+  debugCam?: boolean;
+  enable3DMirror?: boolean;
+}
+
+export interface RigAssertionReport {
+  wheelClearOfFloorAndSidepods: boolean;
+  frontWingClearsFrontTyre: boolean;
+  steeringWheelTopScreenY: number;
+  steeringWheelInRange: boolean;
+  haloPillarScreenWidth: number;
+  haloPillarThinEnough: boolean;
+  allPassed: boolean;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+const COMPOUND_HEX: Record<TyreCompound, number> = {
+  SOFT: 0xef4444,
+  MEDIUM: 0xfacc15,
+  HARD: 0xf8fafc,
+  INTER: 0x22c55e,
+  WET: 0x3b82f6,
+};
+
+const DEFAULT_LIVERY: CarLiveryConfig = {
+  primary: '#dc2626',
+  secondary: '#17191f',
+  accent: '#facc15',
+  helmetColor: '#f59e0b',
+};
+
+const DEBUG_TILE_LABELS = [
+  'SIDE ORTHO',
+  'TOP ORTHO',
+  'FRONT ORTHO',
+  'T-CAM',
+  'COCKPIT CAM',
+  'FOLLOW CAM',
+] as const;
+
+export interface LoftStation {
+  z: number;
+  cy: number;
+  halfW: number;
+  halfH: number;
+  cx?: number;
+  flatBottom?: number; // 0 = pure ellipse, 1 = flat floor bottom
+  squareness?: number; // 2 = ellipse, 3.2+ = rounded box
+}
+
+/**
+ * Connects two exact 3D endpoints with a cylinder (zero error-prone Euler angles).
+ */
+export function addStrut(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  radius: number,
+  mat: THREE.Material,
+  parent: THREE.Object3D,
+  name = 'strut'
+): THREE.Mesh {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const geo = new THREE.CylinderGeometry(radius, radius, Math.max(len, 0.001), 8);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = name;
+  mesh.position.addVectors(a, b).multiplyScalar(0.5);
+  if (len > 1e-6) {
+    dir.normalize();
+    mesh.quaternion.setFromUnitVectors(UP, dir);
+  }
+  parent.add(mesh);
+  return mesh;
+}
+
+/**
+ * Lightweight 3-light rig so sculpted curves show specular highlights without shadow maps.
+ */
+export function createF1LightingRig(scene: THREE.Scene): THREE.Group {
+  const rig = new THREE.Group();
+  rig.name = 'f1LightingRig';
+  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x475569, 1.05);
+  const sun = new THREE.DirectionalLight(0xfff7ed, 1.35);
+  sun.position.set(18, 28, -14);
+  const rim = new THREE.DirectionalLight(0xbfdbfe, 0.55);
+  rim.position.set(-16, 12, 20);
+  rig.add(hemi, sun, rim);
+  scene.add(rig);
+  return rig;
+}
+
+/**
+ * Smooth lofted cross-sections along Z (sorted front -Z to rear +Z) with outward normals.
+ */
+function createLoftedZ(stations: LoftStation[], ringSegs = 16): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < stations.length; i++) {
+    const st = stations[i];
+    const cx = st.cx ?? 0;
+    const flatB = st.flatBottom ?? 0;
+    const p = 2 / (st.squareness ?? 2.2);
+
+    for (let j = 0; j < ringSegs; j++) {
+      const th = (j / ringSegs) * Math.PI * 2;
+      const c = Math.cos(th);
+      const s = Math.sin(th);
+      const sx = Math.sign(c) * Math.pow(Math.abs(c), p);
+      let sy = Math.sign(s) * Math.pow(Math.abs(s), p);
+      if (sy < 0 && flatB > 0) {
+        sy = THREE.MathUtils.lerp(sy, -1.0, flatB * (1 - Math.abs(sx) * 0.25));
+      }
+      positions.push(cx + sx * st.halfW, st.cy + sy * st.halfH, st.z);
+      uvs.push(j / ringSegs, i / Math.max(1, stations.length - 1));
+    }
+  }
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    const rowA = i * ringSegs;
+    const rowB = (i + 1) * ringSegs;
+    for (let j = 0; j < ringSegs; j++) {
+      const jn = (j + 1) % ringSegs;
+      const a = rowA + j;
+      const b = rowB + j;
+      const c = rowB + jn;
+      const d = rowA + jn;
+      // Verified outward winding: d/dj x d/di points away from loft axis
+      indices.push(a, d, b, d, c, b);
+    }
+  }
+
+  // Front cap (facing -Z)
+  const frontCenterIdx = positions.length / 3;
+  const f = stations[0];
+  positions.push(f.cx ?? 0, f.cy, f.z);
+  uvs.push(0.5, 0);
+  for (let j = 0; j < ringSegs; j++) {
+    const jn = (j + 1) % ringSegs;
+    indices.push(frontCenterIdx, jn, j);
+  }
+
+  // Rear cap (facing +Z)
+  const rearCenterIdx = positions.length / 3;
+  const r = stations[stations.length - 1];
+  const lastRow = (stations.length - 1) * ringSegs;
+  positions.push(r.cx ?? 0, r.cy, r.z);
+  uvs.push(0.5, 1);
+  for (let j = 0; j < ringSegs; j++) {
+    const jn = (j + 1) % ringSegs;
+    indices.push(rearCenterIdx, lastRow + j, lastRow + jn);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Swept cambered airfoil wing lofted along X with outward normals.
+ */
+function createSweptAirfoil(
+  span: number,
+  rootTrailingZ: number,
+  rootChord: number,
+  tipChord: number,
+  sweepBackAtTip: number,
+  thickness: number,
+  camber: number,
+  spoonDropAtCenter = 0,
+  segsX = 12
+): THREE.BufferGeometry {
+  // Normalized airfoil loop in (uZ: 0=leading..1=trailing, uY: thickness/camber), CCW in (Z, Y)
+  const loop: Array<[number, number]> = [
+    [1.0, 0.0],
+    [0.72, 0.55],
+    [0.36, 0.95],
+    [0.10, 0.72],
+    [0.0, 0.0],
+    [0.12, -0.35],
+    [0.42, -0.25],
+    [0.75, -0.10],
+  ];
+  const ringSegs = loop.length;
+  const halfSpan = span * 0.5;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segsX; i++) {
+    const t = i / segsX;
+    const x = -halfSpan + t * span;
+    const absNorm = Math.abs(x) / halfSpan; // 0 at center, 1 at tip
+    const chord = THREE.MathUtils.lerp(rootChord, tipChord, absNorm);
+    const trailingZ = rootTrailingZ + absNorm * sweepBackAtTip;
+    const leadingZ = trailingZ - chord;
+    const yDip = -spoonDropAtCenter * (1 - absNorm * absNorm);
+
+    for (let j = 0; j < ringSegs; j++) {
+      const [uz, uy] = loop[j];
+      const z = leadingZ + uz * chord;
+      const camberCurve = Math.sin(uz * Math.PI) * camber;
+      const y = yDip + uy * thickness + camberCurve;
+      positions.push(x, y, z);
+    }
+  }
+
+  for (let i = 0; i < segsX; i++) {
+    const rowA = i * ringSegs;
+    const rowB = (i + 1) * ringSegs;
+    for (let j = 0; j < ringSegs; j++) {
+      const jn = (j + 1) % ringSegs;
+      indices.push(rowA + j, rowB + j, rowB + jn, rowA + j, rowB + jn, rowA + jn);
+    }
+  }
+
+  // Left (-X) & right (+X) caps
+  const leftCapIdx = positions.length / 3;
+  positions.push(-halfSpan, 0, rootTrailingZ + sweepBackAtTip - tipChord * 0.5);
+  for (let j = 0; j < ringSegs; j++) {
+    indices.push(leftCapIdx, (j + 1) % ringSegs, j);
+  }
+
+  const rightCapIdx = positions.length / 3;
+  const lastRow = segsX * ringSegs;
+  positions.push(halfSpan, 0, rootTrailingZ + sweepBackAtTip - tipChord * 0.5);
+  for (let j = 0; j < ringSegs; j++) {
+    indices.push(rightCapIdx, lastRow + j, lastRow + ((j + 1) % ringSegs));
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Rounded toroidal 18-inch F1 tyre built with LatheGeometry instead of flat cylinder cans.
+ */
+function createRoundedTyreGeometry(outerR: number, width: number): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const innerR = outerR * 0.62;
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(innerR, -hw * 0.88),
+    new THREE.Vector2(outerR * 0.78, -hw * 0.99),
+    new THREE.Vector2(outerR * 0.93, -hw * 0.98),
+    new THREE.Vector2(outerR * 0.99, -hw * 0.80),
+    new THREE.Vector2(outerR, -hw * 0.45),
+    new THREE.Vector2(outerR, hw * 0.45),
+    new THREE.Vector2(outerR * 0.99, hw * 0.80),
+    new THREE.Vector2(outerR * 0.93, hw * 0.98),
+    new THREE.Vector2(outerR * 0.78, hw * 0.99),
+    new THREE.Vector2(innerR, hw * 0.88),
+    new THREE.Vector2(innerR, -hw * 0.88),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 24);
+  geo.rotateZ(Math.PI / 2); // Align rotational axis with world X
+  return geo;
+}
+
+
+function createLiveryTexture(primary: string, secondary: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, 256, 256);
+  // Crisp longitudinal racing stripe (no plaid cross-hatch on mirrors!)
+  ctx.fillStyle = secondary;
+  ctx.fillRect(114, 0, 28, 256);
+  // Very subtle panel seam hairlines
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, 128); ctx.lineTo(256, 128); ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function createCarbonTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#181b21';
+  ctx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    for (let x = 0; x < 64; x += 8) {
+      ctx.fillStyle = ((x + y) / 8) % 2 === 0 ? '#232830' : '#15181d';
+      ctx.fillRect(x, y, 4, 4);
+      ctx.fillRect(x + 4, y + 4, 4, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 128, 14, 64, 128, 118);
+  grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.65)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.30)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.00)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function floorHalfWidthAtZ(z: number): number {
+  if (z <= 1.05) return 0.72;
+  if (z >= 1.30) return 0.49;
+  const u = (z - 1.05) / (1.30 - 1.05);
+  return 0.72 + (0.49 - 0.72) * u;
+}
+
+export class CarRig2026 {
+  public readonly root = new THREE.Group();
+  public readonly cockpitSubRig = new THREE.Group();
+  public readonly helmetMesh: THREE.Mesh;
+  public readonly rearMirrorCam = new THREE.PerspectiveCamera(42, 256 / 96, 0.2, 600);
+  public readonly rearMirrorRenderTarget: THREE.WebGLRenderTarget | null;
+
+  public haloMode: HaloMode = 'solid';
+  public clayMode = false;
+  public debugCam = false;
+
+  // Dynamic pivots
+  private readonly frontSteerPivots: [THREE.Group, THREE.Group];
+  private readonly frontSpinPivots: [THREE.Group, THREE.Group];
+  private readonly rearSpinPivots: [THREE.Group, THREE.Group];
+  private readonly activeFrontWingPivot = new THREE.Group();
+  private readonly activeRearWingPivot = new THREE.Group();
+  private readonly wheelTiltGroup = new THREE.Group();
+  private readonly wheelSpinGroup = new THREE.Group();
+  private readonly rotaryKnobPivots: THREE.Group[] = [];
+
+  // Meshes & materials
+  private readonly haloPillarMesh: THREE.Mesh;
+  private readonly frontTyreMeshes: THREE.Mesh[] = [];
+  private readonly rearTyreMeshes: THREE.Mesh[] = [];
+  private readonly sidepodMeshes: THREE.Mesh[] = [];
+  private readonly frontWingMainMesh: THREE.Mesh;
+  private readonly contactShadowMesh: THREE.Mesh;
+  private readonly compoundMaterials: THREE.MeshBasicMaterial[] = [];
+  private readonly ersStripMat: THREE.MeshBasicMaterial;
+  private readonly rainLightMat: THREE.MeshBasicMaterial;
+  private readonly shiftLedMats: THREE.MeshBasicMaterial[] = [];
+  private readonly originalMaterials = new Map<THREE.Mesh, THREE.Material>();
+  private readonly haloPillarMat: THREE.MeshLambertMaterial;
+  private readonly clayMat = new THREE.MeshLambertMaterial({ color: 0xb8bec6 });
+  private readonly clayEdgeMat = new THREE.LineBasicMaterial({ color: 0x262b33 });
+
+  // Steering wheel LCD (15 Hz canvas, 2 Hz delta text)
+  private readonly lcdCanvas: HTMLCanvasElement;
+  private readonly lcdCtx: CanvasRenderingContext2D;
+  private readonly lcdTexture: THREE.CanvasTexture;
+  private lcdTimer = 0;
+  private deltaTimer = 0;
+  private cachedDeltaText = '--.--';
+  private lastLcdKey = '';
+  private clayEdgesBuilt = false;
+  private activeCompound: TyreCompound = 'SOFT';
+  private readonly knobAngles = [0, 0, 0, 0];
+
+  // Diagnostic cameras (?debugCam=1)
+  private readonly debugSideCam = new THREE.OrthographicCamera(-3.0, 3.0, 1.5, -1.5, 0.1, 30);
+  private readonly debugTopCam = new THREE.OrthographicCamera(-3.0, 3.0, 1.8, -1.8, 0.1, 30);
+  private readonly debugFrontCam = new THREE.OrthographicCamera(-1.5, 1.5, 1.2, -0.4, 0.1, 30);
+  private readonly debugTCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
+  private readonly debugCockpitCam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
+  private readonly debugFollowCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 500);
+  private readonly projVecA = new THREE.Vector3();
+  private readonly projVecB = new THREE.Vector3();
+
+  private readonly createdGeos: THREE.BufferGeometry[] = [];
+  private readonly createdMats: THREE.Material[] = [];
+  private readonly contactShadowTex: THREE.CanvasTexture;
+  private readonly carbonTex: THREE.CanvasTexture;
+  private readonly liveryTex: THREE.CanvasTexture;
+  private tCamPodGroup = new THREE.Group();
+
+  constructor(options: CarRigOptions = {}) {
+    const livery = options.livery ?? DEFAULT_LIVERY;
+    this.haloMode = options.haloMode ?? 'solid';
+    this.debugCam =
+      options.debugCam ??
+      (typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('debugCam') === '1');
+    this.clayMode = options.clayMode ?? this.debugCam;
+
+    this.root.name = 'carGroup2026';
+    this.carbonTex = createCarbonTexture();
+    this.liveryTex = createLiveryTexture(livery.primary, livery.secondary);
+
+    // Tuned Phong materials give glossy paint & matte carbon contrast at low GPU cost
+    const bodyMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ map: this.liveryTex, color: 0xffffff })
+    );
+    const accentMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: livery.accent })
+    );
+    const secondaryMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: livery.secondary })
+    );
+    const carbonMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ map: this.carbonTex, color: 0x9ca3af })
+    );
+    const rubberMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x17191d })
+    );
+    const rimMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x475569 })
+    );
+    const nutMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0xe5e7eb })
+    );
+    const intakeVoidMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x090b0f }));
+    const exhaustMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x52525b })
+    );
+    const helmetMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: livery.helmetColor ?? '#f59e0b' })
+    );
+    const visorMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: 0x0f172a })
+    );
+    this.haloPillarMat = this.trackMat(
+      new THREE.MeshLambertMaterial({ color: livery.secondary })
+    );
+
+    this.ersStripMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    this.rainLightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x7f1d1d }));
+
+    // --- 1. ROUNDED 18-INCH WHEELS, AERO COVERS, BRAKE DUCTS & SUSPENSION ---
+    const frontTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.36, 0.28));
+    const rearTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.36, 0.38));
+    const compoundRingGeo = this.trackGeo(new THREE.RingGeometry(0.245, 0.285, 24));
+    const rimCoverGeo = this.trackGeo(new THREE.CylinderGeometry(0.225, 0.225, 0.02, 12));
+    rimCoverGeo.rotateZ(Math.PI / 2);
+    const nutGeo = this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.05, 8));
+    nutGeo.rotateZ(Math.PI / 2);
+    const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.012, 0.41, 0.022));
+    const brakeDuctGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.055, 10));
+    brakeDuctGeo.rotateZ(Math.PI / 2);
+
+    const buildWheel = (
+      x: number,
+      z: number,
+      isFront: boolean
+    ): { steerPivot: THREE.Group; spinPivot: THREE.Group; tyreMesh: THREE.Mesh } => {
+      const steerPivot = new THREE.Group();
+      steerPivot.position.set(x, 0.36, z);
+      const sideSign = Math.sign(x);
+      const halfW = isFront ? 0.14 : 0.19;
+
+      // Non-spinning inner carbon brake duct & upright ("cake tin")
+      const duct = new THREE.Mesh(brakeDuctGeo, carbonMat);
+      duct.position.x = -sideSign * (halfW - 0.015);
+      duct.name = `${isFront ? 'front' : 'rear'}BrakeDuct_${sideSign < 0 ? 'L' : 'R'}`;
+      steerPivot.add(duct);
+
+      const spinPivot = new THREE.Group();
+      steerPivot.add(spinPivot);
+
+      const tyreMesh = new THREE.Mesh(isFront ? frontTyreGeo : rearTyreGeo, rubberMat);
+      tyreMesh.name = `${isFront ? 'front' : 'rear'}Tyre_${sideSign < 0 ? 'L' : 'R'}`;
+      spinPivot.add(tyreMesh);
+
+      // Outer sidewall compound stripe at exact edge
+      const ringMat = this.trackMat(
+        new THREE.MeshBasicMaterial({ color: COMPOUND_HEX[this.activeCompound], side: THREE.DoubleSide })
+      );
+      this.compoundMaterials.push(ringMat);
+      const ring = new THREE.Mesh(compoundRingGeo, ringMat);
+      ring.position.x = sideSign * (halfW - 0.001);
+      ring.rotation.y = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      spinPivot.add(ring);
+
+      // Aero wheel cover disc + center-lock nut + rotating reference spokes
+      const cover = new THREE.Mesh(rimCoverGeo, rimMat);
+      cover.position.x = sideSign * (halfW - 0.018);
+      spinPivot.add(cover);
+
+      const nut = new THREE.Mesh(nutGeo, nutMat);
+      nut.position.x = sideSign * (halfW - 0.006);
+      spinPivot.add(nut);
+
+      const spokeA = new THREE.Mesh(spokeGeo, accentMat);
+      spokeA.position.x = sideSign * (halfW - 0.005);
+      spinPivot.add(spokeA);
+
+      this.root.add(steerPivot);
+      return { steerPivot, spinPivot, tyreMesh };
+    };
+
+    const fl = buildWheel(-0.81, -1.70, true);
+    const fr = buildWheel(+0.81, -1.70, true);
+    const rl = buildWheel(-0.76, +1.70, false);
+    const rr = buildWheel(+0.76, +1.70, false);
+
+    this.frontSteerPivots = [fl.steerPivot, fr.steerPivot];
+    this.frontSpinPivots = [fl.spinPivot, fr.spinPivot];
+    this.rearSpinPivots = [rl.spinPivot, rr.spinPivot];
+    this.frontTyreMeshes.push(fl.tyreMesh, fr.tyreMesh);
+    this.rearTyreMeshes.push(rl.tyreMesh, rr.tyreMesh);
+
+    // Suspension wishbones + pushrods cleanly terminating into brake duct uprights
+    for (const s of [-1, 1]) {
+      this.trackStrut(new THREE.Vector3(s * 0.16, 0.44, -1.80), new THREE.Vector3(s * 0.68, 0.45, -1.70), 0.008, carbonMat, 'fUpperWishFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.20, 0.43, -1.42), new THREE.Vector3(s * 0.68, 0.45, -1.70), 0.008, carbonMat, 'fUpperWishRear');
+      this.trackStrut(new THREE.Vector3(s * 0.15, 0.24, -1.82), new THREE.Vector3(s * 0.68, 0.27, -1.70), 0.008, carbonMat, 'fLowerWishFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.19, 0.24, -1.44), new THREE.Vector3(s * 0.68, 0.27, -1.70), 0.008, carbonMat, 'fLowerWishRear');
+      this.trackStrut(new THREE.Vector3(s * 0.18, 0.47, -1.56), new THREE.Vector3(s * 0.68, 0.27, -1.70), 0.007, carbonMat, 'fPushrod');
+      this.trackStrut(new THREE.Vector3(s * 0.17, 0.34, -1.62), new THREE.Vector3(s * 0.68, 0.34, -1.62), 0.007, carbonMat, 'fTieRod');
+
+      this.trackStrut(new THREE.Vector3(s * 0.17, 0.42, +1.46), new THREE.Vector3(s * 0.59, 0.45, +1.70), 0.008, carbonMat, 'rUpperFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.14, 0.40, +1.84), new THREE.Vector3(s * 0.59, 0.45, +1.70), 0.008, carbonMat, 'rUpperRear');
+      this.trackStrut(new THREE.Vector3(s * 0.16, 0.22, +1.46), new THREE.Vector3(s * 0.59, 0.26, +1.70), 0.008, carbonMat, 'rLowerFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.15, 0.24, +1.84), new THREE.Vector3(s * 0.59, 0.26, +1.70), 0.008, carbonMat, 'rLowerRear');
+      this.trackStrut(new THREE.Vector3(s * 0.14, 0.34, +1.68), new THREE.Vector3(s * 0.59, 0.35, +1.70), 0.008, carbonMat, 'rDriveshaft');
+    }
+
+    // --- 2. SCULPTED LOFTED NOSE, TUB, AIRBOX & ENGINE COVER ---
+    // (a) Nose cone from rounded duckbill tip (-2.42) up to cockpit bulkhead (-0.76)
+    const noseGeo = this.trackGeo(
+      createLoftedZ(
+        [
+          { z: -2.42, cy: 0.22, halfW: 0.06, halfH: 0.035, flatBottom: 0.4, squareness: 2.0 },
+          { z: -2.26, cy: 0.25, halfW: 0.11, halfH: 0.070, flatBottom: 0.5, squareness: 2.2 },
+          { z: -1.96, cy: 0.32, halfW: 0.145, halfH: 0.130, flatBottom: 0.6, squareness: 2.4 },
+          { z: -1.68, cy: 0.36, halfW: 0.185, halfH: 0.205, flatBottom: 0.7, squareness: 2.6 },
+          { z: -1.25, cy: 0.37, halfW: 0.225, halfH: 0.230, flatBottom: 0.75, squareness: 2.8 },
+          { z: -0.76, cy: 0.36, halfW: 0.255, halfH: 0.250, flatBottom: 0.85, squareness: 3.0 },
+        ],
+        18
+      )
+    );
+    const noseMesh = new THREE.Mesh(noseGeo, bodyMat);
+    noseMesh.name = 'sculptedNose';
+    this.root.add(noseMesh);
+
+    // (b) Open cockpit lower belly (keeps driver sightline completely unobstructed above y = 0.44)
+    const tubBellyGeo = this.trackGeo(
+      createLoftedZ(
+        [
+          { z: -0.78, cy: 0.27, halfW: 0.255, halfH: 0.17, flatBottom: 0.9, squareness: 3.0 },
+          { z: -0.35, cy: 0.27, halfW: 0.265, halfH: 0.17, flatBottom: 0.9, squareness: 3.0 },
+          { z: +0.16, cy: 0.29, halfW: 0.260, halfH: 0.19, flatBottom: 0.9, squareness: 3.0 },
+        ],
+        14
+      )
+    );
+    this.root.add(Object.assign(new THREE.Mesh(tubBellyGeo, secondaryMat), { name: 'tubBelly' }));
+
+    // Sculpted side coaming shoulders framing the cockpit opening
+    for (const s of [-1, 1]) {
+      const shoulder = new THREE.Mesh(
+        this.trackGeo(
+          createLoftedZ(
+            [
+              { z: -0.78, cx: s * 0.23, cy: 0.52, halfW: 0.042, halfH: 0.085, squareness: 2.2 },
+              { z: -0.30, cx: s * 0.24, cy: 0.51, halfW: 0.045, halfH: 0.090, squareness: 2.2 },
+              { z: +0.16, cx: s * 0.22, cy: 0.58, halfW: 0.055, halfH: 0.130, squareness: 2.2 },
+            ],
+            12
+          )
+        ),
+        bodyMat
+      );
+      shoulder.name = `cockpitShoulder_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(shoulder);
+    }
+
+    // (c) Roll-hoop airbox scoop & coke-bottle engine cover (starts cleanly behind helmet)
+    const coverGeo = this.trackGeo(
+      createLoftedZ(
+        [
+          { z: +0.14, cy: 0.56, halfW: 0.245, halfH: 0.30, flatBottom: 0.85, squareness: 2.6 },
+          { z: +0.28, cy: 0.60, halfW: 0.230, halfH: 0.36, flatBottom: 0.85, squareness: 2.3 },
+          { z: +0.62, cy: 0.50, halfW: 0.215, halfH: 0.31, flatBottom: 0.80, squareness: 2.1 },
+          { z: +1.05, cy: 0.40, halfW: 0.175, halfH: 0.24, flatBottom: 0.70, squareness: 2.0 },
+          { z: +1.48, cy: 0.34, halfW: 0.125, halfH: 0.19, flatBottom: 0.55, squareness: 2.0 },
+          { z: +1.76, cy: 0.32, halfW: 0.095, halfH: 0.14, flatBottom: 0.35, squareness: 2.0 },
+          { z: +2.04, cy: 0.31, halfW: 0.068, halfH: 0.09, flatBottom: 0.15, squareness: 2.0 },
+        ],
+        18
+      )
+    );
+    const engineCover = new THREE.Mesh(coverGeo, bodyMat);
+    engineCover.name = 'engineCover';
+    this.root.add(engineCover);
+
+    // Dark recessed triangular airbox intake scoop directly above helmet
+    const airboxScoop = new THREE.Mesh(
+      this.trackGeo(new THREE.CircleGeometry(0.095, 3)),
+      intakeVoidMat
+    );
+    airboxScoop.position.set(0, 0.86, +0.135);
+    airboxScoop.rotation.set(0, Math.PI, Math.PI / 2); // Points flat tip down toward -Y
+    airboxScoop.name = 'airboxIntake';
+    this.root.add(airboxScoop);
+
+    // TV-Pod camera housing ("T-Cam") sitting on top of the roll hoop
+    const tCamStalk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.085, 0.10)), secondaryMat);
+    tCamStalk.position.set(0, 0.99, +0.28);
+    const tCamBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.026, 0.09)), accentMat);
+    tCamBar.position.set(0, 1.035, +0.28);
+    tCamBar.name = 'tCamPod';
+    this.tCamPodGroup.add(tCamStalk, tCamBar);
+    this.root.add(this.tCamPodGroup);
+
+    // Thin vertical Shark Fin spine running down the engine cover
+    const finShape = new THREE.Shape();
+    finShape.moveTo(-0.34, 0.93);
+    finShape.lineTo(-1.05, 0.77);
+    finShape.lineTo(-1.68, 0.56);
+    finShape.lineTo(-1.72, 0.42);
+    finShape.lineTo(-0.34, 0.74);
+    finShape.closePath();
+    const finGeo = this.trackGeo(new THREE.ExtrudeGeometry(finShape, { depth: 0.014, bevelEnabled: false }));
+    finGeo.translate(0, 0, -0.007);
+    finGeo.rotateY(Math.PI / 2);
+    const sharkFin = new THREE.Mesh(finGeo, secondaryMat);
+    sharkFin.name = 'sharkFin';
+    this.root.add(sharkFin);
+
+    // Tiny nose pitot antenna (sharp motion cue in T-Cam / Cockpit)
+    this.trackStrut(new THREE.Vector3(0, 0.56, -1.62), new THREE.Vector3(0, 0.65, -1.62), 0.005, carbonMat, 'pitotAntenna');
+
+    // --- 3. FLOOR, UNDERSLUNG SIDEPODS (COKE-BOTTLE UNDERCUT) & WAKE BOARDS ---
+    const floorShape = new THREE.Shape();
+    floorShape.moveTo(-0.72, 0.70);
+    floorShape.lineTo(+0.72, 0.70);
+    floorShape.lineTo(+0.72, -1.05);
+    floorShape.lineTo(+0.49, -1.30); // Clears rear tyre inner wall ±0.57 by 0.08 m
+    floorShape.lineTo(+0.49, -1.65);
+    floorShape.lineTo(-0.49, -1.65);
+    floorShape.lineTo(-0.49, -1.30);
+    floorShape.lineTo(-0.72, -1.05);
+    floorShape.closePath();
+    const floorGeo = this.trackGeo(new THREE.ExtrudeGeometry(floorShape, { depth: 0.04, bevelEnabled: false }));
+    floorGeo.rotateX(-Math.PI / 2);
+    floorGeo.translate(0, 0.06, 0);
+    this.root.add(Object.assign(new THREE.Mesh(floorGeo, carbonMat), { name: 'floorPlank' }));
+
+    // Lofted curved sidepods with undercut bottom & sweeping coke-bottle taper
+    for (const s of [-1, 1]) {
+      const podGeo = this.trackGeo(
+        createLoftedZ(
+          [
+            { z: -0.78, cx: s * 0.42, cy: 0.42, halfW: 0.22, halfH: 0.145, flatBottom: 0.3, squareness: 2.5 },
+            { z: -0.45, cx: s * 0.44, cy: 0.38, halfW: 0.22, halfH: 0.185, flatBottom: 0.4, squareness: 2.4 },
+            { z: +0.05, cx: s * 0.41, cy: 0.33, halfW: 0.20, halfH: 0.195, flatBottom: 0.4, squareness: 2.3 },
+            { z: +0.58, cx: s * 0.31, cy: 0.28, halfW: 0.15, halfH: 0.155, flatBottom: 0.35, squareness: 2.2 },
+            { z: +1.05, cx: s * 0.21, cy: 0.26, halfW: 0.10, halfH: 0.105, flatBottom: 0.2, squareness: 2.0 },
+            { z: +1.28, cx: s * 0.16, cy: 0.27, halfW: 0.06, halfH: 0.070, flatBottom: 0.1, squareness: 2.0 },
+          ],
+          16
+        )
+      );
+      const pod = new THREE.Mesh(podGeo, bodyMat);
+      pod.name = `sidepod_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(pod);
+      this.sidepodMeshes.push(pod);
+
+      // Angled dark front cooling intake
+      const intake = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.32, 0.13, 0.04)),
+        intakeVoidMat
+      );
+      intake.position.set(s * 0.43, 0.445, -0.785);
+      intake.rotation.y = s * -0.10;
+      this.root.add(intake);
+
+      // Wake control boards (2026 in-wash bargeboards)
+      const wake = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.018, 0.38, 0.32)),
+        carbonMat
+      );
+      wake.position.set(s * 0.62, 0.28, -0.98);
+      wake.rotation.y = s * 0.14;
+      this.root.add(wake);
+    }
+
+    // --- 4. SWEPT MULTI-ELEMENT ACTIVE FRONT WING (clears tyres -2.06 by 9 cm) ---
+    const fwMainGeo = this.trackGeo(
+      createSweptAirfoil(1.80, -2.23, 0.24, 0.21, 0.08, 0.018, 0.025, 0.018, 12)
+    );
+    this.frontWingMainMesh = new THREE.Mesh(fwMainGeo, carbonMat);
+    this.frontWingMainMesh.position.set(0, 0.095, 0);
+    this.frontWingMainMesh.name = 'frontWingMain';
+    this.root.add(this.frontWingMainMesh);
+
+    this.activeFrontWingPivot.position.set(0, 0.14, -2.22);
+    this.activeFrontWingPivot.name = 'activeFrontWing';
+    const fwFlapGeo = this.trackGeo(
+      createSweptAirfoil(1.74, 0.0, 0.13, 0.11, 0.07, 0.014, 0.018, 0.0, 10)
+    );
+    const fwFlap = new THREE.Mesh(fwFlapGeo, accentMat);
+    fwFlap.name = 'frontWingFlap';
+    this.activeFrontWingPivot.add(fwFlap);
+    this.root.add(this.activeFrontWingPivot);
+
+    // Sculpted curved front endplates + small diveplane winglets
+    const fwEpShape = new THREE.Shape();
+    fwEpShape.moveTo(2.38, 0.09);
+    fwEpShape.lineTo(2.14, 0.09);
+    fwEpShape.lineTo(2.14, 0.29);
+    fwEpShape.quadraticCurveTo(2.26, 0.34, 2.38, 0.20);
+    fwEpShape.closePath();
+    const fwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(fwEpShape, { depth: 0.018, bevelEnabled: false }));
+    fwEpGeo.translate(0, 0, -0.009);
+    fwEpGeo.rotateY(Math.PI / 2);
+
+    for (const s of [-1, 1]) {
+      const ep = new THREE.Mesh(fwEpGeo, secondaryMat);
+      ep.position.x = s * 0.90;
+      ep.name = `frontEndplate_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(ep);
+      // Outwash footplate / diveplane strip
+      const dive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.01, 0.18)), bodyMat);
+      dive.position.set(s * 0.925, 0.17, -2.23);
+      dive.rotation.z = s * 0.22;
+      this.root.add(dive);
+      // Nose pylons
+      this.trackStrut(new THREE.Vector3(s * 0.075, 0.10, -2.32), new THREE.Vector3(s * 0.075, 0.22, -2.30), 0.008, carbonMat, 'frontWingPylon');
+    }
+
+    // --- 5. SCULPTED REAR WING, SWAN-NECK PYLONS, EXHAUST & VENTURI DIFFUSER ---
+    const rwMainGeo = this.trackGeo(
+      createSweptAirfoil(1.00, 2.10, 0.24, 0.23, 0.0, 0.022, 0.04, 0.028, 10)
+    );
+    const rwMain = new THREE.Mesh(rwMainGeo, secondaryMat);
+    rwMain.position.set(0, 0.72, 0);
+    rwMain.name = 'rearWingMain';
+    this.root.add(rwMain);
+
+    this.activeRearWingPivot.position.set(0, 0.85, 2.08);
+    this.activeRearWingPivot.name = 'activeRearWing';
+    const rwFlapGeo = this.trackGeo(
+      createSweptAirfoil(0.98, 0.12, 0.16, 0.16, 0.0, 0.018, 0.026, 0.015, 8)
+    );
+    this.activeRearWingPivot.add(Object.assign(new THREE.Mesh(rwFlapGeo, accentMat), { name: 'rearWingFlap' }));
+    this.root.add(this.activeRearWingPivot);
+
+    // Rounded teardrop rear endplates + 2026 ERS endplate LED strips
+    const rwEpShape = new THREE.Shape();
+    rwEpShape.moveTo(-1.86, 0.56);
+    rwEpShape.quadraticCurveTo(-1.88, 0.94, -2.02, 0.96);
+    rwEpShape.lineTo(-2.18, 0.96);
+    rwEpShape.quadraticCurveTo(-2.24, 0.78, -2.22, 0.48);
+    rwEpShape.lineTo(-1.98, 0.46);
+    rwEpShape.closePath();
+    const rwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(rwEpShape, { depth: 0.018, bevelEnabled: false }));
+    rwEpGeo.translate(0, 0, -0.009);
+    rwEpGeo.rotateY(Math.PI / 2);
+
+    const ersStripGeo = this.trackGeo(new THREE.BoxGeometry(0.024, 0.34, 0.02));
+    for (const s of [-1, 1]) {
+      const ep = new THREE.Mesh(rwEpGeo, secondaryMat);
+      ep.position.x = s * 0.50;
+      this.root.add(ep);
+
+      const ersStrip = new THREE.Mesh(ersStripGeo, this.ersStripMat);
+      ersStrip.position.set(s * 0.50, 0.73, +2.225);
+      this.root.add(ersStrip);
+
+      // Curved swan-neck top-mounted rear wing pylon
+      const swanCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.07, 0.48, +1.80),
+        new THREE.Vector3(s * 0.07, 0.74, +1.86),
+        new THREE.Vector3(s * 0.07, 0.80, +1.96),
+        new THREE.Vector3(s * 0.07, 0.74, +2.02),
+      ]);
+      this.root.add(
+        Object.assign(
+          new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(swanCurve, 12, 0.014, 6, false)), carbonMat),
+          { name: `swanNeckPylon_${s < 0 ? 'L' : 'R'}` }
+        )
+      );
+    }
+
+    // Central exhaust pipe + wastegates + rain light + 4-strake Venturi diffuser
+    const exhaust = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.055, 0.058, 0.22, 12)),
+      exhaustMat
+    );
+    exhaust.rotation.x = Math.PI / 2 - 0.08;
+    exhaust.position.set(0, 0.41, +1.98);
+    this.root.add(exhaust);
+
+    const rainLight = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.052, 0.11, 0.022)),
+      this.rainLightMat
+    );
+    rainLight.position.set(0, 0.30, +2.06);
+    rainLight.name = 'rainLight';
+    this.root.add(rainLight);
+
+    // Diffuser upper tunnel ramp + 4 vertical carbon strakes
+    const diffRoof = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.92, 0.02, 0.46)),
+      carbonMat
+    );
+    diffRoof.position.set(0, 0.17, +1.76);
+    diffRoof.rotation.x = -0.34;
+    this.root.add(diffRoof);
+
+    const strakeGeo = this.trackGeo(new THREE.BoxGeometry(0.016, 0.16, 0.42));
+    for (const x of [-0.42, -0.15, +0.15, +0.42]) {
+      const st = new THREE.Mesh(strakeGeo, carbonMat);
+      st.position.set(x, 0.145, +1.78);
+      this.root.add(st);
+    }
+
+    // --- 6. HALO (3 smooth TubeGeometry curves, slim tapered center pillar) ---
+    const leftHaloCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.26, 0.68, +0.16),
+      new THREE.Vector3(-0.33, 0.87, -0.18),
+      new THREE.Vector3(0.0, 0.89, -0.56),
+    ]);
+    const rightHaloCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(+0.26, 0.68, +0.16),
+      new THREE.Vector3(+0.33, 0.87, -0.18),
+      new THREE.Vector3(0.0, 0.89, -0.56),
+    ]);
+    const pillarCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 0.89, -0.56),
+      new THREE.Vector3(0.0, 0.76, -0.68),
+      new THREE.Vector3(0.0, 0.61, -0.78),
+    ]);
+
+    this.root.add(
+      Object.assign(
+        new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(leftHaloCurve, 14, 0.014, 8, false)), secondaryMat),
+        { name: 'haloLeftHoop' }
+      ),
+      Object.assign(
+        new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(rightHaloCurve, 14, 0.014, 8, false)), secondaryMat),
+        { name: 'haloRightHoop' }
+      )
+    );
+
+    this.haloPillarMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.TubeGeometry(pillarCurve, 10, 0.012, 8, false)),
+      this.haloPillarMat
+    );
+    this.haloPillarMesh.scale.x = 0.68; // ~0.027 m slim profile
+    this.haloPillarMesh.name = 'haloCenterPillar';
+    this.root.add(this.haloPillarMesh);
+
+    // --- 7. WING MIRRORS & AERO DRIVER HELMET ---
+    const mirrorGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.052, 0.08));
+    for (const s of [-1, 1]) {
+      const mirror = new THREE.Mesh(mirrorGeo, secondaryMat);
+      mirror.position.set(s * 0.54, 0.64, -0.56);
+      mirror.rotation.y = s * 0.08;
+      this.root.add(mirror);
+      this.trackStrut(new THREE.Vector3(s * 0.25, 0.58, -0.56), new THREE.Vector3(s * 0.47, 0.64, -0.56), 0.007, carbonMat, 'mirrorStalk');
+    }
+
+    this.helmetMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.12, 12, 10)),
+      helmetMat
+    );
+    this.helmetMesh.scale.set(0.95, 1.02, 1.12);
+    this.helmetMesh.position.set(0, 0.76, -0.05);
+    this.helmetMesh.name = 'driverHelmet';
+    const visor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.165, 0.052, 0.06)), visorMat);
+    visor.position.set(0, 0.012, -0.095);
+    this.helmetMesh.add(visor);
+    this.root.add(this.helmetMesh);
+
+    // --- 8. GROUND CONTACT SHADOW (soft decal, zero real-time shadow maps) ---
+    this.contactShadowTex = createContactShadowTexture();
+    const shadowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({ map: this.contactShadowTex, transparent: true, depthWrite: false })
+    );
+    this.contactShadowMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.35, 5.25)), shadowMat);
+    this.contactShadowMesh.rotation.x = -Math.PI / 2;
+    this.contactShadowMesh.position.y = 0.015;
+    this.contactShadowMesh.name = 'contactShadow';
+    this.root.add(this.contactShadowMesh);
+
+    // --- 9. COCKPIT SUB-RIG (BUTTERFLY F1 STEERING WHEEL) ---
+    this.lcdCanvas = document.createElement('canvas');
+    this.lcdCanvas.width = 256;
+    this.lcdCanvas.height = 128;
+    this.lcdCtx = this.lcdCanvas.getContext('2d')!;
+    this.lcdTexture = new THREE.CanvasTexture(this.lcdCanvas);
+    this.lcdTexture.colorSpace = THREE.SRGBColorSpace;
+    this.lcdTexture.generateMipmaps = false;
+    this.lcdTexture.minFilter = THREE.LinearFilter;
+    this.lcdTexture.magFilter = THREE.LinearFilter;
+    this.buildCockpitSubRig(carbonMat);
+    this.root.add(this.cockpitSubRig);
+
+    // --- 10. OPTIONAL 3D REAR-VIEW MIRROR RENDER TARGET (strictly Sharp mode opt-in) ---
+    if (options.enable3DMirror) {
+      this.rearMirrorRenderTarget = new THREE.WebGLRenderTarget(256, 96, { depthBuffer: true, stencilBuffer: false });
+      this.rearMirrorRenderTarget.texture.colorSpace = THREE.SRGBColorSpace;
+      this.rearMirrorRenderTarget.texture.wrapS = THREE.RepeatWrapping;
+      this.rearMirrorRenderTarget.texture.repeat.x = -1;
+      this.rearMirrorRenderTarget.texture.offset.x = 1;
+    } else {
+      this.rearMirrorRenderTarget = null;
+    }
+    this.rearMirrorCam.position.set(0, 1.15, +0.35);
+    this.rearMirrorCam.lookAt(0, 1.05, +12.0);
+    this.root.add(this.rearMirrorCam);
+
+    this.setupDebugCameras();
+
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== this.contactShadowMesh) {
+        this.originalMaterials.set(obj, obj.material as THREE.Material);
+      }
+    });
+    if (this.clayMode) this.buildClayEdgesOverlay();
+
+    this.setHaloMode(this.haloMode);
+    this.setClayMode(this.clayMode);
+    this.setCockpitActive(false);
+    this.drawSteeringLcd({
+      speedMs: 0,
+      gear: 1,
+      rpmNorm: 0.2,
+      steerInput: 0,
+      wheelAngleDeg: 0,
+      corneringAero: false,
+      ersCharge: 85,
+      ersState: 'BALANCED',
+      deltaSec: null,
+      compound: 'SOFT',
+      tyreIndex: 0,
+      ersModeIndex: 1,
+      brakeBiasIndex: 2,
+      tcLevelIndex: 1,
+    });
+  }
+
+  private buildCockpitSubRig(carbonMat: THREE.Material): void {
+    // Positioned at (0, 0.59, -0.48), tilted back (-0.40 rad) so face normal aims at driver eye
+    this.wheelTiltGroup.position.set(0.0, 0.59, -0.48);
+    this.wheelTiltGroup.rotation.order = 'XYZ';
+    this.wheelTiltGroup.rotation.x = -0.40;
+    this.wheelTiltGroup.name = 'steeringWheelMount';
+
+    this.wheelSpinGroup.name = 'steeringWheelSpin';
+    this.wheelTiltGroup.add(this.wheelSpinGroup);
+
+    // Authentic butterfly / open-top F1 faceplate silhouette
+    const wheelShape = new THREE.Shape();
+    wheelShape.moveTo(-0.085, 0.068);
+    wheelShape.lineTo(+0.085, 0.068);
+    wheelShape.lineTo(+0.105, 0.048);
+    wheelShape.quadraticCurveTo(+0.140, 0.040, +0.140, 0.008);
+    wheelShape.lineTo(+0.140, -0.056);
+    wheelShape.quadraticCurveTo(+0.130, -0.068, +0.100, -0.066);
+    wheelShape.lineTo(+0.080, -0.052);
+    wheelShape.lineTo(-0.080, -0.052);
+    wheelShape.lineTo(-0.100, -0.066);
+    wheelShape.quadraticCurveTo(-0.130, -0.068, -0.140, -0.056);
+    wheelShape.lineTo(-0.140, 0.008);
+    wheelShape.quadraticCurveTo(-0.140, 0.040, -0.105, 0.048);
+    wheelShape.closePath();
+
+    const plateGeo = this.trackGeo(
+      new THREE.ExtrudeGeometry(wheelShape, {
+        depth: 0.018,
+        bevelEnabled: true,
+        bevelThickness: 0.004,
+        bevelSize: 0.003,
+        bevelSegments: 2,
+      })
+    );
+    plateGeo.translate(0, 0, -0.009);
+    const faceMesh = new THREE.Mesh(plateGeo, carbonMat);
+    faceMesh.name = 'steeringWheelFace';
+    this.wheelSpinGroup.add(faceMesh);
+
+    // Molded suede grips
+    const gripMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x2c313c }));
+    const gripGeo = this.trackGeo(new THREE.CapsuleGeometry(0.016, 0.072, 4, 8));
+    for (const s of [-1, 1]) {
+      const grip = new THREE.Mesh(gripGeo, gripMat);
+      grip.position.set(s * 0.128, -0.008, 0.004);
+      grip.rotation.z = s * -0.08;
+      this.wheelSpinGroup.add(grip);
+
+      // Colored quick-buttons on thumb shoulders
+      const btn = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.007, 0.007, 0.008, 8)),
+        this.trackMat(new THREE.MeshBasicMaterial({ color: s < 0 ? 0xef4444 : 0x38bdf8 }))
+      );
+      btn.rotation.x = Math.PI / 2;
+      btn.position.set(s * 0.092, 0.022, 0.015);
+      this.wheelSpinGroup.add(btn);
+    }
+
+    // Center LCD screen (15 Hz CanvasTexture)
+    const lcdMat = this.trackMat(new THREE.MeshBasicMaterial({ map: this.lcdTexture }));
+    const lcdMesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(0.106, 0.052)), lcdMat);
+    lcdMesh.position.set(0, 0.014, 0.014);
+    lcdMesh.name = 'steeringLcd';
+    this.wheelSpinGroup.add(lcdMesh);
+
+    // 15-LED shift strip (5 green, 5 red, 5 cyan) inside brow
+    const ledGeo = this.trackGeo(new THREE.BoxGeometry(0.0085, 0.0065, 0.004));
+    for (let i = 0; i < 15; i++) {
+      const mat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x222831 }));
+      this.shiftLedMats.push(mat);
+      const led = new THREE.Mesh(ledGeo, mat);
+      led.position.set(-0.077 + i * 0.011, 0.054, 0.014);
+      led.name = `shiftLed_${i}`;
+      this.wheelSpinGroup.add(led);
+    }
+
+    // 4 animated rotary knobs (Tyre N, ERS -/=, Brake Bias B, TC/ABS T)
+    const knobColors = [0xfacc15, 0x38bdf8, 0xef4444, 0x22c55e];
+    const knobXs = [-0.054, -0.019, +0.019, +0.054];
+    const knobGeo = this.trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 12));
+    knobGeo.rotateX(Math.PI / 2);
+    const tickGeo = this.trackGeo(new THREE.BoxGeometry(0.003, 0.011, 0.004));
+
+    for (let i = 0; i < 4; i++) {
+      const pivot = new THREE.Group();
+      pivot.position.set(knobXs[i], -0.032, 0.015);
+      pivot.add(new THREE.Mesh(knobGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: 0x16191f }))));
+      const tick = new THREE.Mesh(tickGeo, this.trackMat(new THREE.MeshBasicMaterial({ color: knobColors[i] })));
+      tick.position.set(0, 0.004, 0.006);
+      pivot.add(tick);
+      this.rotaryKnobPivots.push(pivot);
+      this.wheelSpinGroup.add(pivot);
+    }
+
+    this.cockpitSubRig.add(this.wheelTiltGroup);
+  }
+
+  private buildClayEdgesOverlay(): void {
+    if (this.clayEdgesBuilt) return;
+    this.clayEdgesBuilt = true;
+    this.root.traverse((obj) => {
+      if (
+        obj instanceof THREE.Mesh &&
+        obj !== this.contactShadowMesh &&
+        obj.name !== 'steeringLcd' &&
+        !obj.name.startsWith('shiftLed_')
+      ) {
+        const edges = new THREE.EdgesGeometry(obj.geometry, 28);
+        this.createdGeos.push(edges);
+        const line = new THREE.LineSegments(edges, this.clayEdgeMat);
+        obj.add(line);
+        line.visible = false;
+        line.userData.isClayEdge = true;
+      }
+    });
+  }
+
+  private setupDebugCameras(): void {
+    this.debugSideCam.position.set(8, 0.65, 0);
+    this.debugSideCam.lookAt(0, 0.55, 0);
+
+    this.debugTopCam.position.set(0, 10, 0);
+    this.debugTopCam.up.set(0, 0, -1);
+    this.debugTopCam.lookAt(0, 0, 0);
+
+    this.debugFrontCam.position.set(0, 0.5, -8);
+    this.debugFrontCam.lookAt(0, 0.45, 0);
+
+    this.debugTCam.position.set(0, 1.20, 0.42);
+    this.debugTCam.rotation.set(-0.166, 0, 0, 'YXZ');
+
+    this.debugCockpitCam.position.set(0, 0.76, -0.05);
+    this.debugCockpitCam.rotation.set(-0.105, 0, 0, 'YXZ');
+
+    this.debugFollowCam.position.set(0, 2.15, 6.2);
+    this.debugFollowCam.lookAt(0, 0.65, -10.0);
+
+    this.root.add(
+      this.debugSideCam,
+      this.debugTopCam,
+      this.debugFrontCam,
+      this.debugTCam,
+      this.debugCockpitCam,
+      this.debugFollowCam
+    );
+  }
+
+  public setHaloMode(mode: HaloMode): void {
+    this.haloMode = mode;
+    if (mode === 'hidden') {
+      this.haloPillarMesh.visible = false;
+    } else if (mode === 'translucent') {
+      this.haloPillarMesh.visible = true;
+      this.haloPillarMat.transparent = true;
+      this.haloPillarMat.opacity = 0.25;
+      this.haloPillarMat.depthWrite = false;
+      this.haloPillarMat.needsUpdate = true;
+    } else {
+      this.haloPillarMesh.visible = true;
+      this.haloPillarMat.transparent = false;
+      this.haloPillarMat.opacity = 1.0;
+      this.haloPillarMat.depthWrite = true;
+      this.haloPillarMat.needsUpdate = true;
+    }
+  }
+
+  public setClayMode(enabled: boolean): void {
+    this.clayMode = enabled;
+    if (enabled && !this.clayEdgesBuilt) this.buildClayEdgesOverlay();
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== this.contactShadowMesh) {
+        if (obj.name === 'steeringLcd' || obj.name.startsWith('shiftLed_')) return;
+        obj.material = enabled ? this.clayMat : (this.originalMaterials.get(obj) ?? obj.material);
+      }
+      if (obj.userData?.isClayEdge) obj.visible = enabled;
+    });
+    if (!enabled) this.setHaloMode(this.haloMode);
+  }
+
+  public setCockpitActive(isCockpit: boolean, isTCam = false): void {
+    this.helmetMesh.visible = !isCockpit && !isTCam;
+    this.tCamPodGroup.visible = !isCockpit && !isTCam;
+    this.cockpitSubRig.visible = isCockpit;
+  }
+
+  public update(telemetry: CarTelemetrySnapshot, dt: number): void {
+    const stepDt = Math.min(dt, 0.05);
+
+    const steerYaw = -telemetry.steerInput * 0.42;
+    this.frontSteerPivots[0].rotation.y = steerYaw;
+    this.frontSteerPivots[1].rotation.y = steerYaw;
+
+    const deltaSpin = -(telemetry.speedMs / 0.36) * stepDt;
+    this.frontSpinPivots[0].rotation.x += deltaSpin;
+    this.frontSpinPivots[1].rotation.x += deltaSpin;
+    this.rearSpinPivots[0].rotation.x += deltaSpin;
+    this.rearSpinPivots[1].rotation.x += deltaSpin;
+
+    // Active aero: flat X-mode on straights, angled Z-mode in corners
+    const targetFwRot = telemetry.corneringAero ? -0.35 : 0.0;
+    const targetRwRot = telemetry.corneringAero ? -0.44 : 0.0;
+    const aeroLerp = Math.min(1, 10 * stepDt);
+    this.activeFrontWingPivot.rotation.x += (targetFwRot - this.activeFrontWingPivot.rotation.x) * aeroLerp;
+    this.activeRearWingPivot.rotation.x += (targetRwRot - this.activeRearWingPivot.rotation.x) * aeroLerp;
+
+    if (telemetry.compound !== this.activeCompound) {
+      this.activeCompound = telemetry.compound;
+      const hex = COMPOUND_HEX[telemetry.compound];
+      for (const m of this.compoundMaterials) m.color.setHex(hex);
+    }
+
+    const ersHex =
+      telemetry.ersState === 'DEPLOY'
+        ? 0x22d3ee
+        : telemetry.ersState === 'HARVEST'
+          ? 0x22c55e
+          : telemetry.ersState === 'BRAKE_WET'
+            ? 0xef4444
+            : 0xf59e0b;
+    this.ersStripMat.color.setHex(telemetry.ersState === 'BALANCED' ? 0x92400e : ersHex);
+    this.rainLightMat.color.setHex(telemetry.ersState === 'BRAKE_WET' ? 0xef4444 : 0x5c1111);
+
+    // Steering wheel strictly clamped ±180 deg on local Z
+    const clampedDeg = Math.max(-180, Math.min(180, telemetry.wheelAngleDeg));
+    this.wheelSpinGroup.rotation.z = -THREE.MathUtils.degToRad(clampedDeg);
+
+    if (this.cockpitSubRig.visible) {
+      const litCount = Math.round(Math.max(0, Math.min(1, telemetry.rpmNorm)) * 15);
+      for (let i = 0; i < 15; i++) {
+        this.shiftLedMats[i].color.setHex(
+          i < litCount ? (i < 5 ? 0x22c55e : i < 10 ? 0xef4444 : 0x38bdf8) : 0x222831
+        );
+      }
+
+      const targets = [
+        telemetry.tyreIndex * 0.72,
+        telemetry.ersModeIndex * 0.85,
+        telemetry.brakeBiasIndex * 0.55,
+        telemetry.tcLevelIndex * 0.65,
+      ];
+      for (let i = 0; i < 4; i++) {
+        this.knobAngles[i] += (targets[i] - this.knobAngles[i]) * Math.min(1, 14 * stepDt);
+        this.rotaryKnobPivots[i].rotation.z = -this.knobAngles[i];
+      }
+
+      this.deltaTimer += stepDt;
+      if (this.deltaTimer >= 0.5) {
+        this.deltaTimer = 0;
+        this.cachedDeltaText =
+          telemetry.deltaSec === null
+            ? '--.--'
+            : `${telemetry.deltaSec > 0 ? '+' : ''}${telemetry.deltaSec.toFixed(2)}`;
+      }
+
+      this.lcdTimer += stepDt;
+      if (this.lcdTimer >= 1 / 8) {
+        const spd = Math.round(telemetry.speedMs * 3.6);
+        const bat = Math.round(telemetry.ersCharge);
+        const key = telemetry.gear + '|' + spd + '|' + bat + '|' + telemetry.ersState + '|' + this.cachedDeltaText + '|' + telemetry.compound + '|' + (telemetry.warningText ?? '');
+        if (key !== this.lastLcdKey) {
+          this.lastLcdKey = key;
+          this.lcdTimer = 0;
+          this.drawSteeringLcd(telemetry);
+        } else {
+          this.lcdTimer = 0;
+        }
+      }
+    }
+  }
+
+  private drawSteeringLcd(t: CarTelemetrySnapshot): void {
+    const ctx = this.lcdCtx;
+    ctx.fillStyle = '#0f141c';
+    ctx.fillRect(0, 0, 256, 128);
+
+    const barColor =
+      t.ersState === 'DEPLOY' ? '#22d3ee' : t.ersState === 'HARVEST' ? '#22c55e' : '#f59e0b';
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(10, 10, 236, 16);
+    ctx.fillStyle = barColor;
+    ctx.fillRect(10, 10, 236 * Math.max(0, Math.min(1, t.ersCharge / 100)), 16);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 58px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.gear === 0 ? 'N' : String(t.gear), 128, 66);
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${Math.round(t.speedMs * 3.6)}`, 12, 68);
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('KM/H', 12, 92);
+
+    ctx.fillStyle = t.deltaSec === null ? '#94a3b8' : t.deltaSec <= 0 ? '#22c55e' : '#facc15';
+    ctx.font = 'bold 22px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(this.cachedDeltaText, 244, 68);
+
+    ctx.fillStyle = t.warningText ? '#ef4444' : '#94a3b8';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      t.warningText ? `WARN: ${t.warningText}` : `${t.compound}  |  BAT ${Math.round(t.ersCharge)}%`,
+      128,
+      112
+    );
+    this.lcdTexture.needsUpdate = true;
+  }
+
+  public runAssertions(): RigAssertionReport {
+    this.root.updateMatrixWorld(true);
+
+    const wheelBoxes = [...this.frontTyreMeshes, ...this.rearTyreMeshes].map((m) =>
+      new THREE.Box3().setFromObject(m)
+    );
+    const sidepodBoxes = this.sidepodMeshes.map((m) => new THREE.Box3().setFromObject(m));
+
+    let wheelClear = true;
+    for (const wb of wheelBoxes) {
+      for (const sb of sidepodBoxes) {
+        if (wb.intersectsBox(sb)) wheelClear = false;
+      }
+    }
+    if (floorHalfWidthAtZ(1.30) >= 0.57) wheelClear = false;
+
+    const fwBox = new THREE.Box3().setFromObject(this.frontWingMainMesh);
+    const flBox = wheelBoxes[0];
+    const frontWingClears = fwBox.max.z < flBox.min.z;
+
+    const savedVis = this.cockpitSubRig.visible;
+    this.cockpitSubRig.visible = true;
+    this.debugCockpitCam.updateMatrixWorld(true);
+    this.wheelTiltGroup.updateWorldMatrix(true, false);
+
+    // Measure neutral top brow independent of current wheel spin angle
+    this.projVecA.set(0, 0.068, 0.011).applyMatrix4(this.wheelTiltGroup.matrixWorld);
+    this.projVecA.project(this.debugCockpitCam);
+    const wheelTopScreenY = (this.projVecA.y + 1) * 0.5;
+    const wheelInRange = wheelTopScreenY >= 0.28 && wheelTopScreenY <= 0.38;
+
+    this.projVecA.set(-0.0135, 0.76, -0.68).applyMatrix4(this.root.matrixWorld);
+    this.projVecB.set(+0.0135, 0.76, -0.68).applyMatrix4(this.root.matrixWorld);
+    this.projVecA.project(this.debugCockpitCam);
+    this.projVecB.project(this.debugCockpitCam);
+    const haloPillarScreenWidth = Math.abs(this.projVecB.x - this.projVecA.x) * 0.5;
+    const haloThinEnough = haloPillarScreenWidth < 0.035;
+
+    this.cockpitSubRig.visible = savedVis;
+
+    const allPassed = wheelClear && frontWingClears && wheelInRange && haloThinEnough;
+    console.assert(wheelClear, '[CarRig2026] Wheel intersects floor or sidepod!');
+    console.assert(frontWingClears, `[CarRig2026] Front wing (${fwBox.max.z.toFixed(3)}) touches front tyre (${flBox.min.z.toFixed(3)})!`);
+    console.assert(wheelInRange, `[CarRig2026] Steering wheel top Y (${wheelTopScreenY.toFixed(3)}) outside [0.28, 0.38]!`);
+    console.assert(haloThinEnough, `[CarRig2026] Halo pillar width (${haloPillarScreenWidth.toFixed(4)}) exceeds 0.035!`);
+
+    return {
+      wheelClearOfFloorAndSidepods: wheelClear,
+      frontWingClearsFrontTyre: frontWingClears,
+      steeringWheelTopScreenY: wheelTopScreenY,
+      steeringWheelInRange: wheelInRange,
+      haloPillarScreenWidth,
+      haloPillarThinEnough: haloThinEnough,
+      allPassed,
+    };
+  }
+
+  public renderDebugGrid(renderer: THREE.WebGLRenderer, scene: THREE.Scene): readonly string[] {
+    const size = new THREE.Vector2();
+    renderer.getSize(size);
+    const tileW = Math.floor(size.x / 3);
+    const tileH = Math.floor(size.y / 2);
+
+    const cams: THREE.Camera[] = [
+      this.debugSideCam,
+      this.debugTopCam,
+      this.debugFrontCam,
+      this.debugTCam,
+      this.debugCockpitCam,
+      this.debugFollowCam,
+    ];
+
+    const prevScissor = renderer.getScissorTest();
+    const prevHelmet = this.helmetMesh.visible;
+    const prevCockpit = this.cockpitSubRig.visible;
+
+    renderer.setScissorTest(true);
+    for (let i = 0; i < 6; i++) {
+      const col = i % 3;
+      const row = 1 - Math.floor(i / 3);
+      this.setCockpitActive(i === 4, i === 3);
+
+      if (cams[i] instanceof THREE.PerspectiveCamera) {
+        const pc = cams[i] as THREE.PerspectiveCamera;
+        pc.aspect = tileW / Math.max(1, tileH);
+        pc.updateProjectionMatrix();
+      } else {
+        const oc = cams[i] as THREE.OrthographicCamera;
+        const aspect = tileW / Math.max(1, tileH);
+        const halfH = i === 1 ? 2.85 : i === 2 ? 0.90 : 2.30;
+        oc.left = -halfH * aspect;
+        oc.right = halfH * aspect;
+        oc.top = halfH;
+        oc.bottom = -halfH;
+        oc.updateProjectionMatrix();
+      }
+
+      renderer.setViewport(col * tileW, row * tileH, tileW, tileH);
+      renderer.setScissor(col * tileW, row * tileH, tileW, tileH);
+      renderer.render(scene, cams[i]);
+    }
+
+    renderer.setScissorTest(prevScissor);
+    renderer.setViewport(0, 0, size.x, size.y);
+    this.helmetMesh.visible = prevHelmet;
+    this.cockpitSubRig.visible = prevCockpit;
+    return DEBUG_TILE_LABELS;
+  }
+
+  private trackStrut(a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material, name: string): THREE.Mesh {
+    const mesh = addStrut(a, b, r, m, this.root, name);
+    this.createdGeos.push(mesh.geometry);
+    return mesh;
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.createdGeos.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.createdMats.push(m);
+    return m;
+  }
+
+  public dispose(): void {
+    for (const g of this.createdGeos) g.dispose();
+    for (const m of this.createdMats) m.dispose();
+    this.clayMat.dispose();
+    this.clayEdgeMat.dispose();
+    this.lcdTexture.dispose();
+    this.carbonTex.dispose();
+    this.liveryTex.dispose();
+    this.contactShadowTex.dispose();
+    this.rearMirrorRenderTarget?.dispose();
+  }
+
+  public getTriangleCount(): number {
+    let tris = 0;
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.geometry) {
+        tris += o.geometry.index ? o.geometry.index.count / 3 : (o.geometry.attributes.position?.count ?? 0) / 3;
+      }
+    });
+    return Math.round(tris);
+  }
+}

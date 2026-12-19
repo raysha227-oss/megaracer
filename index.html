@@ -1,21 +1,17 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="description" content="Zero-dependency FIA 2026-27 Formula 1 cockpit simulator featuring active aerodynamics, MGU-K hybrid energy management, overtake mode, live telemetry, and 22-car racing.">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0b0f">
-  <title>F1 2026-27 • FIA Hybrid Grand Prix Simulator</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0b0f'/%3E%3Cpath d='M5 22L13 10h14l-3 4h-8.5l-1.8 2.6h7.8l-2.2 3.2h-7.8L9 22z' fill='%23e10600'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <main id="app-shell">
-    <canvas id="game-canvas" aria-label="F1 2026-27 Cockpit View"></canvas>
-    <div id="hud-layer" class="hud-layer" role="region" aria-label="Race HUD and Menus"></div>
-  </main>
-  <noscript>JavaScript with ES module support is required to run the F1 2026-27 simulator.</noscript>
-  <script type="module" src="./src/main.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MegaRacer 2026 — Ultra-Light Formula 1 (Silent iGPU Edition)</title>
+    <meta
+      name="description"
+      content="Ultra-lightweight 2026 Formula 1 browser simulator designed for integrated GPUs — all 23 real GPS circuits, 11 teams, 22 drivers, active aero, ERS, strict pit lane, and calm light broadcast HUD."
+    />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23e10600'/%3E%3Ctext x='16' y='21' font-family='Arial' font-size='13' font-weight='900' fill='white' text-anchor='middle'%3EF1%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

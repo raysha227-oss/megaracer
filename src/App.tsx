@@ -1,0 +1,334 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import tracksJson from './data/tracks2026_detailed.json';
+import teamsJson from './data/teams2026.json';
+import { CIRCUITS_2026 } from './hub/circuitPreviews2026';
+import {
+  SessionHub,
+  type QualifyingGridSlot,
+  type SessionLaunchConfig,
+  type TeamIdentity,
+} from './hub/SessionHub';
+import { F1BroadcastHud } from './hud/F1BroadcastHud';
+import { createHudBridge, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
+import { F1GameEngine } from './engine/gameEngine';
+import type { FullTeamEntry } from './ai/raceControl';
+import type { TrackData2026 } from './track/trackRuntime2026';
+
+const ALL_TRACKS = tracksJson.tracks as unknown as TrackData2026[];
+const ALL_TEAMS = teamsJson.teams as unknown as FullTeamEntry[];
+const TEAM_IDENTITIES = teamsJson.teams as unknown as TeamIdentity[];
+
+interface FinishSummary {
+  sessionMode: SessionLaunchConfig['sessionMode'];
+  standings: Array<{
+    pos: number;
+    code: string;
+    name: string;
+    team: string;
+    bestLap: number | null;
+    retired: boolean;
+    isPlayer: boolean;
+  }>;
+  qualifyingGrid?: QualifyingGridSlot[];
+  pointsMultiplier: number;
+}
+
+export function App() {
+  const isDebugCam = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('debugCam') === '1';
+  }, []);
+
+  const [activeSession, setActiveSession] = useState<SessionLaunchConfig | null>(() => {
+    if (!isDebugCam) return null;
+    return {
+      sessionMode: 'PRACTICE',
+      track: CIRCUITS_2026[2] ?? CIRCUITS_2026[0],
+      team: TEAM_IDENTITIES[1] ?? TEAM_IDENTITIES[0],
+      driver: (TEAM_IDENTITIES[1] ?? TEAM_IDENTITIES[0]).drivers[0],
+      raceLength: 'QUICK',
+      lapsToRun: 99,
+      unit: 'KM/H',
+      haloMode: 'solid',
+      powerMode: 'BALANCED',
+      engineerMuted: true,
+    };
+  });
+
+  const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
+  const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
+
+  if (!activeSession) {
+    return (
+      <SessionHub
+        teams={TEAM_IDENTITIES}
+        qualifyingGrid={qualifyingGrid}
+        onStartSession={(cfg) => {
+          setFinishSummary(null);
+          setActiveSession(cfg);
+        }}
+      />
+    );
+  }
+
+  return (
+    <GameViewport
+      config={activeSession}
+      debugCam={isDebugCam}
+      qualifyingGrid={qualifyingGrid}
+      finishSummary={finishSummary}
+      onSessionFinish={(summary) => {
+        if (summary.qualifyingGrid) setQualifyingGrid(summary.qualifyingGrid);
+        setFinishSummary(summary);
+      }}
+      onStartRaceFromQuali={() => {
+        setFinishSummary(null);
+        setActiveSession({
+          ...activeSession,
+          sessionMode: 'RACE',
+          raceLength: 'QUICK',
+          lapsToRun: 5,
+        });
+      }}
+      onExitToHub={() => {
+        setFinishSummary(null);
+        setActiveSession(null);
+      }}
+    />
+  );
+}
+
+const DEBUG_LABELS = ['SIDE ORTHO', 'TOP ORTHO', 'FRONT ORTHO', 'T-CAM', 'COCKPIT CAM', 'FOLLOW CAM'];
+
+const GameViewport: React.FC<{
+  config: SessionLaunchConfig;
+  debugCam: boolean;
+  qualifyingGrid?: QualifyingGridSlot[];
+  finishSummary: FinishSummary | null;
+  onSessionFinish: (s: FinishSummary) => void;
+  onStartRaceFromQuali: () => void;
+  onExitToHub: () => void;
+}> = ({
+  config,
+  debugCam,
+  qualifyingGrid,
+  finishSummary,
+  onSessionFinish,
+  onStartRaceFromQuali,
+  onExitToHub,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<F1GameEngine | null>(null);
+  const bridge = useMemo(() => createHudBridge(), []);
+  const [initialSnap, setInitialSnap] = useState<CalmHudSnapshot | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    const trackData = ALL_TRACKS.find((t) => t.id === config.track.id) ?? ALL_TRACKS[0];
+
+    const engine = new F1GameEngine({
+      container: el,
+      config,
+      trackData,
+      teams: ALL_TEAMS,
+      qualifyingGrid,
+      bridge,
+      debugCam,
+      callbacks: {
+        onPauseChange: (p) => setPaused(p),
+        onSessionFinish,
+      },
+    });
+    engineRef.current = engine;
+    setInitialSnap(engine.getInitialSnapshot());
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [config, debugCam, bridge]);
+
+  const handlePowerMode = (pm: PowerMode) => {
+    setPowerMode(pm);
+    engineRef.current?.setPowerMode(pm);
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: '#cbd5e1' }}>
+      <div ref={mountRef} style={{ position: 'absolute', inset: 0 }} />
+
+      {debugCam && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateRows: 'repeat(2, 1fr)',
+            zIndex: 25,
+          }}
+        >
+          {DEBUG_LABELS.map((lbl) => (
+            <div
+              key={lbl}
+              style={{
+                border: '1px solid rgba(15,23,42,0.22)',
+                padding: '6px 8px',
+                font: '800 11px Inter, sans-serif',
+                color: '#0f172a',
+              }}
+            >
+              <span style={{ background: 'rgba(255,255,255,0.88)', padding: '2px 6px', borderRadius: 4 }}>
+                {lbl}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!debugCam && initialSnap && (
+        <F1BroadcastHud
+          bridge={bridge}
+          initialSnapshot={initialSnap}
+          unit={config.unit}
+          onRequestPit={() => engineRef.current?.requestPitToggle()}
+          onToggleMute={() => engineRef.current?.toggleMute()}
+        />
+      )}
+
+      {paused && !debugCam && (
+        <div className="f1-pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
+          <div className="f1-modal-card">
+            <h2>Paused</h2>
+            <p className="f1-modal-sub">
+              R{config.track.round} {config.track.name} · GPU rendering halted to keep fans quiet.
+            </p>
+
+            <div style={{ marginBottom: 12 }}>
+              <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                POWER MODE
+              </span>
+              <div className="hub-segmented">
+                {(['SILENT', 'BALANCED', 'SHARP'] as const).map((pm) => (
+                  <button
+                    key={pm}
+                    type="button"
+                    className={powerMode === pm ? 'active' : ''}
+                    onClick={() => handlePowerMode(pm)}
+                  >
+                    {pm === 'SILENT' ? 'Silent 45' : pm === 'SHARP' ? 'Sharp' : 'Balanced 60'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="f1-key-ref-grid">
+              <span><strong>WASD / Arrows:</strong> Drive</span>
+              <span><strong>Mouse L / R + X:</strong> Accel / Brake / Steer</span>
+              <span><strong>Space / E:</strong> Overtake Push</span>
+              <span><strong>- / =:</strong> Battery Mode</span>
+              <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>
+              <span><strong>P:</strong> Request / Cancel Box</span>
+              <span><strong>C:</strong> Cycle Camera</span>
+              <span><strong>H:</strong> Halo Pillar Mode</span>
+              <span><strong>L (hold):</strong> Look-Back</span>
+              <span><strong>1:</strong> Autopilot (No PB/Quali)</span>
+              <span><strong>R:</strong> Reset to Track</span>
+              <span><strong>Esc:</strong> Pause / Resume</span>
+            </div>
+
+            <div className="f1-modal-actions">
+              <button
+                type="button"
+                className="f1-btn f1-btn-primary"
+                onClick={() => engineRef.current?.setPaused(false)}
+              >
+                Resume
+              </button>
+              <button
+                type="button"
+                className="f1-btn"
+                onClick={() => {
+                  engineRef.current?.resetCar();
+                  engineRef.current?.setPaused(false);
+                }}
+              >
+                Reset Car (R)
+              </button>
+              <button
+                type="button"
+                className="f1-btn"
+                style={{ gridColumn: 'span 2' }}
+                onClick={onExitToHub}
+              >
+                Return to Session Hub
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {finishSummary && (
+        <div className="f1-results-overlay" role="dialog" aria-modal="true" aria-label="Session Results">
+          <div className="f1-modal-card">
+            <h2>
+              {finishSummary.sessionMode === 'QUALIFYING'
+                ? 'Qualifying Classification'
+                : 'Race Classification'}
+            </h2>
+            <p className="f1-modal-sub">
+              {finishSummary.sessionMode === 'QUALIFYING'
+                ? 'Grid locked for the Race.'
+                : `Points Multiplier: ${finishSummary.pointsMultiplier.toFixed(2)}×`}
+            </p>
+            <table className="f1-results-table">
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Driver</th>
+                  <th>Team</th>
+                  <th>Best Lap</th>
+                </tr>
+              </thead>
+              <tbody>
+                {finishSummary.standings.slice(0, 10).map((row) => (
+                  <tr key={row.code} className={row.isPlayer ? 'player-row' : ''}>
+                    <td>P{row.pos}</td>
+                    <td>{row.name}</td>
+                    <td>{row.team}</td>
+                    <td>{row.retired ? 'RETIRED' : formatLap(row.bestLap)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="f1-modal-actions">
+              {finishSummary.sessionMode === 'QUALIFYING' && (
+                <button type="button" className="f1-btn f1-btn-primary" onClick={onStartRaceFromQuali}>
+                  Start Race From Grid
+                </button>
+              )}
+              <button
+                type="button"
+                className={`f1-btn ${finishSummary.sessionMode === 'QUALIFYING' ? '' : 'f1-btn-primary'}`}
+                onClick={onExitToHub}
+              >
+                Return to Hub
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+function formatLap(sec: number | null): string {
+  if (sec === null) return '--:--.---';
+  const m = Math.floor(sec / 60);
+  const s = (sec % 60).toFixed(3).padStart(6, '0');
+  return `${m}:${s}`;
+}

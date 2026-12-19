@@ -1,0 +1,577 @@
+{
+  "season": 2026,
+  "teams": [
+    {
+      "id": "mercedes",
+      "name": "Mercedes-AMG Petronas F1 Team",
+      "shortName": "Mercedes",
+      "chassis": "F1 W17",
+      "powerUnit": "Mercedes",
+      "livery": {
+        "primary": "#e5e9ef",
+        "secondary": "#00d2be",
+        "accent": "#111827"
+      },
+      "performance": {
+        "highSpeedCorner": 1.04,
+        "midSpeedCorner": 1.03,
+        "lowSpeedCorner": 1.02,
+        "straightLine": 1.04,
+        "tyrePreservation": 1.03
+      },
+      "pitCrew": {
+        "baseStopSec": 2.35,
+        "errorProb": 0.02
+      },
+      "reliability": {
+        "puFailureProb": 0.015,
+        "chassisFailureProb": 0.01
+      },
+      "strategy": {
+        "profile": "balanced",
+        "undercutAggression": 0.72,
+        "fakePitProb": 0.08
+      },
+      "drivers": [
+        {
+          "id": "antonelli",
+          "name": "Kimi Antonelli",
+          "code": "ANT",
+          "number": 12,
+          "paceMult": 1.03,
+          "wetSkill": 1.04,
+          "errorRate": 0.025
+        },
+        {
+          "id": "russell",
+          "name": "George Russell",
+          "code": "RUS",
+          "number": 63,
+          "paceMult": 1.02,
+          "wetSkill": 1.02,
+          "errorRate": 0.02
+        }
+      ]
+    },
+    {
+      "id": "ferrari",
+      "name": "Scuderia Ferrari HP",
+      "shortName": "Ferrari",
+      "chassis": "SF-26",
+      "powerUnit": "Ferrari",
+      "livery": {
+        "primary": "#dc0000",
+        "secondary": "#ffffff",
+        "accent": "#facc15"
+      },
+      "performance": {
+        "highSpeedCorner": 1,
+        "midSpeedCorner": 1.02,
+        "lowSpeedCorner": 1.04,
+        "straightLine": 1.02,
+        "tyrePreservation": 1.01
+      },
+      "pitCrew": {
+        "baseStopSec": 2.3,
+        "errorProb": 0.03
+      },
+      "reliability": {
+        "puFailureProb": 0.025,
+        "chassisFailureProb": 0.015
+      },
+      "strategy": {
+        "profile": "aggressive_undercut",
+        "undercutAggression": 0.8,
+        "fakePitProb": 0.12
+      },
+      "drivers": [
+        {
+          "id": "leclerc",
+          "name": "Charles Leclerc",
+          "code": "LEC",
+          "number": 16,
+          "paceMult": 1.02,
+          "wetSkill": 1.01,
+          "errorRate": 0.025
+        },
+        {
+          "id": "hamilton",
+          "name": "Lewis Hamilton",
+          "code": "HAM",
+          "number": 44,
+          "paceMult": 1.01,
+          "wetSkill": 1.05,
+          "errorRate": 0.018
+        }
+      ]
+    },
+    {
+      "id": "red_bull",
+      "name": "Oracle Red Bull Racing",
+      "shortName": "Red Bull",
+      "chassis": "RB22",
+      "powerUnit": "Red Bull Ford",
+      "livery": {
+        "primary": "#1E3A8A",
+        "secondary": "#EF4444",
+        "accent": "#FACC15"
+      },
+      "performance": {
+        "highSpeedCorner": 1.03,
+        "midSpeedCorner": 1.01,
+        "lowSpeedCorner": 0.99,
+        "straightLine": 1.01,
+        "tyrePreservation": 1
+      },
+      "pitCrew": {
+        "baseStopSec": 2.15,
+        "errorProb": 0.015
+      },
+      "reliability": {
+        "puFailureProb": 0.035,
+        "chassisFailureProb": 0.015
+      },
+      "strategy": {
+        "profile": "aggressive_undercut",
+        "undercutAggression": 0.88,
+        "fakePitProb": 0.1
+      },
+      "drivers": [
+        {
+          "id": "verstappen",
+          "name": "Max Verstappen",
+          "code": "VER",
+          "number": 3,
+          "paceMult": 1.04,
+          "wetSkill": 1.05,
+          "errorRate": 0.012
+        },
+        {
+          "id": "hadjar",
+          "name": "Isack Hadjar",
+          "code": "HAD",
+          "number": 6,
+          "paceMult": 0.99,
+          "wetSkill": 0.99,
+          "errorRate": 0.038
+        }
+      ]
+    },
+    {
+      "id": "mclaren",
+      "name": "McLaren Mastercard F1 Team",
+      "shortName": "McLaren",
+      "chassis": "MCL40",
+      "powerUnit": "Mercedes",
+      "livery": {
+        "primary": "#FF8000",
+        "secondary": "#1F2937",
+        "accent": "#38BDF8"
+      },
+      "performance": {
+        "highSpeedCorner": 1.02,
+        "midSpeedCorner": 1.03,
+        "lowSpeedCorner": 1,
+        "straightLine": 1.01,
+        "tyrePreservation": 1.02
+      },
+      "pitCrew": {
+        "baseStopSec": 2.2,
+        "errorProb": 0.02
+      },
+      "reliability": {
+        "puFailureProb": 0.018,
+        "chassisFailureProb": 0.012
+      },
+      "strategy": {
+        "profile": "balanced",
+        "undercutAggression": 0.7,
+        "fakePitProb": 0.07
+      },
+      "drivers": [
+        {
+          "id": "norris",
+          "name": "Lando Norris",
+          "code": "NOR",
+          "number": 1,
+          "paceMult": 1.02,
+          "wetSkill": 1.02,
+          "errorRate": 0.022
+        },
+        {
+          "id": "piastri",
+          "name": "Oscar Piastri",
+          "code": "PIA",
+          "number": 81,
+          "paceMult": 1.01,
+          "wetSkill": 1.01,
+          "errorRate": 0.02
+        }
+      ]
+    },
+    {
+      "id": "racing_bulls",
+      "name": "Visa Cash App Racing Bulls",
+      "shortName": "Racing Bulls",
+      "chassis": "VCARB 03",
+      "powerUnit": "Red Bull Ford",
+      "livery": {
+        "primary": "#2563EB",
+        "secondary": "#FFFFFF",
+        "accent": "#EF4444"
+      },
+      "performance": {
+        "highSpeedCorner": 0.96,
+        "midSpeedCorner": 0.97,
+        "lowSpeedCorner": 0.98,
+        "straightLine": 0.97,
+        "tyrePreservation": 0.96
+      },
+      "pitCrew": {
+        "baseStopSec": 2.55,
+        "errorProb": 0.035
+      },
+      "reliability": {
+        "puFailureProb": 0.04,
+        "chassisFailureProb": 0.02
+      },
+      "strategy": {
+        "profile": "reactive",
+        "undercutAggression": 0.65,
+        "fakePitProb": 0.05
+      },
+      "drivers": [
+        {
+          "id": "lawson",
+          "name": "Liam Lawson",
+          "code": "LAW",
+          "number": 30,
+          "paceMult": 0.99,
+          "wetSkill": 1,
+          "errorRate": 0.032
+        },
+        {
+          "id": "lindblad",
+          "name": "Arvid Lindblad",
+          "code": "LIN",
+          "number": 41,
+          "paceMult": 0.98,
+          "wetSkill": 0.98,
+          "errorRate": 0.045
+        }
+      ]
+    },
+    {
+      "id": "alpine",
+      "name": "BWT Alpine F1 Team",
+      "shortName": "Alpine",
+      "chassis": "A526",
+      "powerUnit": "Mercedes",
+      "livery": {
+        "primary": "#0284c7",
+        "secondary": "#ec4899",
+        "accent": "#111827"
+      },
+      "performance": {
+        "highSpeedCorner": 0.96,
+        "midSpeedCorner": 0.96,
+        "lowSpeedCorner": 0.95,
+        "straightLine": 0.99,
+        "tyrePreservation": 0.96
+      },
+      "pitCrew": {
+        "baseStopSec": 2.65,
+        "errorProb": 0.04
+      },
+      "reliability": {
+        "puFailureProb": 0.022,
+        "chassisFailureProb": 0.028
+      },
+      "strategy": {
+        "profile": "long_stint_overcut",
+        "undercutAggression": 0.55,
+        "fakePitProb": 0.04
+      },
+      "drivers": [
+        {
+          "id": "gasly",
+          "name": "Pierre Gasly",
+          "code": "GAS",
+          "number": 10,
+          "paceMult": 0.99,
+          "wetSkill": 1.01,
+          "errorRate": 0.026
+        },
+        {
+          "id": "colapinto",
+          "name": "Franco Colapinto",
+          "code": "COL",
+          "number": 43,
+          "paceMult": 0.97,
+          "wetSkill": 0.97,
+          "errorRate": 0.048
+        }
+      ]
+    },
+    {
+      "id": "haas",
+      "name": "TGR Haas F1 Team",
+      "shortName": "Haas",
+      "chassis": "VF-26",
+      "powerUnit": "Ferrari",
+      "livery": {
+        "primary": "#F8FAFC",
+        "secondary": "#111827",
+        "accent": "#DC2626"
+      },
+      "performance": {
+        "highSpeedCorner": 0.94,
+        "midSpeedCorner": 0.94,
+        "lowSpeedCorner": 0.95,
+        "straightLine": 0.98,
+        "tyrePreservation": 0.93
+      },
+      "pitCrew": {
+        "baseStopSec": 2.75,
+        "errorProb": 0.045
+      },
+      "reliability": {
+        "puFailureProb": 0.03,
+        "chassisFailureProb": 0.025
+      },
+      "strategy": {
+        "profile": "aggressive_undercut",
+        "undercutAggression": 0.75,
+        "fakePitProb": 0.03
+      },
+      "drivers": [
+        {
+          "id": "ocon",
+          "name": "Esteban Ocon",
+          "code": "OCO",
+          "number": 31,
+          "paceMult": 0.98,
+          "wetSkill": 1.01,
+          "errorRate": 0.028
+        },
+        {
+          "id": "bearman",
+          "name": "Oliver Bearman",
+          "code": "BEA",
+          "number": 87,
+          "paceMult": 0.98,
+          "wetSkill": 0.99,
+          "errorRate": 0.04
+        }
+      ]
+    },
+    {
+      "id": "audi",
+      "name": "Audi Revolut F1 Team",
+      "shortName": "Audi",
+      "chassis": "R26",
+      "powerUnit": "Audi",
+      "livery": {
+        "primary": "#9CA3AF",
+        "secondary": "#DC2626",
+        "accent": "#111827"
+      },
+      "performance": {
+        "highSpeedCorner": 0.94,
+        "midSpeedCorner": 0.95,
+        "lowSpeedCorner": 0.94,
+        "straightLine": 0.93,
+        "tyrePreservation": 0.95
+      },
+      "pitCrew": {
+        "baseStopSec": 2.8,
+        "errorProb": 0.045
+      },
+      "reliability": {
+        "puFailureProb": 0.055,
+        "chassisFailureProb": 0.025
+      },
+      "strategy": {
+        "profile": "long_stint_overcut",
+        "undercutAggression": 0.5,
+        "fakePitProb": 0.04
+      },
+      "drivers": [
+        {
+          "id": "hulkenberg",
+          "name": "Nico Hülkenberg",
+          "code": "HUL",
+          "number": 27,
+          "paceMult": 0.99,
+          "wetSkill": 1.01,
+          "errorRate": 0.022
+        },
+        {
+          "id": "bortoleto",
+          "name": "Gabriel Bortoleto",
+          "code": "BOR",
+          "number": 5,
+          "paceMult": 0.97,
+          "wetSkill": 0.98,
+          "errorRate": 0.038
+        }
+      ]
+    },
+    {
+      "id": "williams",
+      "name": "Atlassian Williams F1 Team",
+      "shortName": "Williams",
+      "chassis": "FW48",
+      "powerUnit": "Mercedes",
+      "livery": {
+        "primary": "#1D4ED8",
+        "secondary": "#0F172A",
+        "accent": "#38BDF8"
+      },
+      "performance": {
+        "highSpeedCorner": 0.93,
+        "midSpeedCorner": 0.92,
+        "lowSpeedCorner": 0.91,
+        "straightLine": 1,
+        "tyrePreservation": 0.94
+      },
+      "pitCrew": {
+        "baseStopSec": 2.7,
+        "errorProb": 0.04
+      },
+      "reliability": {
+        "puFailureProb": 0.022,
+        "chassisFailureProb": 0.03
+      },
+      "strategy": {
+        "profile": "long_stint_overcut",
+        "undercutAggression": 0.52,
+        "fakePitProb": 0.03
+      },
+      "drivers": [
+        {
+          "id": "sainz",
+          "name": "Carlos Sainz",
+          "code": "SAI",
+          "number": 55,
+          "paceMult": 1,
+          "wetSkill": 1.01,
+          "errorRate": 0.02
+        },
+        {
+          "id": "albon",
+          "name": "Alexander Albon",
+          "code": "ALB",
+          "number": 23,
+          "paceMult": 0.99,
+          "wetSkill": 1,
+          "errorRate": 0.028
+        }
+      ]
+    },
+    {
+      "id": "aston_martin",
+      "name": "Aston Martin Aramco F1 Team",
+      "shortName": "Aston Martin",
+      "chassis": "AMR26",
+      "powerUnit": "Honda",
+      "livery": {
+        "primary": "#006F62",
+        "secondary": "#A3E635",
+        "accent": "#111827"
+      },
+      "performance": {
+        "highSpeedCorner": 0.92,
+        "midSpeedCorner": 0.93,
+        "lowSpeedCorner": 0.93,
+        "straightLine": 0.91,
+        "tyrePreservation": 0.93
+      },
+      "pitCrew": {
+        "baseStopSec": 2.6,
+        "errorProb": 0.035
+      },
+      "reliability": {
+        "puFailureProb": 0.045,
+        "chassisFailureProb": 0.025
+      },
+      "strategy": {
+        "profile": "reactive",
+        "undercutAggression": 0.6,
+        "fakePitProb": 0.05
+      },
+      "drivers": [
+        {
+          "id": "alonso",
+          "name": "Fernando Alonso",
+          "code": "ALO",
+          "number": 14,
+          "paceMult": 1.01,
+          "wetSkill": 1.04,
+          "errorRate": 0.015
+        },
+        {
+          "id": "stroll",
+          "name": "Lance Stroll",
+          "code": "STR",
+          "number": 18,
+          "paceMult": 0.95,
+          "wetSkill": 0.99,
+          "errorRate": 0.05
+        }
+      ]
+    },
+    {
+      "id": "cadillac",
+      "name": "Cadillac Formula 1 Team",
+      "shortName": "Cadillac",
+      "chassis": "MAC-26",
+      "powerUnit": "Ferrari",
+      "livery": {
+        "primary": "#18181B",
+        "secondary": "#EAB308",
+        "accent": "#F8FAFC"
+      },
+      "performance": {
+        "highSpeedCorner": 0.89,
+        "midSpeedCorner": 0.9,
+        "lowSpeedCorner": 0.9,
+        "straightLine": 0.94,
+        "tyrePreservation": 0.91
+      },
+      "pitCrew": {
+        "baseStopSec": 3.05,
+        "errorProb": 0.06
+      },
+      "reliability": {
+        "puFailureProb": 0.035,
+        "chassisFailureProb": 0.055
+      },
+      "strategy": {
+        "profile": "long_stint_overcut",
+        "undercutAggression": 0.45,
+        "fakePitProb": 0.02
+      },
+      "drivers": [
+        {
+          "id": "perez",
+          "name": "Sergio Pérez",
+          "code": "PER",
+          "number": 11,
+          "paceMult": 0.97,
+          "wetSkill": 0.98,
+          "errorRate": 0.035
+        },
+        {
+          "id": "bottas",
+          "name": "Valtteri Bottas",
+          "code": "BOT",
+          "number": 77,
+          "paceMult": 0.97,
+          "wetSkill": 0.97,
+          "errorRate": 0.024
+        }
+      ]
+    }
+  ]
+}

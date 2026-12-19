@@ -1,0 +1,164 @@
+import type { TyreCompound } from '../car/carRig2026';
+import type { PitState } from '../physics/types';
+
+export type SessionMode = 'PRACTICE' | 'QUALIFYING' | 'RACE';
+export type PowerMode = 'SILENT' | 'BALANCED' | 'SHARP';
+export type RaceFlag =
+  | 'NONE'
+  | 'GREEN'
+  | 'YELLOW'
+  | 'BLUE'
+  | 'RED'
+  | 'BLACK_WHITE'
+  | 'VSC'
+  | 'SC'
+  | 'CHEQUERED';
+
+export type SectorStatus = 'NONE' | 'SLOWER' | 'PERSONAL_BEST' | 'OVERALL_BEST';
+export type WeatherState = 'DRY' | 'DAMP' | 'WET';
+export type RadioPriority = 1 | 2 | 3;
+
+export interface RadioMessage {
+  id: number;
+  category: 'DAMAGE' | 'FLAG' | 'WEATHER' | 'PIT' | 'RIVAL' | 'TARGET' | 'REWARD' | 'AUTOPILOT';
+  priority: RadioPriority;
+  text: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface EngineerTargets {
+  targetLapTimeSec: number | null;
+  targetPosition: number;
+  lapTargetMet: boolean;
+  positionTargetMet: boolean;
+}
+
+export interface EngineerRewards {
+  pitStopBonusSec: number;
+  teamConfidence: number;
+  pointsMultiplier: number;
+  lastRewardBanner: string | null;
+  lastRewardExpiresMs: number;
+}
+
+export interface CarDamageStatus {
+  frontWingDamage: number; // 0..1
+  steeringPull: number;    // -1..1
+  puncture: boolean;
+  overheatLevel: number;   // 0..1
+  breakdownLabel: string | null;
+}
+
+export interface FastHudFrame {
+  speedKmh: number;
+  gear: number;
+  rpmNorm: number; // 0..1
+  throttle: number; // 0..1
+  brake: number; // 0..1
+  ersCharge: number; // 0..100
+  ersActiveState: 'CHARGING' | 'BALANCED' | 'DEPLOYING';
+  overtakeActive: boolean;
+}
+
+export interface CalmHudSnapshot {
+  sessionMode: SessionMode;
+  position: number;
+  totalCars: number;
+  lap: number;
+  totalLaps: number;
+  intervalAheadSec: number | null;
+  lapDeltaSec: number | null;
+  sectorTimesSec: [number | null, number | null, number | null];
+  sectorStatuses: [SectorStatus, SectorStatus, SectorStatus];
+  fastestLapSec: number | null;
+  fastestQualiSec: number | null;
+  flag: RaceFlag;
+  weather: WeatherState;
+  autopilotActive: boolean;
+  lapInvalidated: boolean;
+  timePenaltySec: number;
+  trackLimitWarnings: number;
+  pitState: PitState;
+  pitSide: 'left' | 'right';
+  pitSpeedLimitKmh: number;
+  pitTimerSec: number;
+  distanceToPitEntryM: number | null;
+  nextTyre: TyreCompound;
+  currentTyre: TyreCompound;
+  tyreWearPct: number; // 0..100
+  ersMode: 'HARVEST' | 'BALANCED' | 'DEPLOY';
+  brakeBiasPct: number;
+  tcAbsLevel: 'OFF' | 'LOW' | 'HIGH';
+  damage: CarDamageStatus;
+  targets: EngineerTargets;
+  rewards: EngineerRewards;
+  radioMessage: RadioMessage | null;
+  engineerMuted: boolean;
+  cameraLabel: string;
+  haloMode: 'solid' | 'translucent' | 'hidden';
+  vscDeltaSec: number | null;
+  retiredCount: number;
+  activePitCars: number;
+  fpsDisplay: number;
+  frameMsDisplay: number;
+  powerMode: PowerMode;
+}
+
+export interface RearMirrorBlip {
+  relDistM: number; // negative = behind car (-80..0)
+  relLatM: number;  // relative lateral offset (-12..+12)
+  colorHex: string;
+  closingMs: number;
+}
+
+import type { ProjectedDriverTag } from './driverTags2D';
+
+export interface HudBridge {
+  publishFast: (frame: FastHudFrame) => void;
+  publishCalm: (snapshot: CalmHudSnapshot) => void;
+  publishRearMirror: (blips: RearMirrorBlip[], count: number) => void;
+  publishDriverTags: (tags: ProjectedDriverTag[], count: number) => void;
+  subscribeFast: (cb: (frame: FastHudFrame) => void) => () => void;
+  subscribeCalm: (cb: (snapshot: CalmHudSnapshot) => void) => () => void;
+  subscribeRearMirror: (cb: (blips: RearMirrorBlip[], count: number) => void) => () => void;
+  subscribeDriverTags: (cb: (tags: ProjectedDriverTag[], count: number) => void) => () => void;
+}
+
+export function createHudBridge(): HudBridge {
+  const fastSubs = new Set<(f: FastHudFrame) => void>();
+  const calmSubs = new Set<(s: CalmHudSnapshot) => void>();
+  const mirrorSubs = new Set<(blips: RearMirrorBlip[], count: number) => void>();
+  const tagSubs = new Set<(tags: ProjectedDriverTag[], count: number) => void>();
+
+  return {
+    publishFast(frame) {
+      fastSubs.forEach((cb) => cb(frame));
+    },
+    publishCalm(snapshot) {
+      calmSubs.forEach((cb) => cb(snapshot));
+    },
+    publishRearMirror(blips, count) {
+      mirrorSubs.forEach((cb) => cb(blips, count));
+    },
+    publishDriverTags(tags, count) {
+      tagSubs.forEach((cb) => cb(tags, count));
+    },
+    subscribeFast(cb) {
+      fastSubs.add(cb);
+      return () => fastSubs.delete(cb);
+    },
+    subscribeCalm(cb) {
+      calmSubs.add(cb);
+      return () => calmSubs.delete(cb);
+    },
+    subscribeRearMirror(cb) {
+      mirrorSubs.add(cb);
+      return () => mirrorSubs.delete(cb);
+    },
+    subscribeDriverTags(cb) {
+      tagSubs.add(cb);
+      return () => tagSubs.delete(cb);
+    },
+  };
+}

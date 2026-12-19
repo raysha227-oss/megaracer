@@ -1,0 +1,318 @@
+import type { DriverInput, ErsSetting, TcAbsLevel } from '../physics/types';
+import type { TyreCompound } from '../car/carRig2026';
+
+export interface InputHudSnapshot {
+  throttle: number;
+  brake: number;
+  steer: number;
+  wheelAngleDeg: number; // strictly -180..+180
+  nextTyre: TyreCompound;
+  tyreIndex: number;
+  ersSetting: ErsSetting;
+  ersModeIndex: number;
+  brakeBiasPct: number;
+  brakeBiasIndex: number;
+  tcAbsLevel: TcAbsLevel;
+  tcLevelIndex: number;
+  autopilotActive: boolean;
+  lapInvalidatedByAutopilot: boolean;
+  lookBackHeld: boolean;
+}
+
+export interface InputCallbacks {
+  onCycleCamera?: () => void;
+  onCycleHalo?: () => void;
+  onResetCar?: () => void;
+  onTogglePause?: () => void;
+  onToggleAutopilot?: (enabled: boolean) => void;
+}
+
+const TYRES: TyreCompound[] = ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'];
+const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
+const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
+const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
+
+export class F1InputController {
+  private readonly targetEl: HTMLElement;
+  private readonly callbacks: InputCallbacks;
+
+  private readonly keys = new Set<string>();
+  private mouseLeftDown = false;
+  private mouseRightDown = false;
+  private mouseSteerTarget = 0;
+  private mouseActive = false;
+  private lastMouseMoveMs = 0;
+
+  private throttle = 0;
+  private brake = 0;
+  private steer = 0;
+  private pendingPitToggle = false;
+
+  private tyreIndex = 0;
+  private ersModeIndex = 1; // BALANCED
+  private brakeBiasIndex = 2; // 56%
+  private tcLevelIndex = 1; // LOW
+  private autopilotActive = false;
+  private lapInvalidatedByAutopilot = false;
+
+  // Scratch output (zero per-frame allocations)
+  private readonly outInput: DriverInput = {
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    deploy: false,
+    togglePit: false,
+  };
+
+  constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}) {
+    this.targetEl = targetEl;
+    this.callbacks = callbacks;
+    this.attach();
+  }
+
+  private attach(): void {
+    window.addEventListener('keydown', this.onKeyDown, { passive: false });
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    this.targetEl.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+    this.targetEl.addEventListener('contextmenu', this.onContextMenu);
+  }
+
+  public dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    this.targetEl.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    this.targetEl.removeEventListener('contextmenu', this.onContextMenu);
+  }
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private readonly onBlur = (): void => {
+    this.keys.clear();
+    this.mouseLeftDown = false;
+    this.mouseRightDown = false;
+    this.mouseSteerTarget = 0;
+  };
+
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    const tgt = e.target as HTMLElement | null;
+    if (tgt && tgt.closest('button, input, select, .f1-pause-overlay, .f1-results-overlay')) return;
+    if (e.button === 0) this.mouseLeftDown = true;
+    if (e.button === 2) {
+      e.preventDefault();
+      this.mouseRightDown = true;
+    }
+  };
+
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) this.mouseLeftDown = false;
+    if (e.button === 2) this.mouseRightDown = false;
+  };
+
+  private readonly onMouseMove = (e: MouseEvent): void => {
+    this.mouseActive = true;
+    this.lastMouseMoveMs = performance.now();
+
+    if (document.pointerLockElement === this.targetEl) {
+      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0032, -1, 1);
+    } else {
+      const rect = this.targetEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rel = (e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.36);
+      const absRel = Math.abs(rel);
+      const shaped = absRel < 0.04 ? 0 : Math.sign(rel) * ((absRel - 0.04) / 0.96);
+      this.mouseSteerTarget = clamp(shaped, -1, 1);
+    }
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const code = e.code;
+    if (
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+
+    const isFresh = !e.repeat;
+    this.keys.add(code);
+    if (!isFresh) return;
+
+    switch (code) {
+      case 'KeyN':
+        this.tyreIndex = (this.tyreIndex + 1) % TYRES.length;
+        break;
+      case 'Minus':
+        this.ersModeIndex = Math.max(0, this.ersModeIndex - 1);
+        break;
+      case 'Equal':
+        this.ersModeIndex = Math.min(ERS_MODES.length - 1, this.ersModeIndex + 1);
+        break;
+      case 'KeyB':
+        this.brakeBiasIndex = (this.brakeBiasIndex + 1) % BRAKE_BIAS_OPTIONS.length;
+        break;
+      case 'KeyT':
+        this.tcLevelIndex = (this.tcLevelIndex + 1) % TC_ABS_OPTIONS.length;
+        break;
+      case 'KeyP':
+        this.pendingPitToggle = true;
+        break;
+      case 'Digit1':
+        this.autopilotActive = !this.autopilotActive;
+        if (this.autopilotActive) this.lapInvalidatedByAutopilot = true;
+        this.callbacks.onToggleAutopilot?.(this.autopilotActive);
+        break;
+      case 'KeyR':
+        this.resetSteering();
+        this.callbacks.onResetCar?.();
+        break;
+      case 'Escape':
+        this.callbacks.onTogglePause?.();
+        break;
+      case 'KeyC':
+        this.callbacks.onCycleCamera?.();
+        break;
+      case 'KeyH':
+        this.callbacks.onCycleHalo?.();
+        break;
+      default:
+        break;
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  public triggerPitToggle(): void {
+    this.pendingPitToggle = true;
+  }
+
+  public resetSteering(): void {
+    this.steer = 0;
+    this.mouseSteerTarget = 0;
+  }
+
+  public clearHeld(): void {
+    this.keys.clear();
+    this.mouseLeftDown = false;
+    this.mouseRightDown = false;
+  }
+
+  public onNewLap(): void {
+    this.lapInvalidatedByAutopilot = this.autopilotActive;
+  }
+
+  public sample(dt: number, nowMs = performance.now()): DriverInput {
+    const stepDt = Math.min(dt, 0.05);
+
+    const kbThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
+    const kbBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
+    const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
+    const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
+    const kbSteer = kbRight - kbLeft;
+
+    const targetThrottle = Math.max(kbThrottle, this.mouseLeftDown ? 1 : 0);
+    const targetBrake = Math.max(kbBrake, this.mouseRightDown ? 1 : 0);
+
+    const throttleRate = targetThrottle > this.throttle ? 6.5 : 10.0;
+    const brakeRate = targetBrake > this.brake ? 8.5 : 12.0;
+    this.throttle += (targetThrottle - this.throttle) * Math.min(1, throttleRate * stepDt);
+    this.brake += (targetBrake - this.brake) * Math.min(1, brakeRate * stepDt);
+    if (this.throttle < 0.005) this.throttle = 0;
+    if (this.brake < 0.005) this.brake = 0;
+
+    let targetSteer = 0;
+    if (kbSteer !== 0) {
+      targetSteer = kbSteer;
+    } else if (this.mouseActive) {
+      if (document.pointerLockElement === this.targetEl && nowMs - this.lastMouseMoveMs > 180) {
+        this.mouseSteerTarget *= Math.exp(-5.0 * stepDt);
+        if (Math.abs(this.mouseSteerTarget) < 0.008) this.mouseSteerTarget = 0;
+      }
+      targetSteer = this.mouseSteerTarget;
+    }
+
+    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 10.5 : 13.0;
+    this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
+    if (Math.abs(this.steer) < 0.004) this.steer = 0;
+
+    const togglePit = this.pendingPitToggle;
+    this.pendingPitToggle = false;
+
+    this.outInput.throttle = this.throttle;
+    this.outInput.brake = this.brake;
+    this.outInput.steer = clamp(this.steer, -1, 1);
+    this.outInput.deploy = this.keys.has('Space') || this.keys.has('KeyE');
+    this.outInput.togglePit = togglePit;
+    return this.outInput;
+  }
+
+  public getNextTyre(): TyreCompound {
+    return TYRES[this.tyreIndex];
+  }
+  public getTyreIndex(): number {
+    return this.tyreIndex;
+  }
+  public getErsSetting(): ErsSetting {
+    return ERS_MODES[this.ersModeIndex];
+  }
+  public getErsModeIndex(): number {
+    return this.ersModeIndex;
+  }
+  public getBrakeBiasPct(): number {
+    return BRAKE_BIAS_OPTIONS[this.brakeBiasIndex];
+  }
+  public getBrakeBiasIndex(): number {
+    return this.brakeBiasIndex;
+  }
+  public getTcAbsLevel(): TcAbsLevel {
+    return TC_ABS_OPTIONS[this.tcLevelIndex];
+  }
+  public getTcLevelIndex(): number {
+    return this.tcLevelIndex;
+  }
+  public isAutopilotActive(): boolean {
+    return this.autopilotActive;
+  }
+  public isLapInvalidatedByAutopilot(): boolean {
+    return this.lapInvalidatedByAutopilot;
+  }
+  public isLookBackHeld(): boolean {
+    return this.keys.has('KeyL');
+  }
+
+  public getHudState(): InputHudSnapshot {
+    return {
+      throttle: this.throttle,
+      brake: this.brake,
+      steer: this.steer,
+      wheelAngleDeg: clamp(this.steer * 180, -180, 180),
+      nextTyre: TYRES[this.tyreIndex],
+      tyreIndex: this.tyreIndex,
+      ersSetting: ERS_MODES[this.ersModeIndex],
+      ersModeIndex: this.ersModeIndex,
+      brakeBiasPct: BRAKE_BIAS_OPTIONS[this.brakeBiasIndex],
+      brakeBiasIndex: this.brakeBiasIndex,
+      tcAbsLevel: TC_ABS_OPTIONS[this.tcLevelIndex],
+      tcLevelIndex: this.tcLevelIndex,
+      autopilotActive: this.autopilotActive,
+      lapInvalidatedByAutopilot: this.lapInvalidatedByAutopilot,
+      lookBackHeld: this.keys.has('KeyL'),
+    };
+  }
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
