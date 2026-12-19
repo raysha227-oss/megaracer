@@ -31,10 +31,11 @@ function hasDOM() {
 const MINIMAP_W = 176;
 const MINIMAP_H = 136;
 const MINIMAP_PAD = 12;
-const TIMING_ROWS_MAX = 10;
-const TIMING_TOP_LOCK = 6;
+const TIMING_ROWS_MAX = 3;
+const TIMING_TOP_LOCK = 0;
 const RESULTS_ROWS_MAX = 22;
-const DOM_THROTTLE_MS = 100;    // ~10 Hz DOM telemetry updates
+const DOM_THROTTLE_MS = 100;    // ~10 Hz gauges/dash updates
+const TOWER_THROTTLE_MS = 1000; // calm 1.0 s timing tower gap refresh
 const MINIMAP_THROTTLE_MS = 50; // ~20 Hz smooth car markers
 const PIT_NOMINAL_SEC = 2.4;
 const EXTRA_STYLE_ID = 'f1-hud-micro-styles';
@@ -975,6 +976,8 @@ export function createHUD(rootEl, callbacks = {}) {
 
   // Throttle & edge-detection state
   let lastDomUpdateMs = -1e9;
+  let lastTowerUpdateMs = -1e9;
+  let lastPlayerPos = -1;
   let lastMinimapUpdateMs = -1e9;
   let lastPhase = '';
   let lastFlag = '';
@@ -1199,15 +1202,38 @@ export function createHUD(rootEl, callbacks = {}) {
   pauseBtn.title = 'Pause (Esc)';
   actionsChip.append(camBtn, muteBtn, msBtn, assistBtn, aeroModeBtn, pitBtn, pauseBtn);
 
-  // Minimal centered speed/gear/ERS bar shown in CHASE & TCAM views (like reference UI)
+  // Sleek F1 25-style dual-dial telemetry pod (SOC arc | GEAR | KM/H + RPM arc)
+  const RING_CIRC = 2 * Math.PI * 22;
+  const makeDial = (idPrefix, initVal, unitLbl, initColor) => {
+    const wrap = makeEl('div', 'dial-ring');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 52 52');
+    const bg = document.createElementNS(ns, 'circle');
+    bg.setAttribute('cx', '26'); bg.setAttribute('cy', '26'); bg.setAttribute('r', '22');
+    bg.setAttribute('fill', 'none'); bg.setAttribute('stroke', 'rgba(255,255,255,0.14)'); bg.setAttribute('stroke-width', '4');
+    const arc = document.createElementNS(ns, 'circle');
+    arc.setAttribute('cx', '26'); arc.setAttribute('cy', '26'); arc.setAttribute('r', '22');
+    arc.setAttribute('fill', 'none'); arc.setAttribute('stroke', initColor); arc.setAttribute('stroke-width', '4');
+    arc.setAttribute('stroke-linecap', 'round');
+    arc.setAttribute('stroke-dasharray', `${RING_CIRC.toFixed(1)}`);
+    arc.setAttribute('stroke-dashoffset', `${(RING_CIRC * 0.25).toFixed(1)}`);
+    svg.append(bg, arc);
+    const valWrap = makeEl('div', 'dial-val-wrap');
+    const numEl = makeEl('span', 'dial-num', initVal);
+    const lblEl = makeEl('span', 'dial-lbl', unitLbl);
+    valWrap.append(numEl, lblEl);
+    wrap.append(svg, valWrap);
+    return { wrap, arc, numEl };
+  };
   const chaseSpeedoEl = makeEl('div', 'chase-speedo hidden');
-  const chaseKmhEl = makeEl('span', 'chase-kmh', '0');
-  const chaseUnitEl = makeEl('span', 'chase-unit', 'KM/H');
+  const socDial = makeDial('soc', '92%', 'BATT', '#a3e635');
+  const spdDial = makeDial('spd', '0', 'KM/H', '#38bdf8');
+  const dialCenter = makeEl('div', 'dial-center');
   const chaseGearEl = makeEl('span', 'chase-gear', '1');
-  const chaseMetaEl = makeEl('span', 'chase-meta', 'BAL • SOC 92% • DRS M');
-  const chaseMainRow = makeEl('div', 'chase-main-row');
-  chaseMainRow.append(chaseKmhEl, chaseUnitEl, chaseGearEl);
-  chaseSpeedoEl.append(chaseMainRow, chaseMetaEl);
+  const chaseMetaEl = makeEl('span', 'chase-meta', 'BAL • DRS M');
+  dialCenter.append(chaseGearEl, chaseMetaEl);
+  chaseSpeedoEl.append(socDial.wrap, dialCenter, spdDial.wrap);
   raceHudEl.appendChild(chaseSpeedoEl);
 
   on(camBtn, 'click', () => {
@@ -2259,22 +2285,11 @@ export function createHUD(rootEl, callbacks = {}) {
           break;
         }
       }
-      for (let i = 0; i < TIMING_TOP_LOCK; i++) {
+      let start = pIdx - 1;
+      if (start < 0) start = 0;
+      if (start + TIMING_ROWS_MAX > n) start = n - TIMING_ROWS_MAX;
+      for (let i = start; i < start + TIMING_ROWS_MAX && i < n; i++) {
         _visibleEntries.push({ type: 'CAR', car: sorted[i] });
-      }
-      const tailSlots = TIMING_ROWS_MAX - TIMING_TOP_LOCK; // 4
-      if (pIdx <= TIMING_TOP_LOCK + 1) {
-        for (let i = TIMING_TOP_LOCK; i < TIMING_ROWS_MAX; i++) {
-          _visibleEntries.push({ type: 'CAR', car: sorted[i] });
-        }
-      } else {
-        _visibleEntries.push({ type: 'DIV' });
-        let start = pIdx - 1;
-        if (start + tailSlots > n) start = n - tailSlots;
-        if (start < TIMING_TOP_LOCK) start = TIMING_TOP_LOCK;
-        for (let i = start; i < start + tailSlots && i < n; i++) {
-          _visibleEntries.push({ type: 'CAR', car: sorted[i] });
-        }
       }
     }
 
@@ -2650,11 +2665,21 @@ export function createHUD(rootEl, callbacks = {}) {
     if (showChaseHud && playerCar) {
       const kph = Math.round((Number(playerCar.speed) || 0) * 3.6);
       const gearNum = Number(playerCar.gear) || 1;
-      const socPct = Math.round(clamp(((Number(playerCar.batteryMJ) || 0) / Math.max(0.5, Number(regSpec?.batteryCapacityMJ) || 4.0)) * 100, 0, 100));
+      const socFrac = clamp((Number(playerCar.batteryMJ) || 0) / Math.max(0.5, Number(regSpec?.batteryCapacityMJ) || 4.0), 0, 1);
+      const socPct = Math.round(socFrac * 100);
+      const rpmFrac = clamp(((Number(playerCar.rpm) || 3500) - 3500) / 10000, 0, 1);
       const aeroTxt = (Number(playerCar.aeroOpen) || 0) > 0.25 ? 'DRS OPEN' : (playerCar.overtakeEligible ? 'OVT RDY' : `${playerCar.aeroMode === 'AUTO' ? 'DRS A' : 'DRS M'}`);
-      setText(chaseKmhEl, `${kph}`, _uiCache, 'chKmh');
-      setText(chaseGearEl, `${gearNum}`, _uiCache, 'chGear');
-      setText(chaseMetaEl, `${playerCar.ersMode || 'BAL'} • ${socPct}% SOC • ${playerCar.deployMode || 'HIGH'} • ${aeroTxt}`, _uiCache, 'chMeta');
+      setText(socDial.numEl, `${socPct}%`, _uiCache, 'chSoc');
+      setText(spdDial.numEl, `${kph}`, _uiCache, 'chKmh');
+      setText(chaseGearEl, `${playerCar.reversing ? 'R' : gearNum}`, _uiCache, 'chGear');
+      setText(chaseMetaEl, `${playerCar.ersMode || 'BAL'} • ${aeroTxt}`, _uiCache, 'chMeta');
+      const socCol = socPct > 55 ? '#a3e635' : socPct > 25 ? '#facc15' : '#ef4444';
+      const rpmCol = rpmFrac > 0.85 ? '#ef4444' : rpmFrac > 0.62 ? '#f59e0b' : '#38bdf8';
+      socDial.arc.setAttribute('stroke-dashoffset', `${(RING_CIRC * (1 - socFrac)).toFixed(1)}`);
+      socDial.arc.setAttribute('stroke', socCol);
+      spdDial.arc.setAttribute('stroke-dashoffset', `${(RING_CIRC * (1 - clamp(rpmFrac, 0.04, 1))).toFixed(1)}`);
+      spdDial.arc.setAttribute('stroke', rpmCol);
+      chaseMetaEl.style.color = (Number(playerCar.aeroOpen) || 0) > 0.25 ? '#f43f8e' : playerCar.overtakeEligible ? '#00e676' : '#cbd5e1';
     }
 
     const muted = Boolean(gameState.muted ?? gameState.isMuted ?? lastMuted);
@@ -2730,8 +2755,13 @@ export function createHUD(rootEl, callbacks = {}) {
       );
     }
 
-    // ---- Timing Tower ----
-    updateTimingTower(sorted, playerCar, flCar);
+    // ---- Timing Tower (max 3 rows, calm 1.0s refresh unless position/phase changes) ----
+    const curPlayerPos = Number(playerCar?.position) || -1;
+    if (stateChanged || curPlayerPos !== lastPlayerPos || tMs - lastTowerUpdateMs >= TOWER_THROTTLE_MS) {
+      lastTowerUpdateMs = tMs;
+      lastPlayerPos = curPlayerPos;
+      updateTimingTower(sorted, playerCar, flCar);
+    }
 
     // ---- Race Control Event Edge Detection ----
     if (playerCar && phase === 'RACING') {
@@ -2977,6 +3007,20 @@ export function createHUD(rootEl, callbacks = {}) {
     releaseMicroStyles();
   }
 
+  function isPitOpen() {
+    return Boolean(pitDrawerOpen);
+  }
+  function closePit() {
+    pitDrawerOpen = false;
+    pitDrawerAutoOpenedByStop = false;
+    pitPanelEl.classList.add('hidden');
+    lastDomUpdateMs = -1e9;
+  }
+  function confirmPit() {
+    if (typeof cb.onPitRequest === 'function') cb.onPitRequest(selectedPitCompound);
+    lastDomUpdateMs = -1e9;
+  }
+
   showScreen('MENU');
 
   return {
@@ -2985,6 +3029,9 @@ export function createHUD(rootEl, callbacks = {}) {
     setHintsVisible,
     setConfig,
     getConfig,
+    isPitOpen,
+    closePit,
+    confirmPit,
     destroy,
   };
 }

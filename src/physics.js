@@ -1041,8 +1041,13 @@ export function stepCarPhysics(car, dt, track, regSpec, allCars, wetness = 0, co
     }
 
     // Barrier bounce/slide physics + glancing deflection torque + clearance nudge (> 8 m/s damage).
-    const wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
-    const wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
+    let wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
+    let wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
+    if (car.inPitLane && (sample.isPitEntry || sample.isPitBox || sample.isPitExit)) {
+      const pitOuter = halfRoad + 10.2;
+      if (car.d < 0) wallLeft = Math.min(wallLeft, -pitOuter);
+      else wallRight = Math.max(wallRight, pitOuter);
+    }
     const minD = wallLeft + halfCarW;
     const maxD = wallRight - halfCarW;
 
@@ -1281,8 +1286,13 @@ function clampCarToWalls(car, sample) {
   const kerbRW = parseKerbWidth(sample.kerbRight);
   const runoffL = Math.max(0.5, safeNum(sample.runoffLeft, 4.0));
   const runoffR = Math.max(0.5, safeNum(sample.runoffRight, 4.0));
-  const wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
-  const wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
+  let wallLeft = -Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbLW + runoffL);
+  let wallRight = Math.max(halfRoad + halfCarW + 0.5, halfRoad + kerbRW + runoffR);
+  if (car.inPitLane && (sample.isPitEntry || sample.isPitBox || sample.isPitExit)) {
+    const pitOuter = halfRoad + 10.2;
+    if (car.d < 0) wallLeft = Math.min(wallLeft, -pitOuter);
+    else wallRight = Math.max(wallRight, pitOuter);
+  }
   car.d = clamp(car.d, wallLeft + halfCarW, wallRight - halfCarW);
 }
 

@@ -552,11 +552,33 @@ function initGame() {
   };
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.repeat || ev.target?.tagName === 'INPUT' || paused) return;
+    if (ev.repeat || ev.target?.tagName === 'INPUT') return;
+    if (ev.code === 'Enter') {
+      if (raceState?.phase === 'MENU') {
+        callbacks.onStartRace(config);
+        return;
+      }
+      if (raceState?.phase === 'FINISHED') {
+        callbacks.onStartRace(config);
+        return;
+      }
+      if (raceState?.phase === 'RACING' && !paused && hud.isPitOpen?.()) {
+        ev.preventDefault();
+        hud.confirmPit?.();
+        return;
+      }
+    }
+    if (ev.code === 'Escape' && hud.isPitOpen?.() && !paused) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation?.();
+      hud.closePit?.();
+      return;
+    }
+    if (paused) return;
     if (ev.code === 'KeyY') {
       callbacks.onCycleCamera();
     }
-  });
+  }, true);
 
   const hud = createHUD(hudRoot, callbacks);
   hud.setConfig(config);
