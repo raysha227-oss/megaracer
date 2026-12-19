@@ -425,7 +425,7 @@ function initGame() {
     },
     onPitRequest(compoundId) {
       audio.unlock();
-      handlePitRequest(compoundId, false);
+      handlePitRequest(compoundId, true);
     },
     onRequestPit(compoundId) {
       audio.unlock();
@@ -564,6 +564,7 @@ function initGame() {
       }
       if (raceState?.phase === 'RACING' && !paused && hud.isPitOpen?.()) {
         ev.preventDefault();
+        ev.stopImmediatePropagation?.();
         hud.confirmPit?.();
         return;
       }
