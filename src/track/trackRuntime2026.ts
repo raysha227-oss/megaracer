@@ -196,18 +196,19 @@ export class TrackRuntime2026 {
   public readonly group = new THREE.Group();
   public readonly startLightMats: THREE.MeshBasicMaterial[] = [];
 
-  private readonly lutCount = 960;
-  private readonly px = new Float32Array(960);
-  private readonly py = new Float32Array(960);
-  private readonly pz = new Float32Array(960);
-  private readonly tx = new Float32Array(960);
-  private readonly ty = new Float32Array(960);
-  private readonly tz = new Float32Array(960);
-  private readonly rx = new Float32Array(960);
-  private readonly ry = new Float32Array(960);
-  private readonly rz = new Float32Array(960);
-  private readonly bankRad = new Float32Array(960);
-  private readonly curv = new Float32Array(960);
+  private readonly lutCount = 1440;
+  private readonly px = new Float32Array(1440);
+  private readonly py = new Float32Array(1440);
+  private readonly pz = new Float32Array(1440);
+  private readonly tx = new Float32Array(1440);
+  private readonly ty = new Float32Array(1440);
+  private readonly tz = new Float32Array(1440);
+  private readonly rx = new Float32Array(1440);
+  private readonly ry = new Float32Array(1440);
+  private readonly rz = new Float32Array(1440);
+  private readonly bankRad = new Float32Array(1440);
+  private readonly curv = new Float32Array(1440);
+  private readonly halfWidthLut = new Float32Array(1440);
 
   private readonly createdGeos: THREE.BufferGeometry[] = [];
   private readonly createdMats: THREE.Material[] = [];
@@ -272,39 +273,164 @@ export class TrackRuntime2026 {
     const rawCurv = new Float32Array(this.lutCount);
     const segStepM = Math.max(0.5, this.lengthMeters / this.lutCount);
     for (let i = 0; i < this.lutCount; i++) {
-      const iPrev = (i - 2 + this.lutCount) % this.lutCount;
-      const iNext = (i + 2) % this.lutCount;
+      const iPrev = (i - 3 + this.lutCount) % this.lutCount;
+      const iNext = (i + 3) % this.lutCount;
       const dvx = this.tx[iNext] - this.tx[iPrev];
       const dvz = this.tz[iNext] - this.tz[iPrev];
       // Dot with right vector rx,rz gives signed turn rate (+ right, - left)
-      rawCurv[i] = (dvx * this.rx[i] + dvz * this.rz[i]) / (4 * segStepM);
+      rawCurv[i] = (dvx * this.rx[i] + dvz * this.rz[i]) / (6 * segStepM);
     }
-    // Gentle 5-tap smoothing eliminates tiny numeric ripple for silky steering/AI
+    // 9-tap smoothing (~18–26m window) eliminates coarse spline-vertex kicks while preserving true apex curvature!
     for (let i = 0; i < this.lutCount; i++) {
       let sum = 0;
-      for (let k = -2; k <= 2; k++) {
-        sum += rawCurv[(i + k + this.lutCount) % this.lutCount];
+      let wSum = 0;
+      for (let k = -4; k <= 4; k++) {
+        const w = 5 - Math.abs(k);
+        sum += rawCurv[(i + k + this.lutCount) % this.lutCount] * w;
+        wSum += w;
       }
-      this.curv[i] = sum / 5;
+      this.curv[i] = sum / wSum;
+    }
+
+    // 1:1 Dynamic F1 Track Width profile (relative to 1.90m 2026 F1 car width!)
+    const baseW = this.widthMeters;
+    const rawHalfW = new Float32Array(this.lutCount);
+    const smoothBand = (t: number, a: number, b: number, feather = 0.025): number => {
+      const wt = wrapT(t);
+      if (isInRangeT(wt, a, b)) {
+        const da = forwardDeltaT(a, wt);
+        const db = forwardDeltaT(wt, b);
+        const edge = Math.min(da, db);
+        return Math.min(1, edge / Math.max(0.005, feather));
+      }
+      return 0;
+    };
+    for (let i = 0; i < this.lutCount; i++) {
+      const t = i / this.lutCount;
+      let w = baseW;
+      const absC = Math.abs(this.curv[i]);
+      if (data.id === 'monaco') {
+        w = 10.2;
+        w -= smoothBand(t, 0.16, 0.49, 0.03) * 1.9; // Beau Rivage / Casino / Mirabeau / Fairmont narrow street (~8.3m)
+        w -= smoothBand(t, 0.34, 0.44, 0.02) * 0.55; // Fairmont hairpin pinch (~7.8m!)
+        w -= smoothBand(t, 0.50, 0.64, 0.02) * 0.9; // Tunnel (~9.3m)
+        w += smoothBand(t, 0.92, 0.06, 0.03) * 0.6; // Pit straight / Rascasse (~10.8m)
+      } else if (data.id === 'baku') {
+        w = 12.6;
+        w += smoothBand(t, 0.88, 0.06, 0.03) * 1.2; // Main boulevard (~13.8m)
+        w -= smoothBand(t, 0.41, 0.52, 0.025) * 5.0; // Turn 8-10 Castle pinch (~7.6m — 4x car width!)
+        w -= smoothBand(t, 0.52, 0.66, 0.03) * 1.8; // Uphill old town
+      } else if (data.id === 'singapore') {
+        w = 11.4;
+        w += smoothBand(t, 0.92, 0.06, 0.03) * 1.4; // Pit straight (~12.8m)
+        w -= smoothBand(t, 0.14, 0.32, 0.03) * 1.6; // Tight Marina corners (~9.8m)
+        w -= smoothBand(t, 0.62, 0.78, 0.03) * 1.8; // Anderson Bridge pinch (~9.6m)
+      } else if (data.id === 'suzuka') {
+        w = 11.8;
+        w -= smoothBand(t, 0.34, 0.56, 0.03) * 1.3; // Degner & Hairpin (~10.5m)
+        w += smoothBand(t, 0.88, 0.06, 0.03) * 1.4; // Casio / pit straight (~13.2m)
+      } else if (data.id === 'spa') {
+        w = 12.6;
+        w += smoothBand(t, 0.92, 0.18, 0.03) * 1.6; // La Source / Kemmel wide (~14.2m)
+        w -= smoothBand(t, 0.25, 0.42, 0.03) * 1.1; // Les Combes / Rivage
+      } else if (data.id === 'austin' || data.id === 'shanghai' || data.id === 'sepang' || data.id === 'silverstone') {
+        w = baseW;
+        // Real wide overtaking hairpins/T1s narrowing slightly through sweeping Ss
+        w += Math.min(1.6, Math.max(0, (absC - 0.015) * 38));
+        w -= smoothBand(t, 0.22, 0.44, 0.03) * 1.2;
+      } else {
+        // Authentic subtle corner widening at heavy braking hairpins
+        w += Math.min(1.4, Math.max(0, (absC - 0.018) * 34));
+      }
+      // Clamp parallel close legs (e.g. Baku boulevard legs 12.3m apart) so track edges never intersect!
+      if (data.id === 'baku') {
+        w = Math.min(w, 10.6);
+      }
+      rawHalfW[i] = Math.max(3.8, Math.min(8.6, w * 0.5));
+    }
+    // Smooth half-width transitions so edges widen & narrow seamlessly with zero kinks
+    for (let i = 0; i < this.lutCount; i++) {
+      let sum = 0;
+      for (let k = -8; k <= 8; k++) {
+        sum += rawHalfW[(i + k + this.lutCount) % this.lutCount];
+      }
+      this.halfWidthLut[i] = sum / 17;
     }
 
     this.buildVisualScene(scene);
   }
 
-  /** Strict spatial clearance test preventing ANY prop, stand, building corner, or tree from sitting inside or blocking another leg of track. */
-  public isClearOfTrack(x: number, y: number, z: number, propRadius: number, ownT: number): boolean {
-    const minClear = this.widthMeters * 0.5 + propRadius + 5.5;
-    const minClearSq = minClear * minClear;
-    for (let i = 0; i < this.lutCount; i += 2) {
+  /** Returns exact 1:1 track width in meters at spline coordinate t (varies naturally per section). */
+  public getHalfWidthAt(t: number): number {
+    const wt = wrapT(t);
+    const f = wt * this.lutCount;
+    const i0 = Math.floor(f) % this.lutCount;
+    const i1 = (i0 + 1) % this.lutCount;
+    const a = f - Math.floor(f);
+    return this.halfWidthLut[i0] + (this.halfWidthLut[i1] - this.halfWidthLut[i0]) * a;
+  }
+
+  public getWidthAt(t: number): number {
+    return this.getHalfWidthAt(t) * 2;
+  }
+
+  /**
+   * Curvature-adaptive spline sampling: keeps straights sparse (~14-18m/seg) and packs dense
+   * vertices (~1.8-2.8m/seg) through corners & hairpins so curves look silky with low triangles!
+   */
+  private computeAdaptiveSamples(): number[] {
+    const out: number[] = [0];
+    let t = 0;
+    const lenM = this.lengthMeters;
+    const pit = this.data.pitLane;
+    const sTmp: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
+    while (t < 0.9999) {
+      this.sampleAt(t, sTmp);
+      const absC = Math.abs(sTmp.curv);
+      // Higher curvature -> much shorter arc step for smooth circular bends!
+      let stepM = 16.0 / (1.0 + absC * 120.0);
+      if (absC > 0.025) stepM = Math.min(stepM, 3.2);
+      if (absC > 0.050) stepM = Math.min(stepM, 2.0);
+      // Extra resolution around pit entry/exit transition curves & Suzuka crossing
+      if (isInRangeT(t, wrapT(pit.entryT - 0.02), wrapT(pit.entryLineT + 0.02)) ||
+          isInRangeT(t, wrapT(pit.exitLineT - 0.02), wrapT(pit.exitLineT + 0.02))) {
+        stepM = Math.min(stepM, 4.0);
+      }
+      stepM = Math.max(1.8, Math.min(18.0, stepM));
+      t += stepM / lenM;
+      if (t >= 1.0) break;
+      out.push(t);
+    }
+    out.push(1.0);
+    return out;
+  }
+
+  /** Strict spatial clearance test preventing ANY prop, stand, building corner, or landmark from intruding into track space. */
+  public isClearOfTrack(x: number, y: number, z: number, propRadius: number, ownT: number, ignoreHeight = false): boolean {
+    for (let i = 0; i < this.lutCount; i += 3) {
       const t = i / this.lutCount;
       const arcGap = Math.abs(deltaT(ownT, t));
-      if (arcGap < 0.006) continue;
-      if (Math.abs(y - this.py[i]) > 10.5) continue; // Allow Suzuka overpass clearance
+      if (arcGap < 0.005) continue;
+      if (!ignoreHeight && Math.abs(y - this.py[i]) > 10.5) continue;
+      const minClear = this.halfWidthLut[i] + propRadius + 5.8;
       const dx = x - this.px[i];
       const dz = z - this.pz[i];
-      if (dx * dx + dz * dz < minClearSq) return false;
+      if (dx * dx + dz * dz < minClear * minClear) return false;
     }
     return true;
+  }
+
+  /** Distance from point (x,z) to nearest non-adjacent track spine edge (handles Suzuka underpass & Baku legs). */
+  private minDistToOtherTrackLeg(x: number, z: number, ownT: number, maxHeightDiff = 100): number {
+    let best = 9999;
+    for (let i = 0; i < this.lutCount; i += 4) {
+      const t = i / this.lutCount;
+      if (Math.abs(deltaT(ownT, t)) < 0.03) continue;
+      const d = Math.hypot(x - this.px[i], z - this.pz[i]) - this.halfWidthLut[i];
+      if (d < best) best = d;
+    }
+    void maxHeightDiff;
+    return best;
   }
 
   public sampleAt(t: number, out: FrenetSample): void {
@@ -351,19 +477,19 @@ export class TrackRuntime2026 {
 
   public getSurfaceAt(t: number, lateralOffset: number): SurfaceType {
     const wt = wrapT(t);
-    const halfW = this.widthMeters * 0.5;
+    const halfW = this.getHalfWidthAt(wt);
     const absD = Math.abs(lateralOffset);
 
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     if (isInRangeT(wt, pit.entryT, pit.exitLineT)) {
-      const pitCenter = pitDir * (halfW + 5.2);
-      if (Math.abs(lateralOffset - pitCenter) <= 3.2) return 'asphalt';
+      const pitCenter = pitDir * (halfW + 5.6);
+      if (Math.abs(lateralOffset - pitCenter) <= 3.6) return 'asphalt';
     }
 
     if (absD <= halfW) return 'asphalt';
 
-    if (absD <= halfW + 1.15 && this.data.cornerKerbs) {
+    if (absD <= halfW + 1.25 && this.data.cornerKerbs) {
       const side: 'left' | 'right' = lateralOffset >= 0 ? 'right' : 'left';
       for (let i = 0; i < this.data.cornerKerbs.length; i++) {
         const k = this.data.cornerKerbs[i];
@@ -483,10 +609,10 @@ export class TrackRuntime2026 {
     this.freezeStatic(ground);
     this.group.add(ground);
 
-    // 3. Daylight Mid-Dark Grey Asphalt (#525863) w/ rubbered line, aggregate grain & banked white edges
-    const asphaltTex = this.trackTex(createAsphaltTexture(this.isNightTrack ? '#3f454e' : '#525863', this.maxAniso));
-    const halfW = this.widthMeters * 0.5;
-    const sampleCount = 480;
+    // 3. Daylight Mid-Dark Grey Asphalt (#525863) w/ rubbered line, aggregate grain & banked curved white edges
+    const asphaltTex = this.trackTex(createAsphaltTexture(this.isNightTrack ? '#3c424c' : '#4e545e', this.maxAniso));
+    const baseHalfW = this.widthMeters * 0.5;
+    const adaptiveT = this.computeAdaptiveSamples();
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const skirtFloorY = minSpineY - 8.0;
@@ -508,10 +634,23 @@ export class TrackRuntime2026 {
     let vBase = 0;
     let lBase = 0;
     let skBase = 0;
+    let prevSkirtOkL = false;
+    let prevSkirtOkR = false;
+    let skLBase = -1;
+    let skRBase = -1;
+    let skLVertCount = 0;
+    let skRVertCount = 0;
+    const skirtPosL: number[] = [];
+    const skirtColL: number[] = [];
+    const skirtIdxL: number[] = [];
+    const skirtPosR: number[] = [];
+    const skirtColR: number[] = [];
+    const skirtIdxR: number[] = [];
 
-    for (let i = 0; i <= sampleCount; i++) {
-      const t = i / sampleCount;
+    for (let i = 0; i < adaptiveT.length; i++) {
+      const t = adaptiveT[i];
       this.sampleAt(t, s);
+      const halfW = this.getHalfWidthAt(t);
       const bankSin = Math.sin(s.bankRad);
       const rx = s.rx;
       const ry = bankSin;
@@ -522,7 +661,7 @@ export class TrackRuntime2026 {
         s.px + rx * halfW, s.py + ry * halfW, s.pz + rz * halfW
       );
       roadUv.push(0, t * (this.lengthMeters / 22), 1, t * (this.lengthMeters / 22));
-      if (i < sampleCount) {
+      if (i < adaptiveT.length - 1) {
         const b = i * 2;
         roadIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
       }
@@ -532,23 +671,29 @@ export class TrackRuntime2026 {
       const rSpec = parseSideDescriptor(seg.right);
       const inPitZone = isInRangeT(t, pit.entryT, pit.exitLineT);
       const tightW = isMonaco ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
-      const lVergeW = lSpec.verge === 'none' ? tightW : 7.5;
-      const rVergeW = rSpec.verge === 'none' ? tightW : 7.5;
+      let lVergeW = lSpec.verge === 'none' ? tightW : 7.5;
+      let rVergeW = rSpec.verge === 'none' ? tightW : 7.5;
+
+      // Clamp verges dynamically on close parallel legs (Baku / Suzuka overpass!) so zero edge crosses another road!
+      const clearL = this.minDistToOtherTrackLeg(s.px - rx * (halfW + lVergeW), s.pz - rz * (halfW + lVergeW), t);
+      if (clearL < 1.5) lVergeW = Math.max(0.5, Math.min(lVergeW, this.minDistToOtherTrackLeg(s.px - rx * (halfW + 0.5), s.pz - rz * (halfW + 0.5), t) - 0.8));
+      const clearR = this.minDistToOtherTrackLeg(s.px + rx * (halfW + rVergeW), s.pz + rz * (halfW + rVergeW), t);
+      if (clearR < 1.5) rVergeW = Math.max(0.5, Math.min(rVergeW, this.minDistToOtherTrackLeg(s.px + rx * (halfW + 0.5), s.pz + rz * (halfW + 0.5), t) - 0.8));
 
       const vergeHex = (v: ParsedSide['verge'], isPitApron: boolean) =>
         isPitApron
-          ? 0x5c626d // Concrete/tarmac pit straight apron
+          ? 0x565c66
           : isMonaco
-            ? 0x676b73 // Urban Monte Carlo stone/asphalt edge
+            ? 0x676b73
             : v === 'gravel'
-              ? 0xc8bfa6
+              ? 0xc4b99e
               : v === 'sand'
-                ? 0xdac89e
+                ? 0xd2bf94
                 : v === 'painted'
-                  ? (this.data.id === 'abudhabi' ? 0x2f8fb5 : 0x5c6b7a)
+                  ? (this.data.id === 'abudhabi' ? 0x2c89af : 0x546474)
                   : v === 'grass'
-                    ? (this.isNightTrack ? 0x1e382b : 0x4b7040)
-                    : 0x606670;
+                    ? (this.isNightTrack ? 0x1e382b : 0x456b3a)
+                    : 0x5c626d;
 
       cTmp.setHex(vergeHex(lSpec.verge, inPitZone && pitDir < 0));
       vergePos.push(
@@ -564,39 +709,62 @@ export class TrackRuntime2026 {
       );
       vergeCol.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
 
-      if (i < sampleCount) {
+      if (i < adaptiveT.length - 1) {
         vergeIdx.push(vBase, vBase + 1, vBase + 4, vBase + 1, vBase + 5, vBase + 4);
         vergeIdx.push(vBase + 2, vBase + 3, vBase + 6, vBase + 3, vBase + 7, vBase + 6);
       }
       vBase += 4;
 
-      // Grounded retaining walls / embankment skirts matching circuit geography!
+      // Grounded retaining walls / embankment skirts — skip cleanly across elevated overpasses (Suzuka Crossing!)
       const skirtColor = this.isNightTrack
         ? (this.isStreetCircuit ? 0x262c36 : 0x1a2824)
         : isMonaco
-          ? 0x878074 // Mediterranean limestone retaining wall supporting Beau Rivage & Casino!
+          ? 0x878074
           : isDesert
-            ? 0xb59e7a
+            ? 0xb29a76
             : this.isStreetCircuit
-              ? 0x6f7580
-              : 0x3f5e36;
-      const skirtSpread = isMonaco ? 4.5 : 18.0; // Steep retaining drop at Monaco instead of sprawling farm hills
-      cTmp.setHex(skirtColor);
-      skirtPos.push(
-        s.px - rx * (halfW + lVergeW), s.py - ry * (halfW + lVergeW) - 0.05, s.pz - rz * (halfW + lVergeW),
-        s.px - rx * (halfW + lVergeW + skirtSpread), skirtFloorY, s.pz - rz * (halfW + lVergeW + skirtSpread),
-        s.px + rx * (halfW + rVergeW), s.py + ry * (halfW + rVergeW) - 0.05, s.pz + rz * (halfW + rVergeW),
-        s.px + rx * (halfW + rVergeW + skirtSpread), skirtFloorY, s.pz + rz * (halfW + rVergeW + skirtSpread)
-      );
-      for (let k = 0; k < 4; k++) skirtCol.push(cTmp.r, cTmp.g, cTmp.b);
-      if (i < sampleCount) {
-        skirtIdx.push(skBase, skBase + 1, skBase + 4, skBase + 1, skBase + 5, skBase + 4);
-        skirtIdx.push(skBase + 2, skBase + 3, skBase + 6, skBase + 3, skBase + 7, skBase + 6);
-      }
-      skBase += 4;
+              ? 0x6c727c
+              : 0x3b5933;
+      const skirtSpread = isMonaco ? 4.5 : 16.0;
+      const isSuzukaBridge = this.data.id === 'suzuka' && isInRangeT(t, 0.780, 0.835);
+      const lOutX = s.px - rx * (halfW + lVergeW + skirtSpread);
+      const lOutZ = s.pz - rz * (halfW + lVergeW + skirtSpread);
+      const rOutX = s.px + rx * (halfW + rVergeW + skirtSpread);
+      const rOutZ = s.pz + rz * (halfW + rVergeW + skirtSpread);
+      const lSkirtOk = !isSuzukaBridge && this.minDistToOtherTrackLeg(lOutX, lOutZ, t) > 4.0 && this.minDistToOtherTrackLeg(s.px - rx * halfW, s.pz - rz * halfW, t) > 6.0;
+      const rSkirtOk = !isSuzukaBridge && this.minDistToOtherTrackLeg(rOutX, rOutZ, t) > 4.0 && this.minDistToOtherTrackLeg(s.px + rx * halfW, s.pz + rz * halfW, t) > 6.0;
 
-      // Crisp wider 0.22m banking-matched white track-edge lines for far sightlines
-      const lo = halfW - 0.36;
+      cTmp.setHex(skirtColor);
+      if (lSkirtOk) {
+        skirtPosL.push(
+          s.px - rx * (halfW + lVergeW), s.py - ry * (halfW + lVergeW) - 0.05, s.pz - rz * (halfW + lVergeW),
+          lOutX, skirtFloorY, lOutZ
+        );
+        skirtColL.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
+        if (prevSkirtOkL && skLBase >= 0) {
+          skirtIdxL.push(skLBase, skLBase + 1, skLVertCount, skLBase + 1, skLVertCount + 1, skLVertCount);
+        }
+        skLBase = skLVertCount;
+        skLVertCount += 2;
+      }
+      prevSkirtOkL = lSkirtOk;
+
+      if (rSkirtOk) {
+        skirtPosR.push(
+          s.px + rx * (halfW + rVergeW), s.py + ry * (halfW + rVergeW) - 0.05, s.pz + rz * (halfW + rVergeW),
+          rOutX, skirtFloorY, rOutZ
+        );
+        skirtColR.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
+        if (prevSkirtOkR && skRBase >= 0) {
+          skirtIdxR.push(skRBase, skRBase + 1, skRVertCount, skRBase + 1, skRVertCount + 1, skRVertCount);
+        }
+        skRBase = skRVertCount;
+        skRVertCount += 2;
+      }
+      prevSkirtOkR = rSkirtOk;
+
+      // Crisp curved 0.22m banking-matched white track-edge lines following dynamic 1:1 width!
+      const lo = halfW - 0.34;
       const lw = 0.22;
       linePos.push(
         s.px - rx * (lo + lw), s.py - ry * (lo + lw) + 0.032, s.pz - rz * (lo + lw),
@@ -604,12 +772,13 @@ export class TrackRuntime2026 {
         s.px + rx * lo, s.py + ry * lo + 0.032, s.pz + rz * lo,
         s.px + rx * (lo + lw), s.py + ry * (lo + lw) + 0.032, s.pz + rz * (lo + lw)
       );
-      if (i < sampleCount) {
+      if (i < adaptiveT.length - 1) {
         lineIdx.push(lBase, lBase + 1, lBase + 4, lBase + 1, lBase + 5, lBase + 4);
         lineIdx.push(lBase + 2, lBase + 3, lBase + 6, lBase + 3, lBase + 7, lBase + 6);
       }
       lBase += 4;
     }
+    void skirtPos; void skirtCol; void skirtIdx; void skBase;
 
     const roadGeo = this.trackGeo(new THREE.BufferGeometry());
     roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
@@ -635,17 +804,17 @@ export class TrackRuntime2026 {
     this.freezeStatic(vergeMesh);
     this.group.add(vergeMesh);
 
-    const skirtGeo = this.trackGeo(new THREE.BufferGeometry());
-    skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
-    skirtGeo.setAttribute('color', new THREE.Float32BufferAttribute(skirtCol, 3));
-    skirtGeo.setIndex(skirtIdx);
-    skirtGeo.computeVertexNormals();
-    const skirtMesh = new THREE.Mesh(
-      skirtGeo,
-      this.trackMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
-    );
-    this.freezeStatic(skirtMesh);
-    this.group.add(skirtMesh);
+    for (const [sp, sc, si] of [[skirtPosL, skirtColL, skirtIdxL], [skirtPosR, skirtColR, skirtIdxR]] as const) {
+      if (si.length === 0) continue;
+      const sg = this.trackGeo(new THREE.BufferGeometry());
+      sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+      sg.setAttribute('color', new THREE.Float32BufferAttribute(sc, 3));
+      sg.setIndex(si);
+      sg.computeVertexNormals();
+      const sm = new THREE.Mesh(sg, this.trackMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+      this.freezeStatic(sm);
+      this.group.add(sm);
+    }
 
     const lineGeo = this.trackGeo(new THREE.BufferGeometry());
     lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
@@ -657,20 +826,54 @@ export class TrackRuntime2026 {
     this.freezeStatic(lineMesh);
     this.group.add(lineMesh);
 
+    // Real concrete Suzuka figure-8 overpass bridge deck + side parapets + piers flanking underpass!
+    if (this.data.id === 'suzuka') {
+      const bridgeMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+      const bSteps = 14;
+      const ta = 0.782, tb = 0.832;
+      const spanLen = (tb - ta) * this.lengthMeters;
+      const segLen = spanLen / bSteps + 0.8;
+      for (let i = 0; i < bSteps; i++) {
+        const bt = ta + ((i + 0.5) / bSteps) * (tb - ta);
+        this.sampleAt(bt, s);
+        const bw = this.getWidthAt(bt) + 4.4;
+        const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(bw, 1.15, segLen)), bridgeMat);
+        deck.position.set(s.px, s.py - 0.65, s.pz);
+        deck.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+        this.freezeStatic(deck);
+        this.group.add(deck);
+        // Place abutment piers only cleanly outside underpass track (t=0.400)!
+        if (i === 1 || i === bSteps - 2) {
+          for (const sd of [-1, 1]) {
+            const px = s.px + s.rx * sd * (bw * 0.42);
+            const pz = s.pz + s.rz * sd * (bw * 0.42);
+            if (this.minDistToOtherTrackLeg(px, pz, bt) > 5.0) {
+              const pierH = Math.max(4, s.py - minSpineY + 4);
+              const pier = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, pierH, 2.8)), bridgeMat);
+              pier.position.set(px, s.py - 1.15 - pierH * 0.5, pz);
+              pier.rotation.y = s.yaw;
+              this.freezeStatic(pier);
+              this.group.add(pier);
+            }
+          }
+        }
+      }
+    }
+
     // 4. Painted White Starting Grid Boxes (20 staggered slots behind t=0!)
     this.buildStartingGridBoxes(s);
 
     // 5. Pit Lane Asphalt Ribbon + Red-and-White Motorsport Pit Wall + White/Glass Pit Building w/ Colored Awnings!
-    this.buildPitComplex(halfW, s);
+    this.buildPitComplex(baseHalfW, s);
 
-    // 6. Raised corner-only kerbs
-    this.buildCornerKerbs(halfW, s);
+    // 6. Raised curved tapered corner-only kerbs
+    this.buildCornerKerbs(baseHalfW, s);
 
-    // 7. Circuit-authentic Armco/street walls, braking boards, multi-variety trees, tiered grandstands & urban buildings!
-    this.buildInstancedWorld(halfW, s);
+    // 7. Circuit-authentic adaptive curved Armco/street walls, braking boards, organic trees, grandstands & city!
+    this.buildInstancedWorld(baseHalfW, s, adaptiveT);
 
-    // 8. Overhead Start/Finish Gantry w/ 5 Hanging Red Lights + Tunnel + Landmark
-    this.buildStartGantryAndLandmarks(halfW, s);
+    // 8. Overhead Start/Finish Gantry w/ 5 Hanging Red Lights + Tunnel + Clearance-Verified Landmarks!
+    this.buildStartGantryAndLandmarks(baseHalfW, s);
   }
 
   private buildStartingGridBoxes(s: FrenetSample): void {
@@ -718,11 +921,18 @@ export class TrackRuntime2026 {
     void idx;
   }
 
-  private buildPitComplex(halfW: number, s: FrenetSample): void {
+  private buildPitComplex(_halfW: number, s: FrenetSample): void {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const spanT = forwardDeltaT(pit.entryT, pit.exitLineT);
-    const steps = 48;
+    const entryFracEnd = Math.max(0.10, Math.min(0.32, forwardDeltaT(pit.entryT, pit.entryLineT) / Math.max(0.01, spanT)));
+    const exitFracStart = 0.84;
+    const steps = 64;
+    const smoothstep = (x: number) => {
+      const c = Math.max(0, Math.min(1, x));
+      return c * c * (3 - 2 * c);
+    };
+
     const pPos: number[] = [];
     const pUv: number[] = [];
     const pIdx: number[] = [];
@@ -737,11 +947,16 @@ export class TrackRuntime2026 {
       const frac = i / steps;
       const t = wrapT(pit.entryT + frac * spanT);
       this.sampleAt(t, s);
+      const halfW = this.getHalfWidthAt(t);
       const bankSin = Math.sin(s.bankRad);
-      const blend = frac < 0.14 ? frac / 0.14 : frac > 0.86 ? (1 - frac) / 0.14 : 1.0;
-      const laneOffset = pitDir * (halfW + 1.2 + 4.4 * blend);
-      const inner = laneOffset - 2.9;
-      const outer = laneOffset + 2.9;
+      const blend = frac < entryFracEnd
+        ? smoothstep(frac / entryFracEnd)
+        : frac > exitFracStart
+          ? smoothstep((1 - frac) / (1 - exitFracStart))
+          : 1.0;
+      const laneOffset = pitDir * (halfW + 0.8 + 4.8 * blend);
+      const inner = laneOffset - 2.95;
+      const outer = laneOffset + 2.95;
 
       pPos.push(
         s.px + s.rx * inner, s.py + bankSin * inner + 0.016, s.pz + s.rz * inner,
@@ -754,27 +969,28 @@ export class TrackRuntime2026 {
       }
 
       // Crisp white pit-lane blend line along inner pit edge
-      const ln = inner + 0.25;
+      const ln = pitDir > 0 ? inner + 0.25 : outer - 0.25;
       blendPos.push(
-        s.px + s.rx * (ln - 0.12), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln - 0.12),
-        s.px + s.rx * (ln + 0.12), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln + 0.12)
+        s.px + s.rx * (ln - 0.14), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln - 0.14),
+        s.px + s.rx * (ln + 0.14), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln + 0.14)
       );
       if (i < steps) {
         blendIdx.push(blBase, blBase + 1, blBase + 2, blBase + 1, blBase + 3, blBase + 2);
       }
       blBase += 2;
 
-      if (frac >= 0.15 && frac <= 0.85) {
-        const wallOff = pitDir * (halfW + 1.85);
+      // Pit dividing wall strictly starts AFTER pit entry line (zero wall snagging on turn-in!)
+      if (frac >= entryFracEnd + 0.02 && frac <= exitFracStart + 0.01) {
+        const wallOff = pitDir * (halfW + 2.05);
         wPos.push(
           s.px + s.rx * wallOff, s.py + bankSin * wallOff, s.pz + s.rz * wallOff,
-          s.px + s.rx * wallOff, s.py + bankSin * wallOff + 1.28, s.pz + s.rz * wallOff
+          s.px + s.rx * wallOff, s.py + bankSin * wallOff + 1.24, s.pz + s.rz * wallOff
         );
         wUv.push(frac * 20, 0, frac * 20, 1);
       }
     }
 
-    const pitAsphaltTex = this.trackTex(createAsphaltTexture('#3a4048', this.maxAniso));
+    const pitAsphaltTex = this.trackTex(createAsphaltTexture('#393f48', this.maxAniso));
     const pitGeo = this.trackGeo(new THREE.BufferGeometry());
     pitGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
     pitGeo.setAttribute('uv', new THREE.Float32BufferAttribute(pUv, 2));
@@ -817,62 +1033,102 @@ export class TrackRuntime2026 {
       this.group.add(wallMesh);
     }
 
+    // Orange/white FIA safety attenuator nose bollard at start of dividing pit wall!
+    this.sampleAt(wrapT(pit.entryT + (entryFracEnd + 0.02) * spanT), s);
+    const attHW = this.getHalfWidthAt(pit.entryLineT);
+    const bollard = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.45, 0.55, 1.32, 10)),
+      this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf97316 }))
+    );
+    bollard.position.set(s.px + s.rx * pitDir * (attHW + 2.05), s.py + 0.66, s.pz + s.rz * pitDir * (attHW + 2.05));
+    const bCap = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.24, 10)),
+      this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }))
+    );
+    bCap.position.set(0, 0.35, 0);
+    bollard.add(bCap);
+    this.freezeStatic(bollard);
+    this.group.add(bollard);
+
     // Pit Entry Speed-Limit Sign Gantry (e.g. 80 / 60) & Pit Exit Release Light
+    const entryHW = this.getHalfWidthAt(pit.entryLineT);
     const speedLimitTex = this.trackTex(createSignTexture(`${pit.speedLimitKmh}`, '#ffffff', '#dc2626', '#0f172a', this.maxAniso));
     const entrySignGeo = this.trackGeo(new THREE.PlaneGeometry(2.1, 2.1));
     this.sampleAt(pit.entryLineT, s);
     const entryGate = new THREE.Group();
-    entryGate.position.set(s.px + s.rx * pitDir * (halfW + 5.2), s.py, s.pz + s.rz * pitDir * (halfW + 5.2));
+    entryGate.position.set(s.px + s.rx * pitDir * (entryHW + 5.6), s.py, s.pz + s.rz * pitDir * (entryHW + 5.6));
     entryGate.rotation.set(0, s.yaw, 0);
     const gatePostGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 4.4, 0.28));
     const gateMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
-    const gL = new THREE.Mesh(gatePostGeo, gateMat); gL.position.set(-2.9, 2.2, 0);
-    const gR = new THREE.Mesh(gatePostGeo, gateMat); gR.position.set(2.9, 2.2, 0);
-    const gBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.1, 0.42, 0.35)), gateMat); gBar.position.set(0, 4.3, 0);
+    const gL = new THREE.Mesh(gatePostGeo, gateMat); gL.position.set(-2.95, 2.2, 0);
+    const gR = new THREE.Mesh(gatePostGeo, gateMat); gR.position.set(2.95, 2.2, 0);
+    const gBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.2, 0.42, 0.35)), gateMat); gBar.position.set(0, 4.3, 0);
     const signMesh = new THREE.Mesh(entrySignGeo, this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex, side: THREE.DoubleSide })));
     signMesh.position.set(0, 4.4, 0.22);
     entryGate.add(gL, gR, gBar, signMesh);
     this.freezeStatic(entryGate);
     this.group.add(entryGate);
 
+    // Tall roadside `PIT IN` cue board right before entry turn-in window (reads 200m+ away!)
+    const pitCueT = wrapT(pit.entryT - 0.012);
+    const pitCueHW = this.getHalfWidthAt(pitCueT);
+    this.sampleAt(pitCueT, s);
+    const pitCueTex = this.trackTex(createSignTexture(pitDir > 0 ? 'PIT >' : '< PIT', '#facc15', '#0f172a', '#0f172a', this.maxAniso));
+    const pitCueBoard = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(2.6, 1.35, 0.16)),
+      this.trackMat(new THREE.MeshBasicMaterial({ map: pitCueTex }))
+    );
+    pitCueBoard.position.set(s.px + s.rx * pitDir * (pitCueHW + 2.2), s.py + 2.6, s.pz + s.rz * pitDir * (pitCueHW + 2.2));
+    pitCueBoard.rotation.y = s.yaw;
+    this.freezeStatic(pitCueBoard);
+    this.group.add(pitCueBoard);
+
     // Pit Exit green release signal lamp
+    const exitHW = this.getHalfWidthAt(pit.exitLineT);
     this.sampleAt(pit.exitLineT, s);
     const exitPole = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 3.6, 0.24)), gateMat);
-    exitPole.position.set(s.px + s.rx * pitDir * (halfW + 2.2), s.py + 1.8, s.pz + s.rz * pitDir * (halfW + 2.2));
+    exitPole.position.set(s.px + s.rx * pitDir * (exitHW + 2.25), s.py + 1.8, s.pz + s.rz * pitDir * (exitHW + 2.25));
     const exitLamp = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.32, 10)), this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide })));
-    exitLamp.position.set(s.px + s.rx * pitDir * (halfW + 2.2), s.py + 3.4, s.pz + s.rz * pitDir * (halfW + 2.2));
+    exitLamp.position.set(s.px + s.rx * pitDir * (exitHW + 2.25), s.py + 3.4, s.pz + s.rz * pitDir * (exitHW + 2.25));
     exitLamp.rotation.y = s.yaw;
     this.freezeStatic(exitPole); this.freezeStatic(exitLamp);
     this.group.add(exitPole, exitLamp);
 
-    // Full Multi-Story White/Glass Pit Building + Team Awnings + Painted Boxes + Overhead Booms + Pit Crew!
+    // Full Multi-Story White/Glass Pit Building + Team Awnings + Real Stop Brackets + Overhead Booms + Pit Crew + Pit Wall Canopy!
     const pitBuildingTex = this.trackTex(createPitBuildingTexture(this.maxAniso));
     const bGeo = this.trackGeo(new THREE.BoxGeometry(10.5, 9.8, 22));
     const bMat = this.trackMat(new THREE.MeshLambertMaterial({ map: pitBuildingTex, color: 0xffffff }));
     const aGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.55, 19.5));
     const aMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
-    const boxGeo = this.trackGeo(new THREE.PlaneGeometry(3.2, 6.2));
+    const pitBoxTex = this.trackTex(createPitBoxMarkingTexture(this.maxAniso));
+    const boxGeo = this.trackGeo(new THREE.PlaneGeometry(3.4, 6.8));
     boxGeo.rotateX(-Math.PI / 2);
-    const boxMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.52 }));
-    const boomGeo = this.trackGeo(new THREE.BoxGeometry(3.8, 0.16, 0.28));
+    const boxMat = this.trackMat(new THREE.MeshBasicMaterial({ map: pitBoxTex, transparent: true }));
+    const boomGeo = this.trackGeo(new THREE.BoxGeometry(4.2, 0.16, 0.30));
     const crewGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.30, 1.48, 6));
     const crewMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    const canopyGeo = this.trackGeo(new THREE.BoxGeometry(1.9, 0.18, 12.0));
+    const canopyMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    const canopyLegGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 2.35, 0.14));
 
     const numGarages = 11;
-    const validGarages: Array<{ g: number; bx: number; bz: number; ax: number; az: number; px: number; pz: number; py: number; yaw: number; hex: number; rx: number; rz: number }> = [];
+    const validGarages: Array<{ g: number; bx: number; bz: number; ax: number; az: number; px: number; pz: number; wx: number; wz: number; py: number; yaw: number; hex: number; rx: number; rz: number }> = [];
     for (let g = 0; g < numGarages; g++) {
-      const frac = 0.22 + (g / (numGarages - 1)) * 0.56;
+      const frac = 0.28 + (g / (numGarages - 1)) * 0.48;
       const t = wrapT(pit.entryT + frac * spanT);
       this.sampleAt(t, s);
-      const bx = s.px + s.rx * pitDir * (halfW + 14.0);
-      const bz = s.pz + s.rz * pitDir * (halfW + 14.0);
-      if (!this.isClearOfTrack(bx, s.py, bz, 8.5, t)) continue;
+      const gh = this.getHalfWidthAt(t);
+      const bx = s.px + s.rx * pitDir * (gh + 14.2);
+      const bz = s.pz + s.rz * pitDir * (gh + 14.2);
+      if (!this.isClearOfTrack(bx, s.py, bz, 8.8, t)) continue;
       validGarages.push({
         g, bx, bz,
-        ax: s.px + s.rx * pitDir * (halfW + 8.6),
-        az: s.pz + s.rz * pitDir * (halfW + 8.6),
-        px: s.px + s.rx * pitDir * (halfW + 5.2),
-        pz: s.pz + s.rz * pitDir * (halfW + 5.2),
+        ax: s.px + s.rx * pitDir * (gh + 8.9),
+        az: s.pz + s.rz * pitDir * (gh + 8.9),
+        px: s.px + s.rx * pitDir * (gh + 5.6),
+        pz: s.pz + s.rz * pitDir * (gh + 5.6),
+        wx: s.px + s.rx * pitDir * (gh + 2.05),
+        wz: s.pz + s.rz * pitDir * (gh + 2.05),
         py: s.py, yaw: s.yaw,
         hex: TEAM_AWNING_COLORS[g % TEAM_AWNING_COLORS.length],
         rx: s.rx, rz: s.rz,
@@ -885,9 +1141,13 @@ export class TrackRuntime2026 {
       const boxMesh = new THREE.InstancedMesh(boxGeo, boxMat, validGarages.length);
       const boomMesh = new THREE.InstancedMesh(boomGeo, gateMat, validGarages.length);
       const crewMesh = new THREE.InstancedMesh(crewGeo, crewMat, validGarages.length * 4);
+      const canopyMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, Math.min(6, validGarages.length));
+      const canopyLegMesh = new THREE.InstancedMesh(canopyLegGeo, gateMat, Math.min(6, validGarages.length) * 2);
       const dummy = new THREE.Object3D();
       const col = new THREE.Color();
       let ci = 0;
+      let canI = 0;
+      let legI = 0;
 
       for (let i = 0; i < validGarages.length; i++) {
         const vg = validGarages[i];
@@ -903,19 +1163,29 @@ export class TrackRuntime2026 {
         aMesh.setMatrixAt(i, dummy.matrix);
         aMesh.setColorAt(i, col.setHex(vg.hex));
 
-        // Painted pit box rectangle
-        dummy.position.set(vg.px, vg.py + 0.032, vg.pz);
+        dummy.position.set(vg.px, vg.py + 0.036, vg.pz);
         dummy.rotation.set(0, vg.yaw, 0);
         dummy.updateMatrix();
         boxMesh.setMatrixAt(i, dummy.matrix);
 
-        // Overhead pit-stop gantry boom swinging out from garage
-        dummy.position.set(vg.px + vg.rx * pitDir * 1.4, vg.py + 3.35, vg.pz + vg.rz * pitDir * 1.4);
+        dummy.position.set(vg.px + vg.rx * pitDir * 1.6, vg.py + 3.45, vg.pz + vg.rz * pitDir * 1.6);
         dummy.rotation.set(0, vg.yaw, 0);
         dummy.updateMatrix();
         boomMesh.setMatrixAt(i, dummy.matrix);
 
-        // 4 stylized pit crew figures standing ready in garage apron
+        if (i % 2 === 0 && canI < 6) {
+          dummy.position.set(vg.wx, vg.py + 3.45, vg.wz);
+          dummy.rotation.set(0, vg.yaw, 0);
+          dummy.updateMatrix();
+          canopyMesh.setMatrixAt(canI++, dummy.matrix);
+          for (const zOff of [-4.8, 4.8]) {
+            dummy.position.set(vg.wx + Math.sin(vg.yaw) * zOff, vg.py + 2.3, vg.wz + Math.cos(vg.yaw) * zOff);
+            dummy.rotation.set(0, vg.yaw, 0);
+            dummy.updateMatrix();
+            canopyLegMesh.setMatrixAt(legI++, dummy.matrix);
+          }
+        }
+
         for (let m = 0; m < 4; m++) {
           const latShift = (m - 1.5) * 1.4;
           dummy.position.set(
@@ -930,96 +1200,124 @@ export class TrackRuntime2026 {
           ci++;
         }
       }
-      bMesh.instanceMatrix.needsUpdate = true;
-      aMesh.instanceMatrix.needsUpdate = true;
-      boxMesh.instanceMatrix.needsUpdate = true;
-      boomMesh.instanceMatrix.needsUpdate = true;
-      crewMesh.instanceMatrix.needsUpdate = true;
-      if (aMesh.instanceColor) aMesh.instanceColor.needsUpdate = true;
-      if (crewMesh.instanceColor) crewMesh.instanceColor.needsUpdate = true;
-      for (const m of [bMesh, aMesh, boxMesh, boomMesh, crewMesh]) {
+      canopyMesh.count = canI;
+      canopyLegMesh.count = legI;
+      for (const m of [bMesh, aMesh, boxMesh, boomMesh, crewMesh, canopyMesh, canopyLegMesh]) {
+        m.instanceMatrix.needsUpdate = true;
         m.frustumCulled = false;
         this.freezeStatic(m);
       }
-      this.group.add(bMesh, aMesh, boxMesh, boomMesh, crewMesh);
+      if (aMesh.instanceColor) aMesh.instanceColor.needsUpdate = true;
+      if (crewMesh.instanceColor) crewMesh.instanceColor.needsUpdate = true;
+      this.group.add(bMesh, aMesh, boxMesh, boomMesh, crewMesh, canopyMesh, canopyLegMesh);
     }
 
-    // Painted bold pit-entry guide chevrons leading into pit opening
-    const entryChevGeo = this.trackGeo(new THREE.BoxGeometry(0.45, 0.03, 3.2));
-    const entryChevMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
-    for (let k = 0; k < 3; k++) {
-      this.sampleAt(wrapT(pit.entryT - 0.014 + k * 0.008), s);
-      const ch = new THREE.Mesh(entryChevGeo, entryChevMat);
-      ch.position.set(s.px + s.rx * pitDir * (halfW - 1.4), s.py + 0.04, s.pz + s.rz * pitDir * (halfW - 1.4));
-      ch.rotation.set(0, s.yaw - pitDir * 0.35, 0);
-      this.freezeStatic(ch);
-      this.group.add(ch);
+    // Smooth CURVED painted yellow/white pit-entry guidance ribbon hugging the track spline (zero straight boxes!)
+    const gPos: number[] = [];
+    const gIdx: number[] = [];
+    const gSteps = 24;
+    const gStart = wrapT(pit.entryT - 0.022);
+    const gSpan = forwardDeltaT(gStart, pit.entryLineT);
+    for (let i = 0; i <= gSteps; i++) {
+      const f = i / gSteps;
+      const gt = wrapT(gStart + f * gSpan);
+      this.sampleAt(gt, s);
+      const hw = this.getHalfWidthAt(gt);
+      const bSin = Math.sin(s.bankRad);
+      const laneOff = pitDir * (hw - 1.9 + smoothstep(f) * 7.2);
+      gPos.push(
+        s.px + s.rx * (laneOff - 0.34), s.py + bSin * (laneOff - 0.34) + 0.038, s.pz + s.rz * (laneOff - 0.34),
+        s.px + s.rx * (laneOff + 0.34), s.py + bSin * (laneOff + 0.34) + 0.038, s.pz + s.rz * (laneOff + 0.34)
+      );
+      if (i < gSteps) {
+        const b = i * 2;
+        gIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
     }
+    const guideGeo = this.trackGeo(new THREE.BufferGeometry());
+    guideGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+    guideGeo.setIndex(gIdx);
+    const guideMesh = new THREE.Mesh(
+      guideGeo,
+      this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.72 }))
+    );
+    this.freezeStatic(guideMesh);
+    this.group.add(guideMesh);
   }
 
-  private buildCornerKerbs(halfW: number, s: FrenetSample): void {
+  private buildCornerKerbs(_halfW: number, s: FrenetSample): void {
     const kerbs = this.data.cornerKerbs;
     if (!kerbs || kerbs.length === 0) return;
 
+    // Smooth curved 3D beveled kerb ribbons (~1.6m arc spacing, tapered entry/exit ramps, weathered painted blocks!)
     const pos: number[] = [];
-    const col: number[] = [];
+    const uv: number[] = [];
     const idx: number[] = [];
-    const c1 = new THREE.Color(this.data.kerbs[0] || '#dc2626');
-    const c2 = new THREE.Color(this.data.kerbs[1] || '#ffffff');
     let base = 0;
 
     for (const k of kerbs) {
       const span = forwardDeltaT(k.startT, k.endT);
-      const segs = Math.max(6, Math.round(span * 360));
+      const spanM = span * this.lengthMeters;
+      const segs = Math.max(10, Math.round(spanM / 1.55));
       const sides = k.side === 'both' ? [-1, 1] : [k.side === 'right' ? 1 : -1];
 
       for (const dir of sides) {
-        for (let i = 0; i < segs; i++) {
-          const t0 = wrapT(k.startT + (i / segs) * span);
-          const t1 = wrapT(k.startT + ((i + 1) / segs) * span);
-          const c = i % 2 === 0 ? c1 : c2;
+        const startV = base;
+        for (let i = 0; i <= segs; i++) {
+          const frac = i / segs;
+          const t = wrapT(k.startT + frac * span);
+          this.sampleAt(t, s);
+          const halfW = this.getHalfWidthAt(t);
+          const bSin = Math.sin(s.bankRad);
+          // Smooth entry/exit height taper (0 -> 1 -> 0 over first/last 12%)
+          const ramp = frac < 0.12 ? frac / 0.12 : frac > 0.88 ? (1 - frac) / 0.12 : 1.0;
+          const uCoord = (frac * spanM) / 2.8;
 
-          this.sampleAt(t0, s);
-          const b0 = Math.sin(s.bankRad);
-          const i0x = s.px + s.rx * dir * (halfW - 0.1);
-          const i0z = s.pz + s.rz * dir * (halfW - 0.1);
-          const o0x = s.px + s.rx * dir * (halfW + 1.25);
-          const o0z = s.pz + s.rz * dir * (halfW + 1.25);
-          const y0i = s.py + b0 * dir * (halfW - 0.1) + 0.052;
-          const y0o = s.py + b0 * dir * (halfW + 1.25) + 0.082;
+          const innerOff = halfW - 0.14;
+          const peakOff = halfW + 0.56;
+          const outerOff = halfW + 1.32;
 
-          this.sampleAt(t1, s);
-          const b1 = Math.sin(s.bankRad);
-          const i1x = s.px + s.rx * dir * (halfW - 0.1);
-          const i1z = s.pz + s.rz * dir * (halfW - 0.1);
-          const o1x = s.px + s.rx * dir * (halfW + 1.25);
-          const o1z = s.pz + s.rz * dir * (halfW + 1.25);
-          const y1i = s.py + b1 * dir * (halfW - 0.1) + 0.052;
-          const y1o = s.py + b1 * dir * (halfW + 1.25) + 0.082;
+          const iy = s.py + bSin * dir * innerOff + 0.022 + 0.012 * ramp;
+          const py = s.py + bSin * dir * peakOff + 0.024 + 0.068 * ramp;
+          const oy = s.py + bSin * dir * outerOff + 0.020 + 0.024 * ramp;
 
-          pos.push(i0x, y0i, i0z, o0x, y0o, o0z, i1x, y1i, i1z, o1x, y1o, o1z);
-          for (let k4 = 0; k4 < 4; k4++) col.push(c.r, c.g, c.b);
-          idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
-          base += 4;
+          pos.push(
+            s.px + s.rx * dir * innerOff, iy, s.pz + s.rz * dir * innerOff,
+            s.px + s.rx * dir * peakOff,  py, s.pz + s.rz * dir * peakOff,
+            s.px + s.rx * dir * outerOff, oy, s.pz + s.rz * dir * outerOff
+          );
+          uv.push(0.0, uCoord, 0.5, uCoord, 1.0, uCoord);
         }
+
+        for (let i = 0; i < segs; i++) {
+          const r0 = startV + i * 3;
+          const r1 = r0 + 3;
+          // Inner sloped face + outer sloped face
+          idx.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+          idx.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+        }
+        base += (segs + 1) * 3;
       }
     }
 
     if (idx.length === 0) return;
+    const c1 = this.data.kerbs[0] || '#c81e1e';
+    const c2 = this.data.kerbs[1] || '#f1f5f9';
+    const kerbTex = this.trackTex(createKerbTexture(c1, c2, this.maxAniso));
     const geo = this.trackGeo(new THREE.BufferGeometry());
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(
       geo,
-      this.trackMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+      this.trackMat(new THREE.MeshLambertMaterial({ map: kerbTex, color: 0xffffff, side: THREE.DoubleSide }))
     );
     this.freezeStatic(mesh);
     this.group.add(mesh);
   }
 
-  private buildInstancedWorld(halfW: number, s: FrenetSample): void {
+  private buildInstancedWorld(_halfW: number, s: FrenetSample, adaptiveT: number[]): void {
     const barrierData: Array<{ x: number; y: number; z: number; yaw: number; len: number; hex: number }> = [];
     const boardData: Array<{ x: number; y: number; z: number; yaw: number; hex: number }> = [];
     const treeData: Array<{ x: number; y: number; z: number; sx: number; sy: number; hex: number }> = [];
@@ -1033,23 +1331,24 @@ export class TrackRuntime2026 {
     const isMonaco = this.data.id === 'monaco';
     const tightOff = isMonaco ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
 
-    // Helper: smooth continuous barrier offset that curves gracefully around pit lane
+    // Helper: smooth continuous barrier offset that curves gracefully around 1:1 dynamic track width & pit lane
     const computeBarrierOffset = (t: number, dir: number): number => {
+      const halfW = this.getHalfWidthAt(t);
       const seg = this.getSegmentAt(t);
       const spec = parseSideDescriptor(dir < 0 ? seg.left : seg.right);
       let baseOff = spec.verge === 'none' ? halfW + tightOff : halfW + 7.2;
       if (dir === pitDir && isInRangeT(t, pit.entryT, pit.exitLineT)) {
-        baseOff = halfW + 9.2;
+        baseOff = halfW + 9.8;
       }
       return baseOff;
     };
 
-    // Build smooth 480-segment continuous CURVED banked barrier ribbons + catchfence (ZERO hairpin gaps!)
-    const ribbonSteps = 480;
-    const rawOffsetsL = new Float32Array(ribbonSteps + 1);
-    const rawOffsetsR = new Float32Array(ribbonSteps + 1);
+    // Build smooth adaptive-resolution continuous CURVED banked barrier ribbons + catchfence!
+    const ribbonSteps = adaptiveT.length - 1;
+    const rawOffsetsL = new Float32Array(adaptiveT.length);
+    const rawOffsetsR = new Float32Array(adaptiveT.length);
     for (let i = 0; i <= ribbonSteps; i++) {
-      const t = i / ribbonSteps;
+      const t = adaptiveT[i];
       rawOffsetsL[i] = computeBarrierOffset(t, -1);
       rawOffsetsR[i] = computeBarrierOffset(t, 1);
     }
@@ -1064,7 +1363,7 @@ export class TrackRuntime2026 {
     const barrierMat = this.trackMat(new THREE.MeshLambertMaterial({ map: barrierTex, side: THREE.DoubleSide }));
     const fenceTex = this.trackTex(createCatchfenceTexture(this.maxAniso));
     const fenceMat = this.trackMat(
-      new THREE.MeshBasicMaterial({ map: fenceTex, transparent: true, opacity: isMonaco ? 0.36 : 0.56, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ map: fenceTex, transparent: true, opacity: isMonaco ? 0.34 : 0.50, side: THREE.DoubleSide, depthWrite: false })
     );
 
     const flushRibbon = (
@@ -1114,28 +1413,33 @@ export class TrackRuntime2026 {
       let fPairs = 0;
 
       for (let i = 0; i <= ribbonSteps; i++) {
-        const t = i / ribbonSteps;
+        const t = adaptiveT[i];
+        const halfW = this.getHalfWidthAt(t);
         const inPitOpening = side.dir === pitDir && isInRangeT(t, pit.entryT, pit.exitLineT);
-        // Smoothly average offsets over neighbors so transitions curve naturally instead of jumping
+        // Smoothly average offsets over neighbors so barrier transitions curve naturally instead of jumping
         let off = 0;
-        for (let k = -6; k <= 6; k++) {
+        for (let k = -5; k <= 5; k++) {
           const idx = ((i + k) % ribbonSteps + ribbonSteps) % ribbonSteps;
           off += side.raw[idx];
         }
-        off /= 13;
+        off /= 11;
 
         this.sampleAt(t, s);
-        // Only pull barrier gently tighter at extreme hairpins instead of deleting cliff walls!
         const bankSin = Math.sin(s.bankRad);
         let useOff = off;
         let bx = s.px + s.rx * side.dir * useOff;
         let bz = s.pz + s.rz * side.dir * useOff;
         let by = s.py + bankSin * side.dir * useOff;
-        if (!inPitOpening && !this.isClearOfTrack(bx, by, bz, 0.25, t)) {
-          useOff = halfW + 0.90;
-          bx = s.px + s.rx * side.dir * useOff;
-          bz = s.pz + s.rz * side.dir * useOff;
-          by = s.py + bankSin * side.dir * useOff;
+        // Clamp barrier cleanly on close parallel legs (Baku boulevard / Suzuka overpass!)
+        if (!inPitOpening) {
+          const clear = this.minDistToOtherTrackLeg(bx, bz, t);
+          if (clear < 1.0) {
+            const safeDist = this.minDistToOtherTrackLeg(s.px + s.rx * side.dir * (halfW + 0.6), s.pz + s.rz * side.dir * (halfW + 0.6), t);
+            useOff = Math.max(halfW + 0.65, Math.min(useOff, halfW + Math.max(0.65, safeDist - 0.55)));
+            bx = s.px + s.rx * side.dir * useOff;
+            bz = s.pz + s.rz * side.dir * useOff;
+            by = s.py + bankSin * side.dir * useOff;
+          }
         }
         const u = t * (this.lengthMeters / (isMonaco ? 9 : 12));
         const inHarborOpen = isMonaco && side.dir < 0 && t > 0.66 && t < 0.90;
@@ -1279,7 +1583,7 @@ export class TrackRuntime2026 {
         for (const d of bz.distancesM ?? [150, 100, 50]) {
           const bt = wrapT(bz.apexT - d / this.lengthMeters);
           this.sampleAt(bt, s);
-          const edgeOff = halfW + (isMonaco ? 1.35 : 2.6);
+          const edgeOff = this.getHalfWidthAt(bt) + (isMonaco ? 1.35 : 2.6);
           const bx = s.px + s.rx * dir * edgeOff;
           const bzPos = s.pz + s.rz * dir * edgeOff;
           const by = s.py + Math.sin(s.bankRad) * dir * edgeOff + 1.35;
@@ -1365,16 +1669,14 @@ export class TrackRuntime2026 {
       this.group.add(mesh);
     }
 
-    // Deep-rooted organic trees (roots extend 4.4m underground so trees NEVER float on slopes!)
+    // Deep-rooted organic layered trees (NO pointy toy cones, NO floating roots on hillsides!)
     if (treeData.length > 0) {
       const trunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.22, 0.46, 8.6, 7));
       const trunkMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x563d2d }));
       const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeData.length);
 
       const useConifers = this.data.id === 'spa' || this.data.id === 'spielberg' || this.data.id === 'suzuka';
-      const crownGeo = this.trackGeo(
-        useConifers ? new THREE.ConeGeometry(1.0, 2.2, 8) : new THREE.DodecahedronGeometry(1.0, 1)
-      );
+      const crownGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
       const crownMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
       const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, treeData.length * 3);
 
@@ -1390,13 +1692,15 @@ export class TrackRuntime2026 {
         trunkMesh.setMatrixAt(i, dummy.matrix);
 
         if (useConifers) {
-          for (const [hFrac, wMult, hMult, lShift] of [[0.38, 0.96, 0.34, -0.02], [0.62, 0.72, 0.29, 0.015], [0.84, 0.48, 0.24, 0.045]] as const) {
-            dummy.position.set(tr.x, tr.y + tr.sy * hFrac * jScale, tr.z);
+          for (const [hFrac, wMult, hMult, lShift] of [[0.42, 1.02, 0.24, -0.025], [0.64, 0.82, 0.23, 0.01], [0.83, 0.56, 0.21, 0.035]] as const) {
+            const jx = Math.sin(i * 2.3 + hFrac * 7) * 0.45;
+            const jz = Math.cos(i * 1.9 + hFrac * 5) * 0.45;
+            dummy.position.set(tr.x + jx, tr.y + tr.sy * hFrac * jScale, tr.z + jz);
             dummy.rotation.set(0, i * 0.9 + hFrac * 4, 0);
             dummy.scale.set(tr.sx * wMult * jScale, tr.sy * hMult * jScale, tr.sx * wMult * jScale);
             dummy.updateMatrix();
             crownMesh.setMatrixAt(ci, dummy.matrix);
-            crownMesh.setColorAt(ci, col.setHex(tr.hex).offsetHSL(0, 0, lShift));
+            crownMesh.setColorAt(ci, col.setHex(tr.hex).offsetHSL(0.01, -0.04, lShift));
             ci++;
           }
         } else {
@@ -1502,6 +1806,8 @@ export class TrackRuntime2026 {
   }
 
   private buildStartGantryAndLandmarks(halfW: number, s: FrenetSample): void {
+    void halfW;
+    const startHW = this.getHalfWidthAt(0.0);
     this.sampleAt(0.0, s);
     const gantry = new THREE.Group();
     gantry.position.set(s.px, s.py, s.pz);
@@ -1510,11 +1816,11 @@ export class TrackRuntime2026 {
     const beamMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
     const accentMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xe10600 }));
     const whiteMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-    const spanW = halfW * 2 + 4.4;
+    const spanW = startHW * 2 + 4.8;
 
     const sfTex = this.trackTex(createCheckeredLineTexture(this.maxAniso));
     const sfMat = this.trackMat(new THREE.MeshBasicMaterial({ map: sfTex }));
-    const sfGeo = this.trackGeo(new THREE.PlaneGeometry(halfW * 2, 1.8));
+    const sfGeo = this.trackGeo(new THREE.PlaneGeometry(startHW * 2, 1.8));
     sfGeo.rotateX(-Math.PI / 2);
     const sfLine = new THREE.Mesh(sfGeo, sfMat);
     sfLine.position.y = 0.036;
@@ -1551,10 +1857,12 @@ export class TrackRuntime2026 {
 
     // Double-Layer Atmospheric Rolling Hills / Mountain Horizon Rings (safely outside circuit bounds!)
     let maxTrackR = 450;
+    let minSpineY = 0;
     for (let i = 0; i < this.data.spine.length; i++) {
       const sp = this.data.spine[i];
       const r = Math.hypot(sp.x, sp.z);
       if (r > maxTrackR) maxTrackR = r;
+      if (sp.y < minSpineY) minSpineY = sp.y;
     }
     const addHillRing = (radius: number, basePeak: number, ampA: number, ampB: number, colorHex: number, phase: number, opacity = 1): void => {
       const hillSegs = 72;
@@ -1676,7 +1984,7 @@ export class TrackRuntime2026 {
         const mt = i / mastCount;
         this.sampleAt(mt, s);
         const side = i % 2 === 0 ? -1 : 1;
-        const off = halfW + (this.isStreetCircuit ? 5.5 : 13.5);
+        const off = this.getHalfWidthAt(mt) + (this.isStreetCircuit ? 5.5 : 13.5);
         const mx = s.px + s.rx * side * off;
         const mz = s.pz + s.rz * side * off;
         if (!this.isClearOfTrack(mx, s.py, mz, 3.0, mt)) continue;
@@ -1699,22 +2007,33 @@ export class TrackRuntime2026 {
       this.group.add(poles, heads);
     }
 
-    // Iconic multi-part architectural landmark per circuit (clearance-checked!)
-    const findClearSpot = (prefT: number, sideDir: number, dist: number): { x: number; y: number; z: number; yaw: number } | null => {
-      for (let off = 0; off < 10; off++) {
-        const tryT = wrapT(prefT + off * 0.04);
-        this.sampleAt(tryT, s);
-        const lx = s.px + s.rx * sideDir * dist;
-        const lz = s.pz + s.rz * sideDir * dist;
-        if (this.isClearOfTrack(lx, s.py, lz, 24, tryT)) {
-          return { x: lx, y: s.py, z: lz, yaw: s.yaw };
+    // Iconic multi-part architectural landmark per circuit (strict full-height XZ footprint clearance!)
+    const findClearSpot = (
+      prefT: number,
+      sideDir: number,
+      dist: number,
+      footprintRadius: number
+    ): { x: number; y: number; z: number; yaw: number } | null => {
+      for (const extraDist of [0, 55, 115, 190]) {
+        const d = dist + extraDist;
+        for (let off = 0; off < 25; off++) {
+          const tryT = wrapT(prefT + off * 0.04);
+          this.sampleAt(tryT, s);
+          const lx = s.px + s.rx * sideDir * d;
+          const lz = s.pz + s.rz * sideDir * d;
+          if (this.isClearOfTrack(lx, s.py, lz, footprintRadius, tryT, true)) {
+            return { x: lx, y: s.py, z: lz, yaw: s.yaw };
+          }
         }
       }
-      return null;
+      // Guaranteed non-blocking fallback strictly outside circuit outer radius
+      const fbAng = prefT * Math.PI * 2;
+      const fbR = maxTrackR + footprintRadius + 55;
+      return { x: Math.cos(fbAng) * fbR, y: minSpineY, z: Math.sin(fbAng) * fbR, yaw: fbAng };
     };
 
     const id = this.data.id;
-    const spot = findClearSpot(0.35, 1, 92) ?? findClearSpot(0.65, -1, 105);
+    const spot = findClearSpot(0.35, 1, 118, 42);
     if (id === 'suzuka' || id === 'singapore') {
       if (spot) {
         const wheelGroup = new THREE.Group();
@@ -1745,7 +2064,7 @@ export class TrackRuntime2026 {
         this.group.add(wheelGroup);
       }
       if (id === 'singapore') {
-        const mbsSpot = findClearSpot(0.58, -1, 118);
+        const mbsSpot = findClearSpot(0.58, -1, 145, 50);
         if (mbsSpot) {
           const mbs = new THREE.Group();
           mbs.position.set(mbsSpot.x, mbsSpot.y, mbsSpot.z);
@@ -1767,8 +2086,8 @@ export class TrackRuntime2026 {
     } else if (id === 'monaco') {
       // Port Hercule turquoise Mediterranean harbor + multi-deck white superyachts on LEFT harbor side!
       this.sampleAt(0.79, s);
-      const hX = s.px - s.rx * 92;
-      const hZ = s.pz - s.rz * 92;
+      const hX = s.px - s.rx * 112;
+      const hZ = s.pz - s.rz * 112;
       const water = new THREE.Mesh(
         this.trackGeo(new THREE.PlaneGeometry(460, 320)),
         this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0284c7 }))
@@ -1794,8 +2113,8 @@ export class TrackRuntime2026 {
         this.freezeStatic(yg);
         this.group.add(yg);
       }
-      // Iconic Monte-Carlo Belle Epoque Casino dome near t=0.30!
-      const casSpot = findClearSpot(0.30, 1, 34);
+      // Iconic Monte-Carlo Belle Epoque Casino dome cleanly outside track right edge
+      const casSpot = findClearSpot(0.30, 1, 56, 34);
       if (casSpot) {
         const cas = new THREE.Group();
         cas.position.set(casSpot.x, casSpot.y, casSpot.z);
@@ -1812,8 +2131,8 @@ export class TrackRuntime2026 {
         this.group.add(cas);
       }
     } else if (id === 'baku') {
-      // Baku curved glass Flame Towers + sandy medieval Castle walls!
-      const fSpot = findClearSpot(0.46, 1, 108);
+      // Baku curved glass Flame Towers + sandy medieval Castle tower
+      const fSpot = findClearSpot(0.46, 1, 130, 42);
       if (fSpot) {
         const flames = new THREE.Group();
         flames.position.set(fSpot.x, fSpot.y, fSpot.z);
@@ -1831,7 +2150,7 @@ export class TrackRuntime2026 {
         this.freezeStatic(flames);
         this.group.add(flames);
       }
-      const cSpot = findClearSpot(0.48, -1, 18);
+      const cSpot = findClearSpot(0.48, -1, 28, 18);
       if (cSpot) {
         const castle = new THREE.Mesh(
           this.trackGeo(new THREE.CylinderGeometry(8.5, 9.5, 24, 10)),
@@ -1842,8 +2161,7 @@ export class TrackRuntime2026 {
         this.group.add(castle);
       }
     } else if (id === 'spielberg') {
-      // Golden Styrian Bull monument!
-      const bSpot = findClearSpot(0.45, 1, 48);
+      const bSpot = findClearSpot(0.45, 1, 56, 20);
       if (bSpot) {
         const bull = new THREE.Group();
         bull.position.set(bSpot.x, bSpot.y, bSpot.z);
@@ -1860,8 +2178,7 @@ export class TrackRuntime2026 {
         this.group.add(bull);
       }
     } else if (id === 'miami') {
-      // Hard Rock Stadium white canopy + faux turquoise marina
-      const stSpot = findClearSpot(0.50, 1, 115);
+      const stSpot = findClearSpot(0.50, 1, 148, 76);
       if (stSpot) {
         const std = new THREE.Group();
         std.position.set(stSpot.x, stSpot.y, stSpot.z);
@@ -1878,8 +2195,8 @@ export class TrackRuntime2026 {
         this.group.add(std);
       }
     } else if (id === 'sepang') {
-      // Sweeping hibiscus-petal wave roof grandstand
-      const sSpot = findClearSpot(0.02, -1, 46);
+      // Sweeping hibiscus-petal wave roof grandstand (strict 82m clearance — zero intrusion on pit straight!)
+      const sSpot = findClearSpot(0.02, -1, 108, 82);
       if (sSpot) {
         const roof = new THREE.Mesh(
           this.trackGeo(new THREE.CylinderGeometry(18, 22, 140, 8, 1, false, 0, Math.PI)),
@@ -1891,13 +2208,16 @@ export class TrackRuntime2026 {
         this.group.add(roof);
       }
     } else if (id === 'lasvegas' && spot) {
-      const sphere = new THREE.Mesh(
-        this.trackGeo(new THREE.SphereGeometry(36, 16, 12)),
-        this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }))
-      );
-      sphere.position.set(spot.x, spot.y + 32, spot.z);
-      this.freezeStatic(sphere);
-      this.group.add(sphere);
+      const spSpot = findClearSpot(0.35, 1, 118, 46);
+      if (spSpot) {
+        const sphere = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(36, 16, 12)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }))
+        );
+        sphere.position.set(spSpot.x, spSpot.y + 32, spSpot.z);
+        this.freezeStatic(sphere);
+        this.group.add(sphere);
+      }
     } else if (id === 'austin' && spot) {
       const tower = new THREE.Group();
       tower.position.set(spot.x, spot.y, spot.z);
@@ -1911,38 +2231,38 @@ export class TrackRuntime2026 {
       this.freezeStatic(tower);
       this.group.add(tower);
     } else if (id === 'abudhabi') {
-      // Iconic W Hotel bridge spanning cleanly over the circuit at t=0.80
+      // Iconic W Hotel bridge spanning cleanly over the circuit at t=0.80 with piers well clear of track edge!
+      const bh = this.getHalfWidthAt(0.80);
       this.sampleAt(0.80, s);
       const bridge = new THREE.Group();
       bridge.position.set(s.px, s.py, s.pz);
       bridge.rotation.y = s.yaw;
       const shellMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
       const pierMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf1f5f9 }));
-      const arch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfW * 2 + 24, 9, 26)), shellMat);
-      arch.position.y = 13;
+      const arch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(bh * 2 + 34, 9, 24)), shellMat);
+      arch.position.y = 13.5;
       for (const sd of [-1, 1]) {
-        const pier = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10, 18, 22)), pierMat);
-        pier.position.set(sd * (halfW + 14), 9, 0);
+        const pier = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7, 18, 20)), pierMat);
+        pier.position.set(sd * (bh + 17.5), 9, 0);
         bridge.add(pier);
       }
       bridge.add(arch);
       this.freezeStatic(bridge);
       this.group.add(bridge);
     } else if (id === 'melbourne' || id === 'montreal') {
-      // Albert Park Lake / Île Notre-Dame rowing basin!
-      const wSpot = findClearSpot(0.55, 1, 110);
+      // Albert Park Lake / Île Notre-Dame rowing basin cleanly lowered below track plane (zero road crossing!)
+      const wSpot = findClearSpot(0.55, 1, 210, 150);
       if (wSpot) {
         const lake = new THREE.Mesh(
-          this.trackGeo(new THREE.CircleGeometry(140, 18)),
+          this.trackGeo(new THREE.CircleGeometry(140, 20)),
           this.trackMat(new THREE.MeshBasicMaterial({ color: id === 'melbourne' ? 0x2a88a8 : 0x31749c }))
         );
         lake.rotation.x = -Math.PI / 2;
-        lake.position.set(wSpot.x, -1.6, wSpot.z);
+        lake.position.set(wSpot.x, minSpineY - 2.6, wSpot.z);
         this.freezeStatic(lake);
         this.group.add(lake);
       }
     } else if (spot) {
-      // Crisp motorsport hospitality spire / circuit monument
       const mon = new THREE.Group();
       mon.position.set(spot.x, spot.y, spot.z);
       const spire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.5, 6.5, 36, 8)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })));
@@ -1954,13 +2274,14 @@ export class TrackRuntime2026 {
       this.group.add(mon);
     }
 
-    // Distant clean steel sponsor arch bridge mid-lap (skip on Monaco inside climb where street sky stays pure)
+    // Distant clean steel sponsor arch bridge mid-lap (piers safely outside barriers!)
     if (id !== 'monaco') {
+      const ah = this.getHalfWidthAt(0.26);
       this.sampleAt(0.26, s);
       const spArch = new THREE.Group();
       spArch.position.set(s.px, s.py, s.pz);
       spArch.rotation.y = s.yaw;
-      const archSpan = halfW * 2 + 8;
+      const archSpan = ah * 2 + 12;
       const aMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
       const bannerMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0284c7 }));
       for (const sd of [-1, 1]) {
@@ -2036,6 +2357,66 @@ function createSkyCloudTexture(top: string, mid: string, horiz: string, addCloud
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = false;
   tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function createKerbTexture(c1: string, c2: string, aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  // Alternating concrete kerb segments with crisp painted edges + rubber tyre scuffs
+  ctx.fillStyle = c1;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = c2;
+  ctx.fillRect(0, 64, 64, 64);
+  // Subtle concrete joint seams & bevel ridge highlight
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillRect(0, 0, 64, 2);
+  ctx.fillRect(0, 63, 64, 2);
+  ctx.fillRect(0, 126, 64, 2);
+  // Slight ridge highlight along center crest (u=0.5)
+  const ridge = ctx.createLinearGradient(0, 0, 64, 0);
+  ridge.addColorStop(0.0, 'rgba(0,0,0,0.16)');
+  ridge.addColorStop(0.45, 'rgba(255,255,255,0.14)');
+  ridge.addColorStop(0.55, 'rgba(255,255,255,0.08)');
+  ridge.addColorStop(1.0, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = ridge;
+  ctx.fillRect(0, 0, 64, 128);
+  // Light dark rubber scuffing on inside half
+  ctx.fillStyle = 'rgba(15, 18, 24, 0.14)';
+  ctx.fillRect(4, 10, 16, 44);
+  ctx.fillRect(6, 72, 14, 46);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function createPitBoxMarkingTexture(aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 256);
+  // Subtle dark rubber stop marks
+  ctx.fillStyle = 'rgba(15, 18, 24, 0.36)';
+  ctx.fillRect(14, 24, 24, 208);
+  ctx.fillRect(90, 24, 24, 208);
+  // Crisp yellow FIA pit-box bracket lines + white front tyre stop line
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 12, 112, 232);
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(12, 54, 104, 10);
+  // Painted red/white 'STOP' chevron bars
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(36, 12, 56, 12);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
   return tex;
 }
 

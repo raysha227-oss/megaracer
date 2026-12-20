@@ -19,14 +19,17 @@ export class F1CameraController {
   public mode: CameraMode = 'TCAM';
   public tCamOffsetSide: 1 | -1 = 1;
 
-  private readonly followPos = new THREE.Vector3(0, 2.15, 6.2);
-  private readonly followLook = new THREE.Vector3(0, 0.65, -10.0);
+  private readonly followPos = new THREE.Vector3(0, 2.08, 6.2);
+  private readonly followLook = new THREE.Vector3(0, 0.72, -11.0);
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredLook = new THREE.Vector3();
   private readonly worldQuat = new THREE.Quaternion();
+  private readonly carWorldPos = new THREE.Vector3();
+  private readonly carForward = new THREE.Vector3();
+  private followYaw = 0;
   private followInitialized = false;
 
-  private currentFov = 50;
+  private currentFov = 54;
   private apexYaw = 0;
   private lastMirrorTimeMs = 0;
 
@@ -51,74 +54,95 @@ export class F1CameraController {
     rig.root.updateMatrixWorld();
 
     // Gentle kerb / gravel micro-vibration only (zero shake on smooth straights)
-    const shakeAmp = state.bumpIntensity > 0.04 ? state.bumpIntensity * 0.015 : 0;
+    const shakeAmp = state.bumpIntensity > 0.05 ? state.bumpIntensity * 0.013 : 0;
     const shakeX = shakeAmp * Math.sin(state.nowMs * 0.071);
     const shakeY = shakeAmp * Math.cos(state.nowMs * 0.093);
 
     // 1. Hold-to-Look-Back (checks cars far behind down the straight)
     if (state.lookBack) {
       rig.setCockpitActive(false);
-      this.desiredPos.set(0, 1.12, -0.4).applyMatrix4(rig.root.matrixWorld);
-      this.desiredLook.set(0, 0.90, 22.0).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(0, 1.15, -0.4).applyMatrix4(rig.root.matrixWorld);
+      this.desiredLook.set(0, 0.90, 24.0).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       camera.lookAt(this.desiredLook);
-      this.setFov(camera, 55);
+      this.setFov(camera, 56);
       return;
     }
 
-    // 2. T-Cam & Broadcast Offset T-Cam (clears Halo hoop cleanly, views nose + mirrors + front tyres)
+    // 2. T-Cam & Broadcast Offset T-Cam (authentic F1 25/26 onboard perspective clearing Halo cleanly)
     if (this.mode === 'TCAM' || this.mode === 'TCAM_OFFSET') {
       rig.setCockpitActive(false, true);
       const xOffset = this.mode === 'TCAM_OFFSET' ? 0.16 * this.tCamOffsetSide : 0;
-      this.desiredPos.set(xOffset + shakeX * 0.45, 1.24 + shakeY * 0.45, 0.46).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(xOffset + shakeX * 0.4, 1.30 + shakeY * 0.4, 0.56).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
-      const targetYaw = -state.steerInput * 0.012;
-      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-4.2 * stepDt));
+      const targetYaw = -state.steerInput * 0.010;
+      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-5.0 * stepDt));
       camera.rotateY(this.apexYaw);
-      camera.rotateX(-0.155); // -8.9 deg pitch for long forward sightlines + solid nose
-      this.setFov(camera, 53);
+      camera.rotateX(-0.178); // -10.2 deg pitch: clears Halo hoop, shows sleek nose, mirrors & front tyres
+      this.setFov(camera, 54);
       return;
     }
 
-    // 3. Cockpit Cam (panoramic F1 25 eye-level POV: Halo arches gracefully near top edge, full wheel + mirrors visible)
+    // 3. Cockpit Cam (panoramic F1 25 eye-level POV: slender Halo brow near top edge, full sharp wheel + mirrors)
     if (this.mode === 'COCKPIT') {
       rig.setCockpitActive(true);
-      this.desiredPos.set(shakeX * 0.6, 0.825 + shakeY * 0.6, -0.09).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(shakeX * 0.5, 0.805 + shakeY * 0.5, -0.06).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
 
-      const targetYaw = -state.steerInput * 0.014;
-      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-4.2 * stepDt));
+      const targetYaw = -state.steerInput * 0.012;
+      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-5.0 * stepDt));
       camera.rotateY(this.apexYaw);
-      camera.rotateX(-0.118); // -6.8 deg pitch: wide horizon + full wheel (4 dials) & both mirrors cleanly framed
-      this.setFov(camera, 58);
+      camera.rotateX(-0.102); // -5.8 deg pitch: wide horizon + crisp readable wheel & 4 detent knobs
+      this.setFov(camera, 60);
       return;
     }
 
-    // 4. Follow Cam (stiff on straights, subtle lag in corners, look-at 10 m ahead)
+    // 4. Follow Cam — FIXED-RADIUS polar heading-damped chase camera!
+    // NEVER modulates stiffness by cornerLoad and NEVER uses world-space chord lerp,
+    // so steering left/right NEVER causes the car to lunge/boost forward or snap back!
     rig.setCockpitActive(false);
-    this.desiredPos.set(shakeX, 2.15 + shakeY, 6.20).applyMatrix4(rig.root.matrixWorld);
-    this.desiredLook.set(0, 0.65, -10.0).applyMatrix4(rig.root.matrixWorld);
+    rig.root.getWorldPosition(this.carWorldPos);
+    rig.root.getWorldQuaternion(this.worldQuat);
+    this.carForward.set(0, 0, -1).applyQuaternion(this.worldQuat);
+    const carYaw = Math.atan2(-this.carForward.x, -this.carForward.z);
 
     if (!this.followInitialized) {
-      this.followPos.copy(this.desiredPos);
-      this.followLook.copy(this.desiredLook);
+      this.followYaw = carYaw;
       this.followInitialized = true;
     } else {
-      const stiffness = THREE.MathUtils.lerp(18.0, 8.2, Math.min(1, state.cornerLoad));
-      this.followPos.lerp(this.desiredPos, 1 - Math.exp(-stiffness * stepDt));
-      this.followLook.lerp(this.desiredLook, 1 - Math.exp(-16.0 * stepDt));
+      let yawErr = carYaw - this.followYaw;
+      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+      // Smooth constant yaw damping (independent of cornerLoad/steering taps!)
+      this.followYaw += yawErr * (1 - Math.exp(-10.5 * stepDt));
     }
+
+    const followDist = 6.20;
+    const followHeight = 2.06;
+    const sinY = Math.sin(this.followYaw);
+    const cosY = Math.cos(this.followYaw);
+    // Exact constant radial offset behind car center (+sinY/+cosY is opposite forward -sinY/-cosY)
+    this.followPos.set(
+      this.carWorldPos.x + sinY * followDist + shakeX,
+      this.carWorldPos.y + followHeight + shakeY,
+      this.carWorldPos.z + cosY * followDist
+    );
+    this.followLook.set(
+      this.carWorldPos.x - sinY * 11.5,
+      this.carWorldPos.y + 0.72 + this.carForward.y * 8.0,
+      this.carWorldPos.z - cosY * 11.5
+    );
 
     camera.position.copy(this.followPos);
     camera.lookAt(this.followLook);
 
-    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 330);
-    const targetFov = THREE.MathUtils.lerp(55, 64, speedRatio);
-    this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-6 * stepDt));
+    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 340);
+    const targetFov = THREE.MathUtils.lerp(54, 57, speedRatio);
+    this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-5.0 * stepDt));
     this.setFov(camera, this.currentFov);
   }
 

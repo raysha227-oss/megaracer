@@ -41,13 +41,23 @@
 .f1-hud-bottom-left { position: fixed; bottom: 16px; left: 18px; display: flex; flex-direction: column; gap: 7px; }
 .f1-hud-bottom-right { position: fixed; bottom: 16px; right: 18px; }
 
-/* Narrow, crisp 2D rear awareness mirror (~40% narrower than before) */
+/* ACC-Style Proximity Radar (auto-hides cleanly when track around car is clear!) */
 .f1-rear-mirror-wrap {
-  border-radius: 8px;
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
   overflow: hidden;
-  border: 1px solid rgba(15, 23, 42, 0.22);
-  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
-  background: rgba(252, 253, 255, 0.95);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+.f1-rear-mirror-wrap[data-active='true'] {
+  opacity: 1;
+  transform: scale(1);
 }
 .f1-rear-mirror-wrap canvas {
   display: block;
@@ -89,10 +99,12 @@
 .chip-invalid, .chip-penalty { background: #fee2e2; color: #991b1b; border-color: #f87171; }
 .chip-limits { background: #f1f5f9; color: #0f172a; }
 
-.f1-pit-banner { font-size: 11px; font-weight: 800; letter-spacing: 0.06em; padding: 6px 13px; border-radius: 8px; }
-.tone-amber { background: #facc15; color: #0f172a; }
-.tone-blue { background: #0284c7; color: #ffffff; }
-.tone-green { background: #16a34a; color: #ffffff; }
+.f1-pit-banner { font-size: 11px; font-weight: 900; letter-spacing: 0.06em; padding: 6px 14px; border-radius: 8px; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14); }
+.tone-amber { background: #facc15; color: #0f172a; border: 1px solid #ca8a04; }
+.tone-urgent { background: #ea580c; color: #ffffff; border: 1px solid #9a3412; font-size: 12px; }
+.tone-missed { background: #dc2626; color: #ffffff; border: 1px solid #991b1b; }
+.tone-blue { background: #0284c7; color: #ffffff; border: 1px solid #0369a1; }
+.tone-green { background: #16a34a; color: #ffffff; border: 1px solid #15803d; }
 .f1-reward-toast { background: #15803d; color: #ffffff; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; padding: 5px 12px; border-radius: 8px; }
 
 /* Broadcast Start Lights Pod (5 Red -> 5 Green GO!) */
@@ -135,15 +147,25 @@
 }
 .f1-start-lights-pod.go .f1-start-text { color: #4ade80; }
 
-/* Targets & Damage */
+/* Targets & Component Damage Diagram */
 .f1-targets-card { padding: 8px 13px; min-width: 185px; display: flex; flex-direction: column; gap: 4px; }
 .f1-target-line { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
 .f1-target-val { font-size: 13px; font-weight: 800; color: #0f172a; }
 .f1-target-bonus { font-size: 10px; font-weight: 800; color: #15803d; border-top: 1px solid rgba(15, 23, 42, 0.10); padding-top: 3px; }
 .f1-perf-chip { font-size: 10px; font-weight: 800; color: #1e293b; padding: 3px 8px; }
-.f1-damage-card { padding: 7px 11px; font-size: 10px; font-weight: 800; display: flex; flex-direction: column; gap: 2px; }
+.f1-damage-card {
+  padding: 8px 11px;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.f1-damage-svg { display: block; flex-shrink: 0; }
+.f1-damage-list { display: flex; flex-direction: column; gap: 2px; min-width: 108px; }
 .dmg-crit { color: #b91c1c; }
 .dmg-warn { color: #b45309; }
+.dmg-temp { color: #334155; font-size: 9.5px; }
 
 /* Radio */
 .f1-radio-card { padding: 9px 13px; max-width: 390px; border-left: 4px solid #0284c7; }

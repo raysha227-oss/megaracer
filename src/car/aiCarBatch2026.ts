@@ -364,15 +364,15 @@ export class AiCarBatch2026 {
         ],
         10
       ),
-      // Contoured roll-hoop airbox & cohesive sleek engine cover running into rear crash structure
+      // Contoured roll-hoop airbox & slim coke-bottle engine cover running into rear crash structure
       loftZ(
         [
-          { z: +0.14, cy: 0.54, halfW: 0.240, halfH: 0.290, flatBottom: 0.90, squareness: 3.2 },
-          { z: +0.32, cy: 0.57, halfW: 0.235, halfH: 0.320, flatBottom: 0.90, squareness: 2.8 },
-          { z: +0.76, cy: 0.47, halfW: 0.215, halfH: 0.255, flatBottom: 0.82, squareness: 2.6 },
-          { z: +1.28, cy: 0.39, halfW: 0.165, halfH: 0.190, flatBottom: 0.72, squareness: 2.4 },
-          { z: +1.76, cy: 0.35, halfW: 0.115, halfH: 0.145, flatBottom: 0.55, squareness: 2.2 },
-          { z: +2.06, cy: 0.34, halfW: 0.088, halfH: 0.115, flatBottom: 0.45, squareness: 2.1 },
+          { z: +0.14, cy: 0.56, halfW: 0.255, halfH: 0.275, flatBottom: 0.90, squareness: 3.4 },
+          { z: +0.34, cy: 0.55, halfW: 0.275, halfH: 0.280, flatBottom: 0.92, squareness: 3.2 },
+          { z: +0.76, cy: 0.44, halfW: 0.245, halfH: 0.215, flatBottom: 0.88, squareness: 3.0 },
+          { z: +1.28, cy: 0.36, halfW: 0.175, halfH: 0.165, flatBottom: 0.78, squareness: 2.6 },
+          { z: +1.76, cy: 0.33, halfW: 0.115, halfH: 0.130, flatBottom: 0.62, squareness: 2.2 },
+          { z: +2.06, cy: 0.33, halfW: 0.085, halfH: 0.105, flatBottom: 0.45, squareness: 2.1 },
         ],
         10
       ),
@@ -390,16 +390,16 @@ export class AiCarBatch2026 {
           8
         )
       );
-      // High-shoulder blended 2026 downwash sidepods (seamless flow into engine cover!)
+      // Unified wide-deck downwash 2026 sidepods (seamless shoulder!)
       bodyGeos.push(
         loftZ(
           [
-            { z: -0.78, cx: s * 0.42, cy: 0.44, halfW: 0.26, halfH: 0.145, flatBottom: 0.70, squareness: 3.6 },
-            { z: -0.40, cx: s * 0.44, cy: 0.41, halfW: 0.27, halfH: 0.160, flatBottom: 0.78, squareness: 3.6 },
-            { z: +0.12, cx: s * 0.39, cy: 0.36, halfW: 0.24, halfH: 0.155, flatBottom: 0.80, squareness: 3.4 },
-            { z: +0.68, cx: s * 0.30, cy: 0.30, halfW: 0.18, halfH: 0.125, flatBottom: 0.70, squareness: 3.0 },
-            { z: +1.18, cx: s * 0.18, cy: 0.26, halfW: 0.115, halfH: 0.095, flatBottom: 0.55, squareness: 2.6 },
-            { z: +1.46, cx: s * 0.13, cy: 0.26, halfW: 0.075, halfH: 0.075, flatBottom: 0.45, squareness: 2.4 },
+            { z: -0.78, cx: s * 0.36, cy: 0.42, halfW: 0.32, halfH: 0.130, flatBottom: 0.85, squareness: 4.4 },
+            { z: -0.40, cx: s * 0.36, cy: 0.39, halfW: 0.34, halfH: 0.145, flatBottom: 0.88, squareness: 4.4 },
+            { z: +0.12, cx: s * 0.31, cy: 0.34, halfW: 0.31, halfH: 0.138, flatBottom: 0.88, squareness: 4.2 },
+            { z: +0.68, cx: s * 0.22, cy: 0.29, halfW: 0.25, halfH: 0.115, flatBottom: 0.82, squareness: 3.6 },
+            { z: +1.18, cx: s * 0.14, cy: 0.26, halfW: 0.15, halfH: 0.090, flatBottom: 0.65, squareness: 2.8 },
+            { z: +1.46, cx: s * 0.09, cy: 0.26, halfW: 0.10, halfH: 0.072, flatBottom: 0.55, squareness: 2.4 },
           ],
           10
         )
@@ -504,10 +504,10 @@ export class AiCarBatch2026 {
 
     this.shadowTex = createAiShadowTexture();
 
-    const bodyMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const secondaryMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const bodyMat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x4b5563, shininess: 46 });
+    const secondaryMat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x475569, shininess: 42 });
     const carbonMat = new THREE.MeshLambertMaterial({ color: 0x1b1f26 });
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x20242c });
+    const wheelMat = new THREE.MeshPhongMaterial({ color: 0x1f242c, specular: 0x334155, shininess: 18 });
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     const shadowMat = new THREE.MeshBasicMaterial({
       map: this.shadowTex,

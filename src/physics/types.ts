@@ -84,7 +84,16 @@ export interface CarState {
   cornerLoad: number;    // 0..1 current lateral load factor
 
   // Damage, Breakdowns & Recovery
-  frontWingDamage: number; // 0..1
+  frontWingDamage: number; // 0..1 combined front wing damage
+  frontWingDamageL: number; // 0..1 left wing/endplate
+  frontWingDamageR: number; // 0..1 right wing/endplate
+  rearWingDamage: number;  // 0..1 rear wing / DRS damage
+  sidepodDamageL: number;  // 0..1 left sidepod & radiator
+  sidepodDamageR: number;  // 0..1 right sidepod & radiator
+  floorDamage: number;     // 0..1 Venturi floor / diffuser
+  suspensionDamage: [number, number, number, number]; // [FL, FR, RL, RR] 0..1
+  tyreFlatSpot: number;    // 0..1 flat-spot vibration & grip loss
+  tyreTempC: number;       // 60..135 C operating window ~95-108 C
   steeringPull: number;    // -1..1
   puncture: boolean;
   overheatLevel: number;   // 0..1
@@ -100,6 +109,7 @@ export interface CarState {
   pitCrewErrorProb: number;
   pitStopsDone: number;
   pitExitMergeTimer: number; // > 0 smoothly blends laterally out of pit exit
+  missedPitEntryTimer: number; // > 0 informs driver they stayed out past entry line
 
   // Progress & Race Stats
   lap: number;
@@ -152,6 +162,15 @@ export function createInitialCarState(opts: {
     bumpIntensity: 0,
     cornerLoad: 0,
     frontWingDamage: 0,
+    frontWingDamageL: 0,
+    frontWingDamageR: 0,
+    rearWingDamage: 0,
+    sidepodDamageL: 0,
+    sidepodDamageR: 0,
+    floorDamage: 0,
+    suspensionDamage: [0, 0, 0, 0],
+    tyreFlatSpot: 0,
+    tyreTempC: 92,
     steeringPull: 0,
     puncture: false,
     overheatLevel: 0,
@@ -165,6 +184,7 @@ export function createInitialCarState(opts: {
     pitCrewErrorProb: opts.pitCrewErrorProb,
     pitStopsDone: 0,
     pitExitMergeTimer: 0,
+    missedPitEntryTimer: 0,
     lap: 1,
     totalProgress: opts.t,
     lapTimeSec: 0,

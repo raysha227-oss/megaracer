@@ -134,6 +134,7 @@ export class RaceControl2026 {
     this.physicsCtx = {
       lengthMeters: opts.track.lengthMeters,
       widthMeters: opts.track.widthMeters,
+      getHalfWidthAt: (t) => opts.track.getHalfWidthAt(t),
       pitLane: opts.track.data.pitLane,
       weather: 'DRY',
       weatherGripMult: 1.0,
@@ -336,11 +337,12 @@ export class RaceControl2026 {
       this.track.sampleAt(r.state.t, this.tmpSample);
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
       const tid = this.track.data.id;
+      const hwHere = this.track.getHalfWidthAt(r.state.t);
       this.physicsCtx.maxBarrierOffset =
         tid === 'monaco'
-          ? this.track.widthMeters * 0.5 + 1.05
+          ? hwHere + 1.05
           : tid === 'baku' || tid === 'singapore' || tid === 'lasvegas' || tid === 'miami'
-            ? this.track.widthMeters * 0.5 + 1.45
+            ? hwHere + 1.45
             : undefined;
 
       if (r.isPlayer && !autopilotActive) {
@@ -350,6 +352,9 @@ export class RaceControl2026 {
       } else {
         this.physicsCtx.assistMode = 'SIM';
         this.computeAiInput(r, stepDt, nowMs);
+        if (r.isPlayer && autopilotActive && playerInput.togglePit) {
+          this.aiInput.togglePit = true;
+        }
         stepCarPhysics(r.state, this.aiInput, this.physicsCtx, stepDt);
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
       }
@@ -459,7 +464,7 @@ export class RaceControl2026 {
 
   private checkTrackLimits(r: GridRacer): void {
     if (r.state.pitState !== 'ON_TRACK' || r.state.retired) return;
-    const halfW = this.track.widthMeters * 0.5;
+    const halfW = this.track.getHalfWidthAt(r.state.t);
     const margin = this.track.data.trackLimits?.whiteLineMarginMeters ?? 0.2;
     // Exact 4-wheels-outside white line check (car half-width = 0.95m)
     const fourWheelsOff = Math.abs(r.state.lateralOffset) > halfW + 0.85 + margin;
@@ -494,7 +499,7 @@ export class RaceControl2026 {
   }
 
   private isLaneClear(self: GridRacer, candLat: number, minBackM: number, maxFrontM: number, latPad = 2.65): boolean {
-    const halfW = this.track.widthMeters * 0.5;
+    const halfW = this.track.getHalfWidthAt(self.state.t);
     if (Math.abs(candLat) > halfW - 1.25) return false;
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
@@ -529,7 +534,7 @@ export class RaceControl2026 {
     }
 
     const lenM = this.track.lengthMeters;
-    const halfW = this.track.widthMeters * 0.5;
+    const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.72 * r.wetSkill : this.weather === 'DAMP' ? 0.86 * r.wetSkill : 1.0;
     const basePace = r.isPlayer ? 0.96 : (0.90 + (r.paceMult - 0.95) * 0.75) * weatherPace;
     const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
@@ -623,7 +628,6 @@ export class RaceControl2026 {
       const gapM = r.brain === 'START_AVOID' ? 11.0 : 8.5 + Math.min(10, r.state.speedMs * 0.14);
 
       if (isStalled && closestDist < 38) {
-        // Early clean split around stalled/parked cars (zero wing clips!)
         r.brain = 'HAZARD_REACT';
         const leftCand = closestAhead.state.lateralOffset - 3.6;
         const rightCand = closestAhead.state.lateralOffset + 3.6;
@@ -634,11 +638,9 @@ export class RaceControl2026 {
         } else if (pickRight) {
           steerTargetLat = rightCand;
         } else {
-          // Completely boxed in -> brake safely instead of ramming!
           targetSpeed = Math.min(targetSpeed, aheadSpeed * 0.5);
         }
       } else if (!noOvertakeFlag && r.brain !== 'START_AVOID' && closestDist < 26 && targetSpeed > aheadSpeed + 1.5 && !closestAhead.state.retired) {
-        // Attempt clean verified pass only when target lane is completely clear
         const passDir = closestAhead.state.lateralOffset >= 0 ? -1 : 1;
         const candLat = clamp(closestAhead.state.lateralOffset + passDir * 3.1, -(halfW - 1.8), halfW - 1.8);
         if (this.isLaneClear(r, candLat, -8, 26, 2.6)) {
@@ -647,11 +649,9 @@ export class RaceControl2026 {
             targetSpeed = Math.min(targetSpeed, aheadSpeed + 0.5);
           }
         } else {
-          // Blocked -> tuck smoothly behind at safe following distance
           targetSpeed = Math.min(targetSpeed, aheadSpeed * (closestDist < gapM ? 0.85 : 0.98));
         }
       } else if (closestDist < gapM + 10) {
-        // Under YELLOW/VSC/SC or Lap 1 grid start -> hold clean single-file spacing!
         const brakeRatio = clamp((closestDist - 5.5) / Math.max(4, gapM), 0, 1);
         targetSpeed = Math.min(targetSpeed, aheadSpeed * (0.72 + 0.28 * brakeRatio));
       }
@@ -703,8 +703,8 @@ export class RaceControl2026 {
     const targetHeading = clamp((steerTargetLat - r.state.lateralOffset) * (0.046 - 0.022 * speedRatio), -maxTargetHdg, maxTargetHdg);
     const pdCorrection = (targetHeading - r.state.headingOffset) * (2.5 + 1.1 * speedRatio) - r.state.yawRate * 0.26;
     const desiredLinear = clamp(ffNorm + pdCorrection, -1, 1);
-    // Invert the balanced nonlinear steering shaping curve inside f1Physics so AI tracks smoothly
-    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.32);
+    // Match progressive steering curve exponent in f1Physics (1.14 SIM / 1.08 BALANCED)
+    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.10);
 
     // Smooth throttle / brake tracking
     if (r.state.speedMs > targetSpeed + 1.2) {
@@ -736,14 +736,14 @@ export class RaceControl2026 {
         const absLat = Math.abs(dLat);
         if (absLat > 2.02) continue;
 
-        // Separate cleanly along the shallower overlap axis (stops sticky overlapping cars!)
+        // Separate cleanly along the shallower overlap axis
         const penLat = 2.02 - absLat;
         const penLong = 4.9 - absLong;
         const relSpeedLong = a.state.speedMs - b.state.speedMs;
 
         if (penLong < penLat * 1.8) {
-          // Longitudinal bump separation (rear-end touch)
-          const dir = dLong >= 0 ? 1 : -1;
+          // Longitudinal rear-end impact -> trailing car breaks FW, leading car damages RW + diffuser!
+          const dir = dLong >= 0 ? 1 : -1; // +1 means b is ahead of a
           const pushT = (penLong * 0.52) / lenM;
           a.state.t = wrapT(a.state.t - dir * pushT);
           b.state.t = wrapT(b.state.t + dir * pushT);
@@ -753,25 +753,47 @@ export class RaceControl2026 {
             a.state.speedMs = a.state.speedMs * 0.65 + avg * 0.35;
             b.state.speedMs = b.state.speedMs * 0.65 + avg * 0.35;
           }
-          if (closing > 7) {
-            const dmg = clamp((closing - 6) * 0.015, 0, 0.25);
-            a.state.frontWingDamage = Math.min(1, a.state.frontWingDamage + dmg);
-            b.state.frontWingDamage = Math.min(1, b.state.frontWingDamage + dmg * 0.5);
+          if (closing > 5.5) {
+            const dmg = clamp((closing - 5.0) * 0.018, 0, 0.32);
+            const chaser = dir >= 0 ? a : b;
+            const leader = dir >= 0 ? b : a;
+            const sideRight = (dir >= 0 ? dLat : -dLat) >= 0;
+            if (sideRight) chaser.state.frontWingDamageR = Math.min(1, chaser.state.frontWingDamageR + dmg);
+            else chaser.state.frontWingDamageL = Math.min(1, chaser.state.frontWingDamageL + dmg);
+            leader.state.rearWingDamage = Math.min(1, leader.state.rearWingDamage + dmg * 0.72);
+            leader.state.floorDamage = Math.min(1, leader.state.floorDamage + dmg * 0.28);
             if (closing > 18) this.yellowTimerSec = Math.max(this.yellowTimerSec, 6);
           }
         } else {
-          // Lateral wheel-to-wheel rub separation
-          const dir = dLat >= 0 ? 1 : -1;
+          // Lateral wheel-to-wheel rub -> sidepod + suspension + puncture damage on impacted flank!
+          const dir = dLat >= 0 ? 1 : -1; // +1 means b is to the RIGHT of a
           const pushLat = penLat * 0.52 * dir;
           a.state.lateralOffset -= pushLat;
           b.state.lateralOffset += pushLat;
           a.state.lateralVel -= pushLat * 1.8;
           b.state.lateralVel += pushLat * 1.8;
           const relLat = Math.abs(a.state.lateralVel - b.state.lateralVel);
-          if (relLat > 4.5) {
-            const dmg = clamp((relLat - 4) * 0.014, 0, 0.22);
-            a.state.frontWingDamage = Math.min(1, a.state.frontWingDamage + dmg);
-            b.state.frontWingDamage = Math.min(1, b.state.frontWingDamage + dmg);
+          if (relLat > 3.2) {
+            const dmg = clamp((relLat - 2.8) * 0.018, 0, 0.28);
+            if (dir >= 0) {
+              // a hit on RIGHT, b hit on LEFT
+              a.state.sidepodDamageR = Math.min(1, a.state.sidepodDamageR + dmg);
+              a.state.suspensionDamage[1] = Math.min(1, a.state.suspensionDamage[1] + dmg * 0.65);
+              a.state.frontWingDamageR = Math.min(1, a.state.frontWingDamageR + dmg * 0.4);
+              b.state.sidepodDamageL = Math.min(1, b.state.sidepodDamageL + dmg);
+              b.state.suspensionDamage[0] = Math.min(1, b.state.suspensionDamage[0] + dmg * 0.65);
+              b.state.frontWingDamageL = Math.min(1, b.state.frontWingDamageL + dmg * 0.4);
+            } else {
+              a.state.sidepodDamageL = Math.min(1, a.state.sidepodDamageL + dmg);
+              a.state.suspensionDamage[0] = Math.min(1, a.state.suspensionDamage[0] + dmg * 0.65);
+              a.state.frontWingDamageL = Math.min(1, a.state.frontWingDamageL + dmg * 0.4);
+              b.state.sidepodDamageR = Math.min(1, b.state.sidepodDamageR + dmg);
+              b.state.suspensionDamage[1] = Math.min(1, b.state.suspensionDamage[1] + dmg * 0.65);
+              b.state.frontWingDamageR = Math.min(1, b.state.frontWingDamageR + dmg * 0.4);
+            }
+            if (relLat > 11.5) {
+              a.state.puncture = true;
+            }
           }
         }
       }

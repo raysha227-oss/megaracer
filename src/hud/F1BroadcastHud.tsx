@@ -17,6 +17,7 @@ export interface F1BroadcastHudProps {
   unit?: 'KM/H' | 'MPH';
   onRequestPit?: () => void;
   onToggleMute?: () => void;
+  onCycleCamera?: () => void;
 }
 
 const TYRE_DOT: Record<TyreCompound, string> = {
@@ -40,6 +41,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   unit = 'KM/H',
   onRequestPit,
   onToggleMute,
+  onCycleCamera,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
 
@@ -54,6 +56,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const ersStateRef = useRef<HTMLSpanElement | null>(null);
   const overtakeBadgeRef = useRef<HTMLSpanElement | null>(null);
   const rpmSegRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const rearMirrorWrapRef = useRef<HTMLDivElement | null>(null);
   const rearCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tagsCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -115,7 +118,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       if (!c) return;
       const ctx = c.getContext('2d');
       if (!ctx) return;
-      drawRearMirror2D(ctx, c.width, c.height, blips, count);
+      const visible = drawRearMirror2D(ctx, c.width, c.height, blips, count);
+      if (rearMirrorWrapRef.current) {
+        rearMirrorWrapRef.current.dataset.active = visible ? 'true' : 'false';
+      }
     });
 
     const unsubTags = bridge.subscribeDriverTags((tags, count) => {
@@ -135,11 +141,21 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
     };
   }, [bridge, unit]);
 
-  const hasWarning =
-    snap.damage.puncture ||
-    Boolean(snap.damage.breakdownLabel) ||
-    snap.damage.frontWingDamage >= 0.3 ||
-    snap.damage.overheatLevel >= 0.78;
+  const dmg = snap.damage;
+  const maxSusp = dmg.suspensionDamage ? Math.max(...dmg.suspensionDamage) : 0;
+  const showDamageDiagram =
+    dmg.puncture ||
+    Boolean(dmg.breakdownLabel) ||
+    dmg.frontWingDamage >= 0.06 ||
+    (dmg.frontWingDamageL ?? 0) >= 0.06 ||
+    (dmg.frontWingDamageR ?? 0) >= 0.06 ||
+    (dmg.rearWingDamage ?? 0) >= 0.06 ||
+    (dmg.sidepodDamageL ?? 0) >= 0.06 ||
+    (dmg.sidepodDamageR ?? 0) >= 0.06 ||
+    (dmg.floorDamage ?? 0) >= 0.06 ||
+    maxSusp >= 0.06 ||
+    (dmg.tyreFlatSpot ?? 0) >= 0.25 ||
+    dmg.overheatLevel >= 0.55;
 
   const pitBanner = buildPitBanner(snap);
   // Hide GREEN flag after launch transition (show only actionable flags / VSC / SC / Chequered)
@@ -214,10 +230,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
         </div>
 
-        {/* TOP CENTER: Narrow 2D Rear Mirror + Start Lights Pod + Crisp Actionable Flag Badge */}
+        {/* TOP CENTER: ACC-Style Proximity Radar (auto-hides when clear) + Start Lights Pod + Flag Badge */}
         <div className="f1-hud-top-center">
-          <div className="f1-rear-mirror-wrap" aria-label="Proximity radar">
-            <canvas ref={rearCanvasRef} width={148} height={64} />
+          <div ref={rearMirrorWrapRef} className="f1-rear-mirror-wrap" data-active="false" aria-label="Proximity radar">
+            <canvas ref={rearCanvasRef} width={136} height={136} />
           </div>
 
           {snap.startLightsState.phase !== 'HIDDEN' && (
@@ -288,18 +304,17 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             )}
           </div>
 
-          <div className="f1-card f1-perf-chip">
+          <button
+            type="button"
+            className="f1-card f1-perf-chip"
+            onClick={onCycleCamera}
+            title="Click or press C to cycle camera"
+            style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+          >
             {snap.cameraLabel} · {snap.powerMode} · {snap.fpsDisplay} FPS ({snap.frameMsDisplay.toFixed(1)} ms)
-          </div>
+          </button>
 
-          {hasWarning && (
-            <div className="f1-card f1-damage-card">
-              {snap.damage.breakdownLabel && <div className="dmg-crit">{snap.damage.breakdownLabel}</div>}
-              {snap.damage.puncture && <div className="dmg-crit">TYRE PUNCTURE — BOX NOW</div>}
-              {snap.damage.frontWingDamage >= 0.3 && <div className="dmg-warn">FRONT WING DAMAGE</div>}
-              {snap.damage.overheatLevel >= 0.78 && <div className="dmg-warn">ENGINE OVERHEATING</div>}
-            </div>
-          )}
+          {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
         </div>
 
         {/* BOTTOM LEFT: Race Engineer Radio + Tight Single-Key Control Card */}
@@ -471,12 +486,89 @@ const FlagBadge: React.FC<{ flag: RaceFlag }> = ({ flag }) => {
   );
 };
 
+function dmgColor(val: number): string {
+  if (val >= 0.72) return '#dc2626';
+  if (val >= 0.36) return '#f97316';
+  if (val >= 0.12) return '#eab308';
+  return '#22c55e';
+}
+
+const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) => {
+  const fwL = dmg.frontWingDamageL ?? dmg.frontWingDamage;
+  const fwR = dmg.frontWingDamageR ?? dmg.frontWingDamage;
+  const rw = dmg.rearWingDamage ?? 0;
+  const spL = dmg.sidepodDamageL ?? 0;
+  const spR = dmg.sidepodDamageR ?? 0;
+  const floor = dmg.floorDamage ?? 0;
+  const [sFL, sFR, sRL, sRR] = dmg.suspensionDamage ?? [0, 0, 0, 0];
+  const flatSpot = dmg.tyreFlatSpot ?? 0;
+
+  const lines: Array<{ text: string; crit: boolean }> = [];
+  if (dmg.breakdownLabel) lines.push({ text: dmg.breakdownLabel, crit: true });
+  if (dmg.puncture) lines.push({ text: 'PUNCTURE — BOX NOW', crit: true });
+  if (Math.max(fwL, fwR) >= 0.25) lines.push({ text: `FRONT WING ${Math.round(Math.max(fwL, fwR) * 100)}%`, crit: Math.max(fwL, fwR) >= 0.65 });
+  if (rw >= 0.2) lines.push({ text: `REAR WING ${Math.round(rw * 100)}%`, crit: rw >= 0.65 });
+  if (Math.max(spL, spR) >= 0.2) lines.push({ text: `SIDEPOD ${Math.round(Math.max(spL, spR) * 100)}%`, crit: Math.max(spL, spR) >= 0.65 });
+  if (floor >= 0.2) lines.push({ text: `FLOOR ${Math.round(floor * 100)}%`, crit: floor >= 0.65 });
+  const maxS = Math.max(sFL, sFR, sRL, sRR);
+  if (maxS >= 0.2) lines.push({ text: `SUSPENSION ${Math.round(maxS * 100)}%`, crit: maxS >= 0.7 });
+  if (flatSpot >= 0.28) lines.push({ text: `FLAT SPOT ${Math.round(flatSpot * 100)}%`, crit: flatSpot >= 0.7 });
+  if (dmg.overheatLevel >= 0.62) lines.push({ text: 'ENGINE OVERHEAT', crit: dmg.overheatLevel >= 0.85 });
+
+  return (
+    <div className="f1-card f1-damage-card">
+      <svg width="58" height="96" viewBox="0 0 58 96" className="f1-damage-svg" aria-label="Car component damage diagram">
+        {/* Floor / monocoque spine */}
+        <path d="M24 16 L34 16 L36 74 L22 74 Z" fill={dmgColor(floor)} stroke="#0f172a" strokeWidth="1" />
+        {/* Front wing L & R */}
+        <rect x="7" y="8" width="21" height="7" rx="1.5" fill={dmgColor(fwL)} stroke="#0f172a" strokeWidth="1" />
+        <rect x="30" y="8" width="21" height="7" rx="1.5" fill={dmgColor(fwR)} stroke="#0f172a" strokeWidth="1" />
+        {/* Nose cone */}
+        <path d="M26 10 L32 10 L33 28 L25 28 Z" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1" />
+        {/* Suspension wishbones */}
+        <line x1="15" y1="24" x2="25" y2="26" stroke={dmgColor(sFL)} strokeWidth="2.6" />
+        <line x1="43" y1="24" x2="33" y2="26" stroke={dmgColor(sFR)} strokeWidth="2.6" />
+        <line x1="15" y1="70" x2="23" y2="69" stroke={dmgColor(sRL)} strokeWidth="2.8" />
+        <line x1="43" y1="70" x2="35" y2="69" stroke={dmgColor(sRR)} strokeWidth="2.8" />
+        {/* Wheels / tyres */}
+        <rect x="7" y="18" width="8" height="14" rx="2" fill={dmgColor(Math.max(sFL, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
+        <rect x="43" y="18" width="8" height="14" rx="2" fill={dmgColor(Math.max(sFR, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
+        <rect x="6" y="62" width="10" height="16" rx="2" fill={dmgColor(sRL)} stroke="#0f172a" strokeWidth="1" />
+        <rect x="42" y="62" width="10" height="16" rx="2" fill={dmgColor(sRR)} stroke="#0f172a" strokeWidth="1" />
+        {/* Sidepods L & R */}
+        <path d="M16 36 L24 34 L24 60 L18 58 Z" fill={dmgColor(spL)} stroke="#0f172a" strokeWidth="1" />
+        <path d="M42 36 L34 34 L34 60 L40 58 Z" fill={dmgColor(spR)} stroke="#0f172a" strokeWidth="1" />
+        {/* Rear wing */}
+        <rect x="13" y="81" width="32" height="8" rx="1.5" fill={dmgColor(rw)} stroke="#0f172a" strokeWidth="1" />
+      </svg>
+      <div className="f1-damage-list">
+        {lines.map((l, i) => (
+          <div key={i} className={l.crit ? 'dmg-crit' : 'dmg-warn'}>
+            {l.text}
+          </div>
+        ))}
+        {typeof dmg.tyreTempC === 'number' && (
+          <div className="dmg-temp">TYRE {Math.round(dmg.tyreTempC)}°C</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 function buildPitBanner(snap: CalmHudSnapshot): { label: string; tone: string } | null {
+  if (snap.missedPitEntry && snap.pitState === 'ON_TRACK') {
+    return { label: 'MISSED PIT ENTRY — STAY OUT', tone: 'tone-missed' };
+  }
   if (snap.pitState === 'REQUESTED') {
-    const dist =
-      snap.distanceToPitEntryM !== null ? ` · ${Math.round(snap.distanceToPitEntryM)}m` : '';
-    const turnDir = snap.pitSide === 'right' ? 'RIGHT' : 'LEFT';
-    return { label: `BOX THIS LAP — TURN ${turnDir}${dist}`, tone: 'tone-amber' };
+    const d = snap.distanceToPitEntryM;
+    const dist = d !== null ? ` · ${Math.round(d)}m` : '';
+    const isUrgent = d !== null && d < 200;
+    const turnLabel =
+      snap.pitSide === 'right' ? 'TURN RIGHT INTO PIT →' : '← TURN LEFT INTO PIT';
+    return {
+      label: isUrgent ? `${turnLabel}${dist}` : `BOX THIS LAP — ${turnLabel}${dist}`,
+      tone: isUrgent ? 'tone-urgent' : 'tone-amber',
+    };
   }
   if (snap.pitState === 'ENTERING') {
     return { label: 'ENTERING PIT LANE — BRAKE FOR LIMIT LINE', tone: 'tone-amber' };

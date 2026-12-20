@@ -45,6 +45,15 @@ export interface EngineerRewards {
 
 export interface CarDamageStatus {
   frontWingDamage: number; // 0..1
+  frontWingDamageL?: number;
+  frontWingDamageR?: number;
+  rearWingDamage?: number;
+  sidepodDamageL?: number;
+  sidepodDamageR?: number;
+  floorDamage?: number;
+  suspensionDamage?: [number, number, number, number]; // [FL, FR, RL, RR]
+  tyreFlatSpot?: number;
+  tyreTempC?: number;
   steeringPull: number;    // -1..1
   puncture: boolean;
   overheatLevel: number;   // 0..1
@@ -85,6 +94,7 @@ export interface CalmHudSnapshot {
   pitSpeedLimitKmh: number;
   pitTimerSec: number;
   distanceToPitEntryM: number | null;
+  missedPitEntry?: boolean;
   nextTyre: TyreCompound;
   currentTyre: TyreCompound;
   tyreWearPct: number; // 0..100

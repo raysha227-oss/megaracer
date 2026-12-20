@@ -106,6 +106,7 @@ export class F1GameEngine {
   private lastCalmMs = 0;
   private lastMirrorMs = 0;
   private prevStartLightsKey = '';
+  private prevPitState = '';
   private renderCount = 0;
 
   private readonly gpuRendererName: string;
@@ -120,6 +121,7 @@ export class F1GameEngine {
 
   // Scratch structs (zero per-frame heap allocations)
   private readonly tmpSample: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
+  private readonly playerSample: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
   private readonly projVec = new THREE.Vector3();
   private readonly aiPose: AiCarPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, wheelSpin: 0, steerAngle: 0, ersColorHex: 0xf59e0b, compoundColorHex: 0xef4444, visible: true };
   private readonly fastFrame: FastHudFrame = { speedKmh: 0, gear: 1, rpmNorm: 0.2, throttle: 0, brake: 0, ersCharge: 90, ersActiveState: 'BALANCED', overtakeActive: false };
@@ -143,7 +145,7 @@ export class F1GameEngine {
     this.debugCamMode = Boolean(opts.debugCam);
     this.powerMode = opts.config.powerMode;
 
-    // 1. Low-power WebGLRenderer with antialias: true & DPR capped at 1.0 (smooth edges, cool iGPU!)
+    // 1. WebGLRenderer with antialias: true, ACESFilmicToneMapping & tuned DPR
     this.renderer = new THREE.WebGLRenderer({
       powerPreference: 'low-power',
       antialias: true,
@@ -154,6 +156,8 @@ export class F1GameEngine {
     });
     this.applyPowerMode(this.powerMode);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight, false);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -164,12 +168,12 @@ export class F1GameEngine {
     const gl = this.renderer.getContext();
     const dbgInfo = gl.getExtension('WEBGL_debug_renderer_info');
     this.gpuRendererName = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
-    console.info(`[F1_PERF] WebGL Renderer: ${this.gpuRendererName} | DPR: ${this.currentDpr} | AA: true`);
+    console.info(`[F1_PERF] WebGL Renderer: ${this.gpuRendererName} | DPR: ${this.currentDpr} | AA: true | ToneMap: ACES`);
 
     // 2. Crisp daylight broadcast 2-light rig (zero shadows, zero Point/Spot lights)
     this.scene = new THREE.Scene();
-    this.hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x6b7280, 1.32);
-    this.sunLight = new THREE.DirectionalLight(0xfffaf0, 1.38);
+    this.hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x64748b, 1.22);
+    this.sunLight = new THREE.DirectionalLight(0xfffaf0, 1.55);
     this.sunLight.position.set(160, 290, -140);
     this.scene.add(this.hemiLight, this.sunLight);
 
@@ -235,10 +239,14 @@ export class F1GameEngine {
     this.inputCtrl = new F1InputController(
       this.container,
       {
-        onCycleCamera: () => this.camCtrl.cycleMode(this.playerRig),
+        onCycleCamera: () => {
+          this.camCtrl.cycleMode(this.playerRig);
+          this.publishCalmSnapshot(performance.now());
+        },
         onCycleHalo: () => {
           const nextIdx = (HALO_MODES.indexOf(this.playerRig.haloMode) + 1) % HALO_MODES.length;
           this.playerRig.setHaloMode(HALO_MODES[nextIdx]);
+          this.publishCalmSnapshot(performance.now());
         },
         onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
         onTogglePause: () => this.setPaused(!this.paused),
@@ -282,6 +290,11 @@ export class F1GameEngine {
     this.publishCalmSnapshot(performance.now());
   }
 
+  public cycleCamera(): void {
+    this.camCtrl.cycleMode(this.playerRig);
+    this.publishCalmSnapshot(performance.now());
+  }
+
   public setPowerMode(mode: PowerMode): void {
     this.powerMode = mode;
     this.applyPowerMode(mode);
@@ -298,10 +311,10 @@ export class F1GameEngine {
       this.currentDpr = 0.85;
     } else if (mode === 'SHARP') {
       this.targetFps = 60;
-      this.currentDpr = Math.min(1.25, window.devicePixelRatio || 1);
+      this.currentDpr = Math.min(1.5, window.devicePixelRatio || 1);
     } else {
       this.targetFps = 60;
-      this.currentDpr = 1.0;
+      this.currentDpr = Math.min(1.25, window.devicePixelRatio || 1);
     }
     this.renderer.setPixelRatio(this.currentDpr);
   }
@@ -421,10 +434,16 @@ export class F1GameEngine {
         ersModeIndex: this.inputCtrl.getErsModeIndex(),
         brakeBiasIndex: this.inputCtrl.getBrakeBiasIndex(),
         tcLevelIndex: this.inputCtrl.getTcLevelIndex(),
+        frontWingDamageL: pState.frontWingDamageL,
+        frontWingDamageR: pState.frontWingDamageR,
+        rearWingDamage: pState.rearWingDamage,
+        sidepodDamageL: pState.sidepodDamageL,
+        sidepodDamageR: pState.sidepodDamageR,
       },
       dt
     );
 
+    this.track.sampleAt(pState.t, this.playerSample);
     let aiIdx = 0;
     let tagCount = 0;
     const cw = this.container.clientWidth || window.innerWidth;
@@ -457,9 +476,14 @@ export class F1GameEngine {
       this.aiPose.visible = true;
       this.aiBatch.updateCar(aiIdx++, this.aiPose);
 
-      // Project crisp floating driver tag for nearby cars ahead (matching 04_tcam.png!)
+      // Project crisp floating driver tag only for visible rivals along the road ahead (no tags shining through buildings!)
       const dLong = deltaT(pState.t, r.state.t) * this.track.lengthMeters;
-      if (tagCount < 10 && dLong > 2.5 && dLong < 165) {
+      const fwdAlign = this.playerSample.tx * this.tmpSample.tx + this.playerSample.tz * this.tmpSample.tz;
+      const inSightline =
+        dLong > 2.5 &&
+        dLong < 140 &&
+        (dLong < 38 || (fwdAlign > 0.62 && Math.abs(r.state.lateralOffset - pState.lateralOffset) < 7.5));
+      if (tagCount < 10 && inSightline) {
         this.projVec.set(wx, wy + 1.38, wz);
         this.projVec.project(this.camera);
         if (this.projVec.z >= -1 && this.projVec.z <= 1) {
@@ -486,7 +510,7 @@ export class F1GameEngine {
     this.stepParticles(dt);
 
     const inTunnel = this.track.isInTunnel(pState.t);
-    const targetHemi = inTunnel ? 0.55 : 1.32;
+    const targetHemi = inTunnel ? 0.52 : 1.22;
     this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, 5 * dt);
 
     this.camCtrl.update(this.camera, this.playerRig, {
@@ -508,13 +532,19 @@ export class F1GameEngine {
     // Update 2D floating driver tags directly (zero React re-renders!)
     this.bridge.publishDriverTags(this.driverTags, tagCount);
 
+    const pit = this.track.data.pitLane;
+    const distToPitEntryM =
+      pState.pitState === 'REQUESTED' ? forwardDeltaT(pState.t, pit.entryT) * this.track.lengthMeters : null;
+
     this.engineer.tick({
       nowMs,
       flag: this.raceCtrl.flag,
       weather: this.raceCtrl.weather,
       pitState: pState.pitState,
-      pitSide: this.track.data.pitLane.side,
+      pitSide: pit.side,
       pitTurnInBonusSec: pState.pitTurnInBonusSec,
+      distanceToPitEntryM: distToPitEntryM,
+      missedPitEntry: pState.missedPitEntryTimer > 0,
       tyreWearPct: pState.tyreWear * 100,
       lap: pState.lap,
       totalLaps: this.raceCtrl.totalLaps,
@@ -522,6 +552,15 @@ export class F1GameEngine {
       autopilotActive: this.inputCtrl.isAutopilotActive(),
       damage: {
         frontWingDamage: pState.frontWingDamage,
+        frontWingDamageL: pState.frontWingDamageL,
+        frontWingDamageR: pState.frontWingDamageR,
+        rearWingDamage: pState.rearWingDamage,
+        sidepodDamageL: pState.sidepodDamageL,
+        sidepodDamageR: pState.sidepodDamageR,
+        floorDamage: pState.floorDamage,
+        suspensionDamage: pState.suspensionDamage,
+        tyreFlatSpot: pState.tyreFlatSpot,
+        tyreTempC: pState.tyreTempC,
         steeringPull: pState.steeringPull,
         puncture: pState.puncture,
         overheatLevel: pState.overheatLevel,
@@ -547,8 +586,13 @@ export class F1GameEngine {
 
     const lightsHud = this.raceCtrl.getStartLightsHud();
     const lightsKey = `${lightsHud.phase}:${lightsHud.redLit}:${lightsHud.launchText ?? ''}`;
-    if (lightsKey !== this.prevStartLightsKey || nowMs - this.lastCalmMs >= 500) {
+    if (
+      lightsKey !== this.prevStartLightsKey ||
+      pState.pitState !== this.prevPitState ||
+      nowMs - this.lastCalmMs >= 500
+    ) {
       this.prevStartLightsKey = lightsKey;
+      this.prevPitState = pState.pitState;
       this.lastCalmMs = nowMs;
       this.publishCalmSnapshot(nowMs);
     }
@@ -641,7 +685,13 @@ export class F1GameEngine {
     let count = 0;
     for (let i = 0; i < this.raceCtrl.racers.length && count < 8; i++) {
       const r = this.raceCtrl.racers[i];
-      if (r.isPlayer || r.state.retired || r.state.pitState !== 'ON_TRACK') continue;
+      if (
+        r.isPlayer ||
+        r.state.retired ||
+        (r.state.pitState !== 'ON_TRACK' && r.state.pitState !== 'REQUESTED' && r.state.pitState !== 'ENTERING')
+      ) {
+        continue;
+      }
       const dLong = deltaT(p.t, r.state.t) * this.track.lengthMeters;
       if (dLong < -48 || dLong > 14) continue;
       const b = this.mirrorBlips[count++];
@@ -668,12 +718,30 @@ export class F1GameEngine {
     const p = this.raceCtrl.player.state;
     const pit = this.track.data.pitLane;
     const distToPit = p.pitState === 'REQUESTED' ? forwardDeltaT(p.t, pit.entryT) * this.track.lengthMeters : null;
+    const missedPit = p.missedPitEntryTimer > 0;
     let retiredCount = 0;
     let activePitCars = 0;
     for (const r of this.raceCtrl.racers) {
       if (r.state.retired) retiredCount++;
       if (r.state.pitState !== 'ON_TRACK' && r.state.pitState !== 'REQUESTED') activePitCars++;
     }
+
+    const damageStatus = {
+      frontWingDamage: p.frontWingDamage,
+      frontWingDamageL: p.frontWingDamageL,
+      frontWingDamageR: p.frontWingDamageR,
+      rearWingDamage: p.rearWingDamage,
+      sidepodDamageL: p.sidepodDamageL,
+      sidepodDamageR: p.sidepodDamageR,
+      floorDamage: p.floorDamage,
+      suspensionDamage: p.suspensionDamage,
+      tyreFlatSpot: p.tyreFlatSpot,
+      tyreTempC: p.tyreTempC,
+      steeringPull: p.steeringPull,
+      puncture: p.puncture,
+      overheatLevel: p.overheatLevel,
+      breakdownLabel: p.breakdownLabel,
+    };
 
     return {
       sessionMode: this.config.sessionMode,
@@ -698,19 +766,14 @@ export class F1GameEngine {
       pitSpeedLimitKmh: pit.speedLimitKmh,
       pitTimerSec: p.pitTimerSec,
       distanceToPitEntryM: distToPit,
+      missedPitEntry: missedPit,
       nextTyre: p.nextCompound,
       currentTyre: p.compound,
       tyreWearPct: p.tyreWear * 100,
       ersMode: p.ersSetting,
       brakeBiasPct: p.brakeBiasPct,
       tcAbsLevel: p.tcAbsLevel,
-      damage: {
-        frontWingDamage: p.frontWingDamage,
-        steeringPull: p.steeringPull,
-        puncture: p.puncture,
-        overheatLevel: p.overheatLevel,
-        breakdownLabel: p.breakdownLabel,
-      },
+      damage: damageStatus,
       targets: { ...this.engineer.targets },
       rewards: { ...this.engineer.rewards },
       radioMessage: this.engineer.tick({
@@ -720,18 +783,14 @@ export class F1GameEngine {
         pitState: p.pitState,
         pitSide: pit.side,
         pitTurnInBonusSec: p.pitTurnInBonusSec,
+        distanceToPitEntryM: distToPit,
+        missedPitEntry: missedPit,
         tyreWearPct: p.tyreWear * 100,
         lap: p.lap,
         totalLaps: this.raceCtrl.totalLaps,
         position: this.raceCtrl.getPlayerPosition(),
         autopilotActive: this.inputCtrl.isAutopilotActive(),
-        damage: {
-          frontWingDamage: p.frontWingDamage,
-          steeringPull: p.steeringPull,
-          puncture: p.puncture,
-          overheatLevel: p.overheatLevel,
-          breakdownLabel: p.breakdownLabel,
-        },
+        damage: damageStatus,
       }),
       engineerMuted: this.engineer.muted,
       cameraLabel: this.camCtrl.mode === 'TCAM_OFFSET' ? 'T-CAM OFFSET' : this.camCtrl.mode,

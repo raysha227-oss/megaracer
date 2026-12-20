@@ -34,8 +34,8 @@ export function drawDriverTags2D(
     const bx = Math.round(t.x - w * 0.5);
     let by = Math.round(t.y - h - 4);
 
-    // Light vertical stagger so close grid packs (e.g. LEC/NOR/VER) never overlap
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Vertical stagger so close grid packs (e.g. HAD/PIA/NOR) never overlap
+    for (let attempt = 0; attempt < 6; attempt++) {
       const collides = placed.some(
         (p) => Math.abs(p.x - bx) < w + 2 && Math.abs(p.y - by) < h + 2
       );
@@ -43,6 +43,9 @@ export function drawDriverTags2D(
       by -= h + 3;
     }
     placed.push({ x: bx, y: by });
+
+    const alpha = t.distM > 70 ? Math.max(0.38, 1 - (t.distM - 70) / 110) : 1;
+    ctx.globalAlpha = alpha;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
     ctx.beginPath();
@@ -55,4 +58,5 @@ export function drawDriverTags2D(
     ctx.fillStyle = '#f8fafc';
     ctx.fillText(t.code, t.x + 1.5, by + h * 0.5 + 0.5);
   }
+  ctx.globalAlpha = 1;
 }

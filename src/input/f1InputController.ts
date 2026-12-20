@@ -201,8 +201,9 @@ export class F1InputController {
     }
 
     const isFresh = !e.repeat;
+    const wasDown = this.keys.has(code);
     this.keys.add(code);
-    if (!isFresh) return;
+    if (!isFresh || wasDown) return;
 
     switch (code) {
       case 'KeyN':
@@ -237,7 +238,7 @@ export class F1InputController {
         break;
       case 'KeyC': {
         const now = performance.now();
-        if (now - this.lastCamCycleMs > 120) {
+        if (now - this.lastCamCycleMs > 180) {
           this.lastCamCycleMs = now;
           this.callbacks.onCycleCamera?.();
         }
@@ -306,8 +307,8 @@ export class F1InputController {
     }
 
     const steerRate = kbSteer !== 0
-      ? (Math.abs(targetSteer) > Math.abs(this.steer) ? 4.6 : 6.2)
-      : (this.pointerLocked ? 14.0 : 6.2);
+      ? (Math.abs(targetSteer) > Math.abs(this.steer) ? 3.85 : 7.6)
+      : (this.pointerLocked ? 12.0 : 7.6);
     this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 
@@ -361,7 +362,7 @@ export class F1InputController {
       throttle: this.throttle,
       brake: this.brake,
       steer: this.steer,
-      wheelAngleDeg: clamp(this.steer * 180, -180, 180),
+      wheelAngleDeg: clamp(this.steer * 90, -90, 90),
       nextTyre: TYRES[this.tyreIndex],
       tyreIndex: this.tyreIndex,
       ersSetting: ERS_MODES[this.ersModeIndex],

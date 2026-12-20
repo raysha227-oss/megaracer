@@ -239,6 +239,7 @@ const GameViewport: React.FC<{
           unit={config.unit}
           onRequestPit={() => engineRef.current?.requestPitToggle()}
           onToggleMute={() => engineRef.current?.toggleMute()}
+          onCycleCamera={() => engineRef.current?.cycleCamera()}
         />
       )}
 

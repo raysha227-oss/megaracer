@@ -104,6 +104,8 @@ export class RaceEngineer {
     pitState: PitState;
     pitSide: 'left' | 'right';
     pitTurnInBonusSec: number;
+    distanceToPitEntryM?: number | null;
+    missedPitEntry?: boolean;
     tyreWearPct: number;
     lap: number;
     totalLaps: number;
@@ -135,6 +137,17 @@ export class RaceEngineer {
       this.enqueue('DAMAGE', 2, 'Front wing damage detected. Slight understeer in fast turns.', 'wing', nowMs, 20_000);
     }
     this.prevWingDamaged = wingBad;
+
+    const spMax = Math.max(params.damage.sidepodDamageL ?? 0, params.damage.sidepodDamageR ?? 0);
+    if (spMax >= 0.35) {
+      this.enqueue('DAMAGE', 2, 'Sidepod damage — radiator cooling reduced. Watch temperatures.', 'sidepod', nowMs, 25_000);
+    }
+    if ((params.damage.rearWingDamage ?? 0) >= 0.35) {
+      this.enqueue('DAMAGE', 2, 'Rear wing damage — less rear downforce in high-speed turns.', 'rearwing', nowMs, 25_000);
+    }
+    if (params.damage.suspensionDamage && Math.max(...params.damage.suspensionDamage) >= 0.45) {
+      this.enqueue('DAMAGE', 2, 'Suspension damage detected. Expect steering pull and vibration.', 'susp', nowMs, 25_000);
+    }
 
     const hot = params.damage.overheatLevel >= 0.78;
     if (hot && !this.prevOverheat) {
@@ -171,6 +184,15 @@ export class RaceEngineer {
       this.pitWindowAnnounced = true;
       const sideLabel = params.pitSide === 'right' ? 'right' : 'left';
       this.enqueue('PIT', 2, `Box window open. Press P to request pit, turn ${sideLabel} at entry.`, 'pit_window', nowMs, 30_000);
+    }
+
+    // Active turn-in countdown callout when approaching pit lane entry!
+    if (params.pitState === 'REQUESTED' && params.distanceToPitEntryM !== undefined && params.distanceToPitEntryM !== null && params.distanceToPitEntryM > 0 && params.distanceToPitEntryM < 250) {
+      const sideLabel = params.pitSide === 'right' ? 'RIGHT' : 'LEFT';
+      this.enqueue('PIT', 3, `Pit entry in ${Math.round(params.distanceToPitEntryM)}m! Keep ${sideLabel} and steer in NOW.`, 'pit_turnin_now', nowMs, 12_000);
+    }
+    if (params.missedPitEntry) {
+      this.enqueue('PIT', 2, 'Missed pit entry — stay out on track, we will box next lap.', 'pit_missed', nowMs, 5_000);
     }
 
     if (params.pitState !== this.prevPitState) {
