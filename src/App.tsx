@@ -52,14 +52,13 @@ export function App() {
       haloMode: 'solid',
       powerMode: 'BALANCED',
       assistMode: 'EASY',
-      racingLine: true,
       mouseSteering: false,
       engineerMuted: true,
     };
   });
 
   const [sessionNonce, setSessionNonce] = useState(0);
-  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'racingLine' | 'mouseSteering' | 'engineerMuted'> | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -75,7 +74,6 @@ export function App() {
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
         defaultAssistMode={lastPrefs?.assistMode ?? 'EASY'}
-        defaultRacingLine={lastPrefs?.racingLine ?? true}
         defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
         defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
@@ -89,7 +87,6 @@ export function App() {
             haloMode: cfg.haloMode,
             powerMode: cfg.powerMode,
             assistMode: cfg.assistMode,
-            racingLine: cfg.racingLine,
             mouseSteering: cfg.mouseSteering,
             engineerMuted: cfg.engineerMuted,
           });
@@ -160,9 +157,9 @@ const GameViewport: React.FC<{
   const bridge = useMemo(() => createHudBridge(), []);
   const [initialSnap, setInitialSnap] = useState<CalmHudSnapshot | null>(null);
   const [paused, setPaused] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
   const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(config.assistMode);
-  const [racingLine, setRacingLine] = useState<boolean>(config.racingLine);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -179,6 +176,7 @@ const GameViewport: React.FC<{
       debugCam,
       callbacks: {
         onPauseChange: (p) => setPaused(p),
+        onPointerLockChange: (locked) => setPointerLocked(locked),
         onSessionFinish,
       },
     });
@@ -198,10 +196,6 @@ const GameViewport: React.FC<{
   const handleAssistMode = (am: 'EASY' | 'BALANCED' | 'SIM') => {
     setAssistMode(am);
     engineRef.current?.setAssistMode(am);
-  };
-  const handleRacingLine = (on: boolean) => {
-    setRacingLine(on);
-    engineRef.current?.setRacingLineVisible(on);
   };
 
   return (
@@ -248,6 +242,29 @@ const GameViewport: React.FC<{
         />
       )}
 
+      {!debugCam && config.mouseSteering && !paused && !pointerLocked && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 56,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            pointerEvents: 'none',
+            background: 'rgba(252, 253, 255, 0.94)',
+            border: '1px solid rgba(15, 23, 42, 0.16)',
+            borderRadius: 999,
+            padding: '5px 14px',
+            font: '700 11px Inter, system-ui, sans-serif',
+            color: '#0f172a',
+            letterSpacing: '0.02em',
+            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+          }}
+        >
+          Click track to lock mouse · Esc unlocks
+        </div>
+      )}
+
       {paused && !debugCam && (
         <div className="f1-pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
           <div className="f1-modal-card">
@@ -259,11 +276,11 @@ const GameViewport: React.FC<{
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
               <div>
                 <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
-                  DRIVING ASSIST
+                  DRIVING STABILITY (REAL PHYSICS)
                 </span>
                 <div className="hub-segmented">
                   {([
-                    ['EASY', 'Easy'],
+                    ['EASY', 'Stable'],
                     ['BALANCED', 'Balanced'],
                     ['SIM', 'Sim'],
                   ] as const).map(([am, label]) => (
@@ -272,27 +289,6 @@ const GameViewport: React.FC<{
                       type="button"
                       className={assistMode === am ? 'active' : ''}
                       onClick={() => handleAssistMode(am)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
-                  RACING LINE
-                </span>
-                <div className="hub-segmented">
-                  {([
-                    [true, 'On'],
-                    [false, 'Off'],
-                  ] as const).map(([val, label]) => (
-                    <button
-                      key={label}
-                      type="button"
-                      className={racingLine === val ? 'active' : ''}
-                      onClick={() => handleRacingLine(val)}
                     >
                       {label}
                     </button>
@@ -321,8 +317,8 @@ const GameViewport: React.FC<{
 
             <div className="f1-key-ref-grid">
               <span><strong>WASD / Arrows:</strong> Drive</span>
-              <span><strong>{config.mouseSteering ? 'Mouse L / R + X:' : 'Mouse L / R:'}</strong> {config.mouseSteering ? 'Accel / Brake / Steer' : 'Accel / Brake'}</span>
-              <span><strong>Mouse Steer:</strong> {config.mouseSteering ? 'On (Locked)' : 'Off (Locked)'}</span>
+              <span><strong>{config.mouseSteering ? 'Mouse L / R + X:' : 'Mouse L / R:'}</strong> {config.mouseSteering ? 'Accel / Brake / Steer (Locked)' : 'Accel / Brake'}</span>
+              <span><strong>Mouse Steer:</strong> {config.mouseSteering ? 'On (Click Track to Lock)' : 'Off (Locked)'}</span>
               <span><strong>Space / E:</strong> Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
               <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>

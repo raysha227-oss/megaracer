@@ -70,31 +70,31 @@ export class F1CameraController {
     if (this.mode === 'TCAM' || this.mode === 'TCAM_OFFSET') {
       rig.setCockpitActive(false, true);
       const xOffset = this.mode === 'TCAM_OFFSET' ? 0.16 * this.tCamOffsetSide : 0;
-      this.desiredPos.set(xOffset + shakeX * 0.45, 1.22 + shakeY * 0.45, 0.44).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(xOffset + shakeX * 0.45, 1.24 + shakeY * 0.45, 0.46).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
-      const targetYaw = -state.steerInput * 0.022;
-      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-7 * stepDt));
+      const targetYaw = -state.steerInput * 0.012;
+      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-4.2 * stepDt));
       camera.rotateY(this.apexYaw);
-      camera.rotateX(-0.158); // -9.0 deg pitch for long forward sightlines + solid nose
+      camera.rotateX(-0.155); // -8.9 deg pitch for long forward sightlines + solid nose
       this.setFov(camera, 53);
       return;
     }
 
-    // 3. Cockpit Cam (55° FOV clearly frames BOTH live wing mirrors + steering wheel + nose!)
+    // 3. Cockpit Cam (panoramic F1 25 eye-level POV: Halo arches gracefully near top edge, full wheel + mirrors visible)
     if (this.mode === 'COCKPIT') {
       rig.setCockpitActive(true);
-      this.desiredPos.set(shakeX * 0.7, 0.76 + shakeY * 0.7, -0.02).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(shakeX * 0.6, 0.825 + shakeY * 0.6, -0.09).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
 
-      const targetYaw = -state.steerInput * 0.036;
-      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-8 * stepDt));
+      const targetYaw = -state.steerInput * 0.014;
+      this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-4.2 * stepDt));
       camera.rotateY(this.apexYaw);
-      camera.rotateX(-0.105); // -6 deg pitch
-      this.setFov(camera, 55);
+      camera.rotateX(-0.118); // -6.8 deg pitch: wide horizon + full wheel (4 dials) & both mirrors cleanly framed
+      this.setFov(camera, 58);
       return;
     }
 

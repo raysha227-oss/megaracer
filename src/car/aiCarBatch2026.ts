@@ -237,7 +237,7 @@ function makeTeardropRearEndplate(xSign: number): THREE.BufferGeometry {
   const g = new THREE.ExtrudeGeometry(s, { depth: 0.018, bevelEnabled: false, steps: 1 });
   g.translate(0, 0, -0.009);
   g.rotateY(Math.PI / 2);
-  g.translate(xSign * 0.50, 0, 0);
+  g.translate(xSign * 0.52, 0, 0);
   return g;
 }
 
@@ -329,10 +329,10 @@ export class AiCarBatch2026 {
   private readonly tmpColor = new THREE.Color();
 
   private readonly wheelOffsets: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-0.81, 0.36, -1.70, 0.28, 1],
-    [0.81, 0.36, -1.70, 0.28, 1],
-    [-0.76, 0.36, 1.70, 0.38, 0],
-    [0.76, 0.36, 1.70, 0.38, 0],
+    [-0.80, 0.36, -1.70, 0.27, 1],
+    [0.80, 0.36, -1.70, 0.27, 1],
+    [-0.76, 0.36, 1.70, 0.33, 0],
+    [0.76, 0.36, 1.70, 0.33, 0],
   ];
 
   constructor(entries: AiBatchEntry[]) {
@@ -361,15 +361,15 @@ export class AiCarBatch2026 {
         ],
         10
       ),
-      // Contoured roll-hoop airbox & razor-tapered engine cover
+      // Contoured roll-hoop airbox & cohesive sleek engine cover running into rear crash structure
       loftZ(
         [
-          { z: +0.14, cy: 0.54, halfW: 0.220, halfH: 0.285, flatBottom: 0.90, squareness: 3.2 },
-          { z: +0.30, cy: 0.58, halfW: 0.205, halfH: 0.330, flatBottom: 0.90, squareness: 2.8 },
-          { z: +0.72, cy: 0.46, halfW: 0.172, halfH: 0.260, flatBottom: 0.82, squareness: 2.5 },
-          { z: +1.22, cy: 0.36, halfW: 0.125, halfH: 0.190, flatBottom: 0.72, squareness: 2.3 },
-          { z: +1.68, cy: 0.30, halfW: 0.080, halfH: 0.125, flatBottom: 0.50, squareness: 2.1 },
-          { z: +2.02, cy: 0.29, halfW: 0.056, halfH: 0.078, flatBottom: 0.25, squareness: 2.0 },
+          { z: +0.14, cy: 0.54, halfW: 0.240, halfH: 0.290, flatBottom: 0.90, squareness: 3.2 },
+          { z: +0.32, cy: 0.57, halfW: 0.235, halfH: 0.320, flatBottom: 0.90, squareness: 2.8 },
+          { z: +0.76, cy: 0.47, halfW: 0.215, halfH: 0.255, flatBottom: 0.82, squareness: 2.6 },
+          { z: +1.28, cy: 0.39, halfW: 0.165, halfH: 0.190, flatBottom: 0.72, squareness: 2.4 },
+          { z: +1.76, cy: 0.35, halfW: 0.115, halfH: 0.145, flatBottom: 0.55, squareness: 2.2 },
+          { z: +2.06, cy: 0.34, halfW: 0.088, halfH: 0.115, flatBottom: 0.45, squareness: 2.1 },
         ],
         10
       ),
@@ -387,16 +387,16 @@ export class AiCarBatch2026 {
           8
         )
       );
-      // Flat-deck downwash coke-bottle sidepods (NO boxy bricks!)
+      // High-shoulder blended 2026 downwash sidepods (seamless flow into engine cover!)
       bodyGeos.push(
         loftZ(
           [
-            { z: -0.78, cx: s * 0.44, cy: 0.41, halfW: 0.24, halfH: 0.115, flatBottom: 0.65, squareness: 3.8 },
-            { z: -0.44, cx: s * 0.46, cy: 0.36, halfW: 0.25, halfH: 0.125, flatBottom: 0.75, squareness: 3.8 },
-            { z: +0.06, cx: s * 0.42, cy: 0.30, halfW: 0.22, halfH: 0.125, flatBottom: 0.80, squareness: 3.6 },
-            { z: +0.58, cx: s * 0.32, cy: 0.23, halfW: 0.16, halfH: 0.100, flatBottom: 0.70, squareness: 3.2 },
-            { z: +1.10, cx: s * 0.19, cy: 0.20, halfW: 0.092, halfH: 0.070, flatBottom: 0.50, squareness: 2.6 },
-            { z: +1.28, cx: s * 0.14, cy: 0.20, halfW: 0.055, halfH: 0.048, flatBottom: 0.40, squareness: 2.4 },
+            { z: -0.78, cx: s * 0.42, cy: 0.44, halfW: 0.26, halfH: 0.145, flatBottom: 0.70, squareness: 3.6 },
+            { z: -0.40, cx: s * 0.44, cy: 0.41, halfW: 0.27, halfH: 0.160, flatBottom: 0.78, squareness: 3.6 },
+            { z: +0.12, cx: s * 0.39, cy: 0.36, halfW: 0.24, halfH: 0.155, flatBottom: 0.80, squareness: 3.4 },
+            { z: +0.68, cx: s * 0.30, cy: 0.30, halfW: 0.18, halfH: 0.125, flatBottom: 0.70, squareness: 3.0 },
+            { z: +1.18, cx: s * 0.18, cy: 0.26, halfW: 0.115, halfH: 0.095, flatBottom: 0.55, squareness: 2.6 },
+            { z: +1.46, cx: s * 0.13, cy: 0.26, halfW: 0.075, halfH: 0.075, flatBottom: 0.45, squareness: 2.4 },
           ],
           10
         )
@@ -408,44 +408,46 @@ export class AiCarBatch2026 {
 
     // 2. Secondary painted livery accent (swept rear wing + teardrop endplates, shark fin, stripes, FW flap)
     const secondaryGeo = mergeSimpleGeometries([
-      makeSweptWing(1.00, 2.10, 0.24, 0.23, 0.0, 0.022, 0.04, 0.026, 0.72, 0, 6),
-      makeSweptWing(0.98, 2.20, 0.16, 0.16, 0.0, 0.018, 0.026, 0.015, 0.85, 0.12, 6),
+      makeSweptWing(1.04, 2.12, 0.26, 0.24, 0.0, 0.024, 0.04, 0.026, 0.72, 0, 6),
+      makeSweptWing(1.02, 2.22, 0.17, 0.17, 0.0, 0.018, 0.026, 0.015, 0.85, 0.12, 6),
       makeTeardropRearEndplate(-1),
       makeTeardropRearEndplate(1),
       makeSharkFin(),
       // Swept front wing upper flap accent
       makeSweptWing(1.74, -2.18, 0.13, 0.11, 0.07, 0.014, 0.018, 0.0, 0.14, 0.10, 6),
       // Sleek tapered sidepod livery stripe following the downwash shoulder
-      makeStrut(-0.67, 0.42, -0.58, -0.59, 0.31, 0.22, 0.022),
-      makeStrut(+0.67, 0.42, -0.58, +0.59, 0.31, 0.22, 0.022),
+      makeStrut(-0.67, 0.44, -0.58, -0.56, 0.34, 0.26, 0.020),
+      makeStrut(+0.67, 0.44, -0.58, +0.56, 0.34, 0.26, 0.020),
       // T-Cam bar + front nose endplate edge trim
       makeBox(0.30, 0.024, 0.085, 0, 1.00, 0.28),
       makeFrontEndplate(-1),
       makeFrontEndplate(1),
     ]);
 
-    // 3. Shared matte dark carbon (#1b1f26): floor, diffuser, swept FW, curved U-Halo, wishbones, intakes
+    // 3. Shared matte dark carbon (#1e232b): floor, diffuser, swept FW, curved U-Halo, gearbox fairing, wishbones
     const haloCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.26, 0.67, +0.16),
-      new THREE.Vector3(-0.34, 0.85, -0.10),
-      new THREE.Vector3(-0.27, 0.87, -0.44),
-      new THREE.Vector3(0.0, 0.865, -0.57),
-      new THREE.Vector3(+0.27, 0.87, -0.44),
-      new THREE.Vector3(+0.34, 0.85, -0.10),
-      new THREE.Vector3(+0.26, 0.67, +0.16),
+      new THREE.Vector3(-0.26, 0.70, +0.16),
+      new THREE.Vector3(-0.34, 0.88, -0.10),
+      new THREE.Vector3(-0.27, 0.90, -0.44),
+      new THREE.Vector3(0.0, 0.90, -0.56),
+      new THREE.Vector3(+0.27, 0.90, -0.44),
+      new THREE.Vector3(+0.34, 0.88, -0.10),
+      new THREE.Vector3(+0.26, 0.70, +0.16),
     ]);
-    const haloHoopGeo = new THREE.TubeGeometry(haloCurve, 18, 0.016, 6, false);
-    const haloPillarGeo = makeStrut(0, 0.50, -0.64, 0, 0.865, -0.57, 0.018);
-    haloPillarGeo.scale(0.65, 1, 1);
+    const haloHoopGeo = new THREE.TubeGeometry(haloCurve, 18, 0.014, 6, false);
+    const haloPillarGeo = makeStrut(0, 0.52, -0.66, 0, 0.90, -0.56, 0.014);
+    haloPillarGeo.scale(0.56, 1, 1);
 
     const carbonGeos: THREE.BufferGeometry[] = [
       makeFloorPlank(),
+      // Lower rear gearbox / crash structure fairing anchoring rear wing solidly onto diffuser
+      makeBox(0.24, 0.36, 0.58, 0, 0.44, 1.88),
       // Angled diffuser tunnel ramp + 4 vertical carbon strakes
-      makeBox(0.92, 0.022, 0.46, 0, 0.17, 1.76, -0.34),
-      makeBox(0.018, 0.16, 0.42, -0.42, 0.145, 1.78),
-      makeBox(0.018, 0.16, 0.42, -0.15, 0.145, 1.78),
-      makeBox(0.018, 0.16, 0.42, +0.15, 0.145, 1.78),
-      makeBox(0.018, 0.16, 0.42, +0.42, 0.145, 1.78),
+      makeBox(0.96, 0.022, 0.46, 0, 0.17, 1.76, -0.34),
+      makeBox(0.018, 0.16, 0.42, -0.44, 0.145, 1.78),
+      makeBox(0.018, 0.16, 0.42, -0.16, 0.145, 1.78),
+      makeBox(0.018, 0.16, 0.42, +0.16, 0.145, 1.78),
+      makeBox(0.018, 0.16, 0.42, +0.44, 0.145, 1.78),
       // Swept front wing mainplane
       makeSweptWing(1.80, -2.23, 0.24, 0.21, 0.08, 0.018, 0.025, 0.018, 0.095, 0, 8),
       // Smooth curved U-shaped tubular Halo + slim pillar
@@ -462,14 +464,14 @@ export class AiCarBatch2026 {
     for (const s of [-1, 1]) {
       // Curved swan-neck rear wing pylons
       const swanCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.07, 0.48, +1.80),
-        new THREE.Vector3(s * 0.07, 0.74, +1.86),
-        new THREE.Vector3(s * 0.07, 0.80, +1.96),
-        new THREE.Vector3(s * 0.07, 0.74, +2.02),
+        new THREE.Vector3(s * 0.075, 0.50, +1.82),
+        new THREE.Vector3(s * 0.075, 0.74, +1.88),
+        new THREE.Vector3(s * 0.075, 0.80, +1.98),
+        new THREE.Vector3(s * 0.075, 0.74, +2.04),
       ]);
       carbonGeos.push(new THREE.TubeGeometry(swanCurve, 8, 0.013, 5, false));
       // Angled cooling intakes + wake control bargeboards + mirror stalks
-      carbonGeos.push(makeBox(0.32, 0.12, 0.04, s * 0.43, 0.445, -0.785, 0, s * -0.10));
+      carbonGeos.push(makeBox(0.32, 0.12, 0.04, s * 0.42, 0.47, -0.785, 0, s * -0.10));
       carbonGeos.push(makeBox(0.018, 0.36, 0.30, s * 0.62, 0.28, -0.98, 0, s * 0.14));
       carbonGeos.push(makeStrut(s * 0.27, 0.55, -0.52, s * 0.43, 0.57, -0.53, 0.008));
       // Nose front wing pylons
@@ -479,17 +481,17 @@ export class AiCarBatch2026 {
       carbonGeos.push(makeStrut(s * 0.20, 0.43, -1.42, s * 0.68, 0.45, -1.70, 0.010));
       carbonGeos.push(makeStrut(s * 0.15, 0.24, -1.82, s * 0.68, 0.27, -1.70, 0.010));
       carbonGeos.push(makeStrut(s * 0.18, 0.47, -1.56, s * 0.68, 0.27, -1.70, 0.009));
-      carbonGeos.push(makeStrut(s * 0.17, 0.42, +1.46, s * 0.59, 0.45, +1.70, 0.010));
-      carbonGeos.push(makeStrut(s * 0.16, 0.22, +1.46, s * 0.59, 0.26, +1.70, 0.010));
-      carbonGeos.push(makeStrut(s * 0.14, 0.34, +1.68, s * 0.59, 0.35, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.17, 0.42, +1.46, s * 0.60, 0.45, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.16, 0.22, +1.46, s * 0.60, 0.26, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.14, 0.34, +1.68, s * 0.60, 0.35, +1.70, 0.010));
     }
     const carbonGeo = mergeSimpleGeometries(carbonGeos);
 
     // Smooth rounded toroidal 18-inch F1 tyres (unit width scaled per axle)
     const wheelGeo = makeRoundedUnitTyreGeo(0.36, 16);
 
-    // Outer compound sidewall ring (visible on both sides of tyres!)
-    const ringGeo = new THREE.RingGeometry(0.24, 0.28, 16);
+    // Crisp thin Pirelli compound sidewall ring (NOT thick 4 cm neon donuts!)
+    const ringGeo = new THREE.RingGeometry(0.256, 0.276, 18);
     ringGeo.rotateY(Math.PI / 2);
 
     const shadowGeo = new THREE.PlaneGeometry(2.35, 5.15);
@@ -502,7 +504,7 @@ export class AiCarBatch2026 {
     const bodyMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const secondaryMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const carbonMat = new THREE.MeshLambertMaterial({ color: 0x1b1f26 });
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x171a20 });
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x20242c });
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     const shadowMat = new THREE.MeshBasicMaterial({
       map: this.shadowTex,

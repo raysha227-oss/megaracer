@@ -46,7 +46,6 @@ export interface SessionLaunchConfig {
   haloMode: HaloMode;
   powerMode: PowerMode;
   assistMode: 'EASY' | 'BALANCED' | 'SIM';
-  racingLine: boolean;
   mouseSteering: boolean;
   engineerMuted: boolean;
 }
@@ -62,7 +61,6 @@ export interface SessionHubProps {
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
   defaultAssistMode?: 'EASY' | 'BALANCED' | 'SIM';
-  defaultRacingLine?: boolean;
   defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
@@ -120,7 +118,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
   defaultAssistMode = 'EASY',
-  defaultRacingLine = true,
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
@@ -144,7 +141,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(defaultAssistMode);
-  const [racingLine, setRacingLine] = useState<boolean>(defaultRacingLine);
   const [mouseSteering, setMouseSteering] = useState<boolean>(defaultMouseSteering);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
 
@@ -200,7 +196,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       haloMode,
       powerMode,
       assistMode,
-      racingLine,
       mouseSteering,
       engineerMuted,
     });
@@ -218,9 +213,14 @@ export const SessionHub: React.FC<SessionHubProps> = ({
         </div>
 
         <div className="hub-prefs">
-          <div className="hub-segmented" role="group" aria-label="Driving assist">
+          <div
+            className="hub-segmented"
+            role="group"
+            aria-label="Driving stability (real physics in all modes, no steering assists)"
+            title="Real F1 cornering physics in all modes (no steering assists). Stable adds gentle yaw/traction damping."
+          >
             {([
-              ['EASY', 'Assist: Easy'],
+              ['EASY', 'Stability: Stable'],
               ['BALANCED', 'Balanced'],
               ['SIM', 'Sim'],
             ] as const).map(([val, label]) => (
@@ -229,22 +229,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                 type="button"
                 className={assistMode === val ? 'active' : ''}
                 onClick={() => setAssistMode(val)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="hub-segmented" role="group" aria-label="Dynamic racing line">
-            {([
-              [true, 'Line: On'],
-              [false, 'Off'],
-            ] as const).map(([val, label]) => (
-              <button
-                key={label}
-                type="button"
-                className={racingLine === val ? 'active' : ''}
-                onClick={() => setRacingLine(val)}
               >
                 {label}
               </button>

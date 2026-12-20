@@ -317,6 +317,13 @@ export class RaceControl2026 {
       this.physicsCtx.rewardPitBonusSec = r.isPlayer ? this.engineer.rewards.pitStopBonusSec : 0;
       this.track.sampleAt(r.state.t, this.tmpSample);
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
+      const tid = this.track.data.id;
+      this.physicsCtx.maxBarrierOffset =
+        tid === 'monaco'
+          ? this.track.widthMeters * 0.5 + 1.05
+          : tid === 'baku' || tid === 'singapore' || tid === 'lasvegas'
+            ? this.track.widthMeters * 0.5 + 1.45
+            : undefined;
 
       if (r.isPlayer && !autopilotActive) {
         this.physicsCtx.assistMode = this.assistMode;
@@ -509,25 +516,29 @@ export class RaceControl2026 {
     const basePace = r.isPlayer ? 0.96 : (0.90 + (r.paceMult - 0.95) * 0.75) * weatherPace;
     const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
 
-    // Sample current curvature for feedforward steering
+    // Sample current curvature + 14m look-ahead for smooth feedforward turn-in
     this.track.sampleAt(r.state.t, this.tmpSample);
     const curvNow = this.tmpSample.curv;
+    this.track.sampleAt(wrapT(r.state.t + 14 / lenM), this.tmpSample);
+    const curvLook = curvNow * 0.62 + this.tmpSample.curv * 0.38;
 
-    // Multi-horizon braking look-ahead (scans ~15 m .. ~260 m ahead!)
+    // Multi-horizon braking look-ahead (scans ~8 m .. ~300 m ahead!)
     let targetSpeed = Math.min(93 * basePace, this.physicsCtx.speedCapMs ?? 96);
-    const horizDist = [10, 22, 42, 74, 118, 168, 225];
+    const gripScale = (r.state.tyreWear > 0.6 ? 0.84 : 1.0) * weatherPace * (Math.abs(r.state.lateralOffset) > halfW + 0.6 ? 0.66 : 1.0);
+    const aeroCoeff = (34.0 * gripScale) / (96.5 * 96.5);
+    const horizDist = [8, 18, 34, 58, 92, 134, 184, 240, 300];
     for (let h = 0; h < horizDist.length; h++) {
       const dm = horizDist[h];
       this.track.sampleAt(wrapT(r.state.t + dm / lenM), this.tmpSample);
       const absC = Math.abs(this.tmpSample.curv);
       if (absC < 0.0018) continue;
-      // True F1 lateral accel ceiling (lower downforce in slow hairpins!)
-      const estSpeedRatio = absC > 0.04 ? 0.15 : absC > 0.02 ? 0.35 : 0.55;
-      const approxG = (20.2 + 28.0 * estSpeedRatio * estSpeedRatio) * (r.state.tyreWear > 0.6 ? 0.84 : 1.0) * weatherPace;
-      const marginMult = absC > 0.06 ? 0.64 : absC > 0.04 ? 0.74 : (r.isPlayer ? 0.86 : 0.84);
-      const safeCornerMs = clamp(Math.sqrt(approxG / absC) * marginMult, 10, 93);
-      // Braking distance envelope (15.5 m/s^2 safe threshold braking + early turn-in buffer)
-      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 15.5 * Math.max(0, dm - 18));
+      // Exact analytical solution to v^2*|c| = (13.5 + 34.0*(v/96.5)^2)*gripScale
+      const denom = absC - aeroCoeff;
+      if (denom <= 0.0005) continue;
+      const marginMult = absC > 0.06 ? 0.80 : absC > 0.03 ? 0.84 : 0.86;
+      const safeCornerMs = clamp(Math.sqrt((13.5 * gripScale) / denom) * marginMult, 10, 93);
+      // Realistic F1 threshold braking deceleration envelope (20.5 m/s^2 allowing clean turn-in trail braking!)
+      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 20.5 * Math.max(0, dm - 16));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
     if (this.physicsCtx.speedCapMs !== undefined) {
@@ -547,12 +558,12 @@ export class RaceControl2026 {
       r.brain = 'RACE_AND_DEFEND';
     }
 
-    // Find closest car directly ahead in our lane + gentle racing-line lateral goal
+    // Smooth continuous lateral goal (no step jump crossing curv threshold!)
     let steerTargetLat = clamp(r.preferredLane, -(halfW - 1.8), halfW - 1.8);
-    // Subtle corner apex anticipation on racing line when alone
-    if (Math.abs(curvNow) > 0.004 && r.brain === 'RACE_AND_DEFEND') {
-      const apexSide = curvNow > 0 ? 1 : -1;
-      steerTargetLat = apexSide * Math.min(halfW - 2.2, 2.2);
+    if (r.brain === 'RACE_AND_DEFEND') {
+      const apexBlend = clamp(curvLook / 0.016, -1, 1);
+      steerTargetLat += apexBlend * Math.min(halfW - 2.3, 1.85);
+      steerTargetLat = clamp(steerTargetLat, -(halfW - 2.2), halfW - 2.2);
     }
 
     let closestAhead: GridRacer | null = null;
@@ -665,16 +676,17 @@ export class RaceControl2026 {
       targetSpeed = pit.optimalTurnInSpeedKmh ? pit.optimalTurnInSpeedKmh / 3.6 : 30;
     }
 
-    // Curvature-feedforward steering + smooth PD lateral/heading tracking (works seamlessly for BOTH AI & Autopilot!)
+    // Curvature-feedforward steering + critically damped heading/yaw tracking (zero high-speed oscillation!)
     const speedRatio = clamp(r.state.speedMs / 96.5, 0, 1);
-    const maxFrontAngle = 0.36 * (1 - 0.82 * Math.pow(speedRatio, 0.68));
-    const neededFrontAngle = Math.atan(curvNow * 3.4);
-    const ffNorm = clamp(neededFrontAngle / Math.max(0.04, maxFrontAngle), -0.95, 0.95);
-    const latErr = clamp((steerTargetLat - r.state.lateralOffset) * 0.095, -0.42, 0.42);
-    const pdCorrection = latErr - r.state.headingOffset * 1.45;
+    const maxFrontAngle = Math.max(0.06, 0.42 - 0.36 * Math.pow(speedRatio, 0.58));
+    const neededFrontAngle = Math.atan(curvLook * 3.4);
+    const ffNorm = clamp(neededFrontAngle / Math.max(0.04, maxFrontAngle), -0.96, 0.96);
+    const maxTargetHdg = 0.22 - 0.11 * speedRatio;
+    const targetHeading = clamp((steerTargetLat - r.state.lateralOffset) * (0.046 - 0.022 * speedRatio), -maxTargetHdg, maxTargetHdg);
+    const pdCorrection = (targetHeading - r.state.headingOffset) * (2.5 + 1.1 * speedRatio) - r.state.yawRate * 0.26;
     const desiredLinear = clamp(ffNorm + pdCorrection, -1, 1);
-    // Invert the 1.48 nonlinear steering shaping curve inside f1Physics so AI tracks smoothly
-    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.48);
+    // Invert the balanced nonlinear steering shaping curve inside f1Physics so AI tracks smoothly
+    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.32);
 
     // Smooth throttle / brake tracking
     if (r.state.speedMs > targetSpeed + 1.2) {

@@ -47,6 +47,7 @@ declare global {
 
 export interface GameEngineCallbacks {
   onPauseChange: (paused: boolean) => void;
+  onPointerLockChange?: (locked: boolean) => void;
   onSessionFinish: (data: {
     sessionMode: SessionLaunchConfig['sessionMode'];
     standings: Array<{ pos: number; code: string; name: string; team: string; bestLap: number | null; retired: boolean; isPlayer: boolean }>;
@@ -179,7 +180,6 @@ export class F1GameEngine {
     // 4. Rich Textured Track Scene (anisotropy up to 4)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.track = new TrackRuntime2026(opts.trackData, this.scene, maxAniso);
-    this.track.setRacingLineVisible(opts.config.racingLine !== false);
     this.scene.add(this.track.group);
 
     // 5. Engineer + Race Control + 22 Entries
@@ -243,6 +243,7 @@ export class F1GameEngine {
         onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
         onTogglePause: () => this.setPaused(!this.paused),
         onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
+        onPointerLockChange: (locked) => this.callbacks.onPointerLockChange?.(locked),
       },
       { mouseSteeringEnabled: opts.config.mouseSteering }
     );
@@ -291,10 +292,6 @@ export class F1GameEngine {
     this.raceCtrl.assistMode = mode;
   }
 
-  public setRacingLineVisible(visible: boolean): void {
-    this.track.setRacingLineVisible(visible);
-  }
-
   private applyPowerMode(mode: PowerMode): void {
     if (mode === 'SILENT') {
       this.targetFps = 45;
@@ -312,6 +309,7 @@ export class F1GameEngine {
   public setPaused(p: boolean): void {
     if (this.paused === p) return;
     this.paused = p;
+    this.inputCtrl.setPaused(p);
     this.callbacks.onPauseChange(p);
     if (p) {
       this.inputCtrl.clearHeld();

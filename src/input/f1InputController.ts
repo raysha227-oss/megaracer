@@ -25,6 +25,7 @@ export interface InputCallbacks {
   onResetCar?: () => void;
   onTogglePause?: () => void;
   onToggleAutopilot?: (enabled: boolean) => void;
+  onPointerLockChange?: (locked: boolean) => void;
 }
 
 export interface InputOptions {
@@ -46,8 +47,8 @@ export class F1InputController {
   private mouseLeftDown = false;
   private mouseRightDown = false;
   private mouseSteerTarget = 0;
-  private mouseActive = false;
-  private lastMouseMoveMs = 0;
+  private pointerLocked = false;
+  private mousePaused = false;
 
   private throttle = 0;
   private brake = 0;
@@ -85,6 +86,7 @@ export class F1InputController {
     window.addEventListener('mouseup', this.onMouseUp);
     if (this.mouseSteeringEnabled) {
       window.addEventListener('mousemove', this.onMouseMove);
+      document.addEventListener('pointerlockchange', this.onPointerLockChange);
     }
     this.targetEl.addEventListener('contextmenu', this.onContextMenu);
   }
@@ -97,9 +99,56 @@ export class F1InputController {
     window.removeEventListener('mouseup', this.onMouseUp);
     if (this.mouseSteeringEnabled) {
       window.removeEventListener('mousemove', this.onMouseMove);
+      document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+      this.exitPointerLock();
     }
     this.targetEl.removeEventListener('contextmenu', this.onContextMenu);
   }
+
+  public isMouseSteeringEnabled(): boolean {
+    return this.mouseSteeringEnabled;
+  }
+
+  public isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  public setPaused(p: boolean): void {
+    this.mousePaused = p;
+    if (p) this.exitPointerLock();
+  }
+
+  public requestPointerLock(): void {
+    if (!this.mouseSteeringEnabled || this.mousePaused) return;
+    if (document.pointerLockElement === this.targetEl) return;
+    try {
+      const p = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Ignore user-gesture or sandbox rejections
+    }
+  }
+
+  public exitPointerLock(): void {
+    if (document.pointerLockElement === this.targetEl) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private readonly onPointerLockChange = (): void => {
+    this.pointerLocked = document.pointerLockElement === this.targetEl;
+    if (!this.pointerLocked) {
+      // Stop stray inputs smoothly when user releases Pointer Lock via Esc
+      this.mouseSteerTarget = 0;
+      this.mouseLeftDown = false;
+      this.mouseRightDown = false;
+    }
+    this.callbacks.onPointerLockChange?.(this.pointerLocked);
+  };
 
   private readonly onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
@@ -115,6 +164,9 @@ export class F1InputController {
   private readonly onMouseDown = (e: MouseEvent): void => {
     const tgt = e.target as HTMLElement | null;
     if (tgt && tgt.closest('button, input, select, .f1-pause-overlay, .f1-results-overlay')) return;
+    if (this.mouseSteeringEnabled && !this.mousePaused && document.pointerLockElement !== this.targetEl) {
+      this.requestPointerLock();
+    }
     if (e.button === 0) this.mouseLeftDown = true;
     if (e.button === 2) {
       e.preventDefault();
@@ -128,23 +180,10 @@ export class F1InputController {
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.mouseSteeringEnabled) return;
-    this.mouseActive = true;
-    this.lastMouseMoveMs = performance.now();
-
+    if (!this.mouseSteeringEnabled || this.mousePaused) return;
     if (document.pointerLockElement === this.targetEl) {
-      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0022, -1, 1);
-    } else {
-      const rect = this.targetEl.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const rel = (e.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.44);
-      const absRel = Math.abs(rel);
-      if (absRel < 0.05) {
-        this.mouseSteerTarget = 0;
-      } else {
-        const norm = clamp((absRel - 0.05) / 0.95, 0, 1);
-        this.mouseSteerTarget = Math.sign(rel) * Math.pow(norm, 1.35);
-      }
+      // Smooth ±180° virtual steering wheel via relative delta; holds corner angle cleanly!
+      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0028, -1, 1);
     }
   };
 
@@ -229,7 +268,7 @@ export class F1InputController {
     this.lapInvalidatedByAutopilot = this.autopilotActive;
   }
 
-  public sample(dt: number, nowMs = performance.now()): DriverInput {
+  public sample(dt: number, _nowMs = performance.now()): DriverInput {
     const stepDt = Math.min(dt, 0.05);
 
     const kbThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
@@ -251,15 +290,18 @@ export class F1InputController {
     let targetSteer = 0;
     if (kbSteer !== 0) {
       targetSteer = kbSteer;
-    } else if (this.mouseSteeringEnabled && this.mouseActive) {
-      if (document.pointerLockElement === this.targetEl && nowMs - this.lastMouseMoveMs > 180) {
-        this.mouseSteerTarget *= Math.exp(-5.0 * stepDt);
-        if (Math.abs(this.mouseSteerTarget) < 0.008) this.mouseSteerTarget = 0;
+    } else if (this.mouseSteeringEnabled && this.pointerLocked) {
+      // Soft straight-line deadzone only (never snaps back mid-corner!)
+      if (Math.abs(this.mouseSteerTarget) < 0.045) {
+        this.mouseSteerTarget *= Math.exp(-3.0 * stepDt);
+        if (Math.abs(this.mouseSteerTarget) < 0.006) this.mouseSteerTarget = 0;
       }
       targetSteer = this.mouseSteerTarget;
     }
 
-    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 5.0 : 10.5;
+    const steerRate = kbSteer !== 0
+      ? (Math.abs(targetSteer) > Math.abs(this.steer) ? 4.6 : 6.2)
+      : (this.pointerLocked ? 14.0 : 6.2);
     this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 
