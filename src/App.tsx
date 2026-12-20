@@ -51,13 +51,15 @@ export function App() {
       unit: 'KM/H',
       haloMode: 'solid',
       powerMode: 'BALANCED',
+      assistMode: 'EASY',
+      racingLine: true,
       mouseSteering: false,
       engineerMuted: true,
     };
   });
 
   const [sessionNonce, setSessionNonce] = useState(0);
-  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'racingLine' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -72,6 +74,8 @@ export function App() {
         defaultUnit={lastPrefs?.unit}
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
+        defaultAssistMode={lastPrefs?.assistMode ?? 'EASY'}
+        defaultRacingLine={lastPrefs?.racingLine ?? true}
         defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
         defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
@@ -84,6 +88,8 @@ export function App() {
             unit: cfg.unit,
             haloMode: cfg.haloMode,
             powerMode: cfg.powerMode,
+            assistMode: cfg.assistMode,
+            racingLine: cfg.racingLine,
             mouseSteering: cfg.mouseSteering,
             engineerMuted: cfg.engineerMuted,
           });
@@ -155,6 +161,8 @@ const GameViewport: React.FC<{
   const [initialSnap, setInitialSnap] = useState<CalmHudSnapshot | null>(null);
   const [paused, setPaused] = useState(false);
   const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
+  const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(config.assistMode);
+  const [racingLine, setRacingLine] = useState<boolean>(config.racingLine);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -186,6 +194,14 @@ const GameViewport: React.FC<{
   const handlePowerMode = (pm: PowerMode) => {
     setPowerMode(pm);
     engineRef.current?.setPowerMode(pm);
+  };
+  const handleAssistMode = (am: 'EASY' | 'BALANCED' | 'SIM') => {
+    setAssistMode(am);
+    engineRef.current?.setAssistMode(am);
+  };
+  const handleRacingLine = (on: boolean) => {
+    setRacingLine(on);
+    engineRef.current?.setRacingLineVisible(on);
   };
 
   return (
@@ -240,21 +256,66 @@ const GameViewport: React.FC<{
               R{config.track.round} {config.track.name} · GPU rendering halted to keep fans quiet.
             </p>
 
-            <div style={{ marginBottom: 12 }}>
-              <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
-                POWER MODE
-              </span>
-              <div className="hub-segmented">
-                {(['SILENT', 'BALANCED', 'SHARP'] as const).map((pm) => (
-                  <button
-                    key={pm}
-                    type="button"
-                    className={powerMode === pm ? 'active' : ''}
-                    onClick={() => handlePowerMode(pm)}
-                  >
-                    {pm === 'SILENT' ? 'Silent 45' : pm === 'SHARP' ? 'Sharp' : 'Balanced 60'}
-                  </button>
-                ))}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  DRIVING ASSIST
+                </span>
+                <div className="hub-segmented">
+                  {([
+                    ['EASY', 'Easy'],
+                    ['BALANCED', 'Balanced'],
+                    ['SIM', 'Sim'],
+                  ] as const).map(([am, label]) => (
+                    <button
+                      key={am}
+                      type="button"
+                      className={assistMode === am ? 'active' : ''}
+                      onClick={() => handleAssistMode(am)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  RACING LINE
+                </span>
+                <div className="hub-segmented">
+                  {([
+                    [true, 'On'],
+                    [false, 'Off'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={racingLine === val ? 'active' : ''}
+                      onClick={() => handleRacingLine(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  POWER MODE
+                </span>
+                <div className="hub-segmented">
+                  {(['SILENT', 'BALANCED', 'SHARP'] as const).map((pm) => (
+                    <button
+                      key={pm}
+                      type="button"
+                      className={powerMode === pm ? 'active' : ''}
+                      onClick={() => handlePowerMode(pm)}
+                    >
+                      {pm === 'SILENT' ? 'Silent 45' : pm === 'SHARP' ? 'Sharp' : 'Balanced 60'}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

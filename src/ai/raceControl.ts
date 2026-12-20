@@ -1,4 +1,4 @@
-import type { RaceFlag, SectorStatus, SessionMode, WeatherState } from '../hud/hudTypes';
+import type { AssistMode, RaceFlag, SectorStatus, SessionMode, WeatherState } from '../hud/hudTypes';
 import type { CarState, DriverInput, TeamPerfTraits } from '../physics/types';
 import { createInitialCarState } from '../physics/types';
 import { stepCarPhysics, clamp, type TrackPhysicsContext } from '../physics/f1Physics';
@@ -89,6 +89,7 @@ export class RaceControl2026 {
 
   public readonly sessionMode: SessionMode;
   public readonly totalLaps: number;
+  public assistMode: AssistMode = 'EASY';
   private readonly track: TrackRuntime2026;
   private readonly engineer: RaceEngineer;
   private readonly weatherShiftLap: number;
@@ -108,11 +109,13 @@ export class RaceControl2026 {
     playerDriverId: string;
     qualifyingGrid?: QualifyingGridSlot[];
     engineer: RaceEngineer;
+    assistMode?: AssistMode;
   }) {
     this.sessionMode = opts.sessionMode;
     this.totalLaps = opts.totalLaps;
     this.track = opts.track;
     this.engineer = opts.engineer;
+    this.assistMode = opts.assistMode ?? 'EASY';
 
     // Seed organic weather based on circuit geography
     const id = opts.track.data.id;
@@ -316,9 +319,11 @@ export class RaceControl2026 {
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
 
       if (r.isPlayer && !autopilotActive) {
+        this.physicsCtx.assistMode = this.assistMode;
         stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
         if (autopilotInvalidated) r.state.lapInvalidated = true;
       } else {
+        this.physicsCtx.assistMode = 'SIM';
         this.computeAiInput(r, stepDt, nowMs);
         stepCarPhysics(r.state, this.aiInput, this.physicsCtx, stepDt);
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
@@ -510,7 +515,7 @@ export class RaceControl2026 {
 
     // Multi-horizon braking look-ahead (scans ~15 m .. ~260 m ahead!)
     let targetSpeed = Math.min(93 * basePace, this.physicsCtx.speedCapMs ?? 96);
-    const horizDist = [16, 38, 72, 115, 165, 225];
+    const horizDist = [10, 22, 42, 74, 118, 168, 225];
     for (let h = 0; h < horizDist.length; h++) {
       const dm = horizDist[h];
       this.track.sampleAt(wrapT(r.state.t + dm / lenM), this.tmpSample);
@@ -519,8 +524,8 @@ export class RaceControl2026 {
       // True F1 lateral accel ceiling (lower downforce in slow hairpins!)
       const estSpeedRatio = absC > 0.04 ? 0.15 : absC > 0.02 ? 0.35 : 0.55;
       const approxG = (20.2 + 28.0 * estSpeedRatio * estSpeedRatio) * (r.state.tyreWear > 0.6 ? 0.84 : 1.0) * weatherPace;
-      const marginMult = absC > 0.04 ? 0.74 : (r.isPlayer ? 0.86 : 0.84);
-      const safeCornerMs = clamp(Math.sqrt(approxG / absC) * marginMult, 11, 93);
+      const marginMult = absC > 0.06 ? 0.64 : absC > 0.04 ? 0.74 : (r.isPlayer ? 0.86 : 0.84);
+      const safeCornerMs = clamp(Math.sqrt(approxG / absC) * marginMult, 10, 93);
       // Braking distance envelope (15.5 m/s^2 safe threshold braking + early turn-in buffer)
       const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 15.5 * Math.max(0, dm - 18));
       targetSpeed = Math.min(targetSpeed, entryAllowance);

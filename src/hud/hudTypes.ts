@@ -3,6 +3,7 @@ import type { PitState } from '../physics/types';
 
 export type SessionMode = 'PRACTICE' | 'QUALIFYING' | 'RACE';
 export type PowerMode = 'SILENT' | 'BALANCED' | 'SHARP';
+export type AssistMode = 'EASY' | 'BALANCED' | 'SIM';
 export type RaceFlag =
   | 'NONE'
   | 'GREEN'

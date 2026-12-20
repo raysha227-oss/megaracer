@@ -259,7 +259,7 @@ export class F1InputController {
       targetSteer = this.mouseSteerTarget;
     }
 
-    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 5.6 : 7.8;
+    const steerRate = Math.abs(targetSteer) > Math.abs(this.steer) ? 5.0 : 10.5;
     this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 

@@ -214,6 +214,11 @@ export class TrackRuntime2026 {
   private readonly createdTex: THREE.Texture[] = [];
   public readonly isNightTrack: boolean;
   private readonly maxAniso: number;
+  private racingLineMesh: THREE.Mesh | null = null;
+
+  public setRacingLineVisible(visible: boolean): void {
+    if (this.racingLineMesh) this.racingLineMesh.visible = visible;
+  }
 
   constructor(data: TrackData2026, scene: THREE.Scene, maxAniso = 4) {
     this.data = data;
@@ -632,6 +637,9 @@ export class TrackRuntime2026 {
     this.freezeStatic(lineMesh);
     this.group.add(lineMesh);
 
+    // 3b. Dynamic 3D Racing & Braking Line (1 draw call: Green flat-out -> Amber lift -> Red brake!)
+    this.buildRacingLine(halfW, s);
+
     // 4. Painted White Starting Grid Boxes (20 staggered slots behind t=0!)
     this.buildStartingGridBoxes(s);
 
@@ -646,6 +654,81 @@ export class TrackRuntime2026 {
 
     // 8. Overhead Start/Finish Gantry w/ 5 Hanging Red Lights + Tunnel + Landmark
     this.buildStartGantryAndLandmarks(halfW, s);
+  }
+
+  private buildRacingLine(halfW: number, s: FrenetSample): void {
+    const segs = 720;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    const cGreen = new THREE.Color(0x22c55e);
+    const cAmber = new THREE.Color(0xf59e0b);
+    const cRed = new THREE.Color(0xef4444);
+    const tmpC = new THREE.Color();
+    const look = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
+
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      // Smooth local curvature across neighboring samples for silk-smooth apex curves
+      this.sampleAt(wrapT(t - 0.006), look);
+      const cPrev = look.curv;
+      this.sampleAt(wrapT(t + 0.006), look);
+      const cNext = look.curv;
+      this.sampleAt(t, s);
+      const smoothCurv = cPrev * 0.25 + s.curv * 0.5 + cNext * 0.25;
+      const apexShift = THREE.MathUtils.clamp(smoothCurv * 110, -halfW * 0.40, halfW * 0.40);
+      const bankSin = Math.sin(s.bankRad);
+      const lw = 0.50;
+
+      // Scan upcoming braking demand (14..150m ahead) with smooth green -> amber -> red blend
+      let maxBrakeUrgency = 0;
+      for (const distM of [14, 34, 62, 96, 138]) {
+        this.sampleAt(wrapT(t + distM / this.lengthMeters), look);
+        const absC = Math.abs(look.curv);
+        if (absC < 0.0038) continue;
+        const safeSpeed = Math.min(93, Math.sqrt(26 / absC));
+        const urgency = distM < 90 ? (82 - safeSpeed) / 48 : (62 - safeSpeed) / 60;
+        if (urgency > maxBrakeUrgency) maxBrakeUrgency = urgency;
+      }
+
+      const u = THREE.MathUtils.clamp(maxBrakeUrgency, 0, 1);
+      if (u < 0.45) {
+        tmpC.copy(cGreen).lerp(cAmber, THREE.MathUtils.clamp((u - 0.14) / 0.31, 0, 1));
+      } else {
+        tmpC.copy(cAmber).lerp(cRed, THREE.MathUtils.clamp((u - 0.45) / 0.30, 0, 1));
+      }
+
+      const cx = s.px + s.rx * apexShift;
+      const cz = s.pz + s.rz * apexShift;
+      const cy = s.py + bankSin * apexShift + 0.044;
+      pos.push(
+        cx - s.rx * lw, cy - bankSin * lw, cz - s.rz * lw,
+        cx + s.rx * lw, cy + bankSin * lw, cz + s.rz * lw
+      );
+      col.push(tmpC.r, tmpC.g, tmpC.b, tmpC.r, tmpC.g, tmpC.b);
+      if (i < segs) {
+        const b = i * 2;
+        idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+
+    const geo = this.trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    const mat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const mesh = new THREE.Mesh(geo, mat);
+    this.freezeStatic(mesh);
+    this.racingLineMesh = mesh;
+    this.group.add(mesh);
   }
 
   private buildStartingGridBoxes(s: FrenetSample): void {

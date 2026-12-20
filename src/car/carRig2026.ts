@@ -600,16 +600,16 @@ export class CarRig2026 {
     }
 
     // --- 2. SCULPTED LOFTED NOSE, TUB, AIRBOX & ENGINE COVER ---
-    // (a) Nose cone from rounded duckbill tip (-2.42) up to cockpit bulkhead (-0.76)
+    // (a) Sleek low razor-tapered 2026 F1 needle nose (-2.44 -> -0.76)
     const noseGeo = this.trackGeo(
       createLoftedZ(
         [
-          { z: -2.42, cy: 0.22, halfW: 0.06, halfH: 0.035, flatBottom: 0.4, squareness: 2.0 },
-          { z: -2.26, cy: 0.25, halfW: 0.11, halfH: 0.070, flatBottom: 0.5, squareness: 2.2 },
-          { z: -1.96, cy: 0.32, halfW: 0.145, halfH: 0.130, flatBottom: 0.6, squareness: 2.4 },
-          { z: -1.68, cy: 0.36, halfW: 0.185, halfH: 0.205, flatBottom: 0.7, squareness: 2.6 },
-          { z: -1.25, cy: 0.37, halfW: 0.225, halfH: 0.230, flatBottom: 0.75, squareness: 2.8 },
-          { z: -0.76, cy: 0.36, halfW: 0.255, halfH: 0.250, flatBottom: 0.85, squareness: 3.0 },
+          { z: -2.44, cy: 0.19, halfW: 0.048, halfH: 0.026, flatBottom: 0.65, squareness: 2.6 },
+          { z: -2.26, cy: 0.22, halfW: 0.090, halfH: 0.052, flatBottom: 0.72, squareness: 2.8 },
+          { z: -1.96, cy: 0.29, halfW: 0.125, halfH: 0.098, flatBottom: 0.78, squareness: 3.1 },
+          { z: -1.66, cy: 0.34, halfW: 0.165, halfH: 0.155, flatBottom: 0.85, squareness: 3.4 },
+          { z: -1.24, cy: 0.36, halfW: 0.205, halfH: 0.195, flatBottom: 0.90, squareness: 3.6 },
+          { z: -0.76, cy: 0.36, halfW: 0.240, halfH: 0.220, flatBottom: 0.92, squareness: 3.8 },
         ],
         18
       )
@@ -689,17 +689,17 @@ export class CarRig2026 {
       this.root.add(flank, innerPad);
     }
 
-    // (c) Roll-hoop airbox scoop & coke-bottle engine cover (starts cleanly behind helmet)
+    // (c) Sleek contoured roll-hoop airbox & razor-tapered coke-bottle engine cover
     const coverGeo = this.trackGeo(
       createLoftedZ(
         [
-          { z: +0.14, cy: 0.56, halfW: 0.245, halfH: 0.30, flatBottom: 0.85, squareness: 2.6 },
-          { z: +0.28, cy: 0.60, halfW: 0.230, halfH: 0.36, flatBottom: 0.85, squareness: 2.3 },
-          { z: +0.62, cy: 0.50, halfW: 0.215, halfH: 0.31, flatBottom: 0.80, squareness: 2.1 },
-          { z: +1.05, cy: 0.40, halfW: 0.175, halfH: 0.24, flatBottom: 0.70, squareness: 2.0 },
-          { z: +1.48, cy: 0.34, halfW: 0.125, halfH: 0.19, flatBottom: 0.55, squareness: 2.0 },
-          { z: +1.76, cy: 0.32, halfW: 0.095, halfH: 0.14, flatBottom: 0.35, squareness: 2.0 },
-          { z: +2.04, cy: 0.31, halfW: 0.068, halfH: 0.09, flatBottom: 0.15, squareness: 2.0 },
+          { z: +0.14, cy: 0.54, halfW: 0.220, halfH: 0.285, flatBottom: 0.90, squareness: 3.2 },
+          { z: +0.28, cy: 0.58, halfW: 0.205, halfH: 0.335, flatBottom: 0.90, squareness: 2.8 },
+          { z: +0.64, cy: 0.48, halfW: 0.180, halfH: 0.275, flatBottom: 0.85, squareness: 2.6 },
+          { z: +1.08, cy: 0.38, halfW: 0.140, halfH: 0.205, flatBottom: 0.75, squareness: 2.4 },
+          { z: +1.48, cy: 0.32, halfW: 0.098, halfH: 0.160, flatBottom: 0.65, squareness: 2.2 },
+          { z: +1.76, cy: 0.30, halfW: 0.075, halfH: 0.120, flatBottom: 0.45, squareness: 2.2 },
+          { z: +2.04, cy: 0.29, halfW: 0.056, halfH: 0.078, flatBottom: 0.25, squareness: 2.0 },
         ],
         18
       )
@@ -713,39 +713,39 @@ export class CarRig2026 {
       this.trackGeo(new THREE.CircleGeometry(0.095, 3)),
       intakeVoidMat
     );
-    airboxScoop.position.set(0, 0.86, +0.135);
+    airboxScoop.position.set(0, 0.85, +0.135);
     airboxScoop.rotation.set(0, Math.PI, Math.PI / 2); // Points flat tip down toward -Y
     airboxScoop.name = 'airboxIntake';
     this.root.add(airboxScoop);
 
     // TV-Pod camera housing ("T-Cam") sitting on top of the roll hoop
     const tCamStalk = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.032, 0.085, 0.10)), secondaryMat);
-    tCamStalk.position.set(0, 0.99, +0.28);
-    const tCamBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.026, 0.09)), accentMat);
-    tCamBar.position.set(0, 1.035, +0.28);
+    tCamStalk.position.set(0, 0.96, +0.28);
+    const tCamBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.30, 0.024, 0.085)), accentMat);
+    tCamBar.position.set(0, 1.005, +0.28);
     tCamBar.name = 'tCamPod';
     this.tCamPodGroup.add(tCamStalk, tCamBar);
     this.root.add(this.tCamPodGroup);
 
     // Thin vertical Shark Fin spine running down the engine cover
     const finShape = new THREE.Shape();
-    finShape.moveTo(-0.34, 0.93);
-    finShape.lineTo(-1.05, 0.77);
-    finShape.lineTo(-1.68, 0.56);
-    finShape.lineTo(-1.72, 0.42);
-    finShape.lineTo(-0.34, 0.74);
+    finShape.moveTo(-0.34, 0.90);
+    finShape.lineTo(-1.05, 0.74);
+    finShape.lineTo(-1.68, 0.52);
+    finShape.lineTo(-1.72, 0.40);
+    finShape.lineTo(-0.34, 0.70);
     finShape.closePath();
-    const finGeo = this.trackGeo(new THREE.ExtrudeGeometry(finShape, { depth: 0.014, bevelEnabled: false }));
-    finGeo.translate(0, 0, -0.007);
+    const finGeo = this.trackGeo(new THREE.ExtrudeGeometry(finShape, { depth: 0.012, bevelEnabled: false }));
+    finGeo.translate(0, 0, -0.006);
     finGeo.rotateY(Math.PI / 2);
     const sharkFin = new THREE.Mesh(finGeo, secondaryMat);
     sharkFin.name = 'sharkFin';
     this.root.add(sharkFin);
 
     // Tiny nose pitot antenna (sharp motion cue in T-Cam / Cockpit)
-    this.trackStrut(new THREE.Vector3(0, 0.56, -1.62), new THREE.Vector3(0, 0.65, -1.62), 0.005, carbonMat, 'pitotAntenna');
+    this.trackStrut(new THREE.Vector3(0, 0.50, -1.62), new THREE.Vector3(0, 0.60, -1.62), 0.004, carbonMat, 'pitotAntenna');
 
-    // --- 3. FLOOR, UNDERSLUNG SIDEPODS (COKE-BOTTLE UNDERCUT) & WAKE BOARDS ---
+    // --- 3. FLOOR, FLAT-DECK DOWNWASH SIDEPODS & WAKE BOARDS ---
     const floorShape = new THREE.Shape();
     floorShape.moveTo(-0.72, 0.70);
     floorShape.lineTo(+0.72, 0.70);
@@ -756,22 +756,22 @@ export class CarRig2026 {
     floorShape.lineTo(-0.49, -1.30);
     floorShape.lineTo(-0.72, -1.05);
     floorShape.closePath();
-    const floorGeo = this.trackGeo(new THREE.ExtrudeGeometry(floorShape, { depth: 0.04, bevelEnabled: false }));
+    const floorGeo = this.trackGeo(new THREE.ExtrudeGeometry(floorShape, { depth: 0.036, bevelEnabled: false }));
     floorGeo.rotateX(-Math.PI / 2);
     floorGeo.translate(0, 0.06, 0);
     this.root.add(Object.assign(new THREE.Mesh(floorGeo, carbonMat), { name: 'floorPlank' }));
 
-    // Lofted curved sidepods with undercut bottom & sweeping coke-bottle taper
+    // Flat-deck downwash 2026 sidepods (sleek squared-top undercut, NO puffy sausages!)
     for (const s of [-1, 1]) {
       const podGeo = this.trackGeo(
         createLoftedZ(
           [
-            { z: -0.78, cx: s * 0.42, cy: 0.42, halfW: 0.22, halfH: 0.145, flatBottom: 0.3, squareness: 2.5 },
-            { z: -0.45, cx: s * 0.44, cy: 0.38, halfW: 0.22, halfH: 0.185, flatBottom: 0.4, squareness: 2.4 },
-            { z: +0.05, cx: s * 0.41, cy: 0.33, halfW: 0.20, halfH: 0.195, flatBottom: 0.4, squareness: 2.3 },
-            { z: +0.58, cx: s * 0.31, cy: 0.28, halfW: 0.15, halfH: 0.155, flatBottom: 0.35, squareness: 2.2 },
-            { z: +1.05, cx: s * 0.21, cy: 0.26, halfW: 0.10, halfH: 0.105, flatBottom: 0.2, squareness: 2.0 },
-            { z: +1.28, cx: s * 0.16, cy: 0.27, halfW: 0.06, halfH: 0.070, flatBottom: 0.1, squareness: 2.0 },
+            { z: -0.78, cx: s * 0.44, cy: 0.41, halfW: 0.24, halfH: 0.115, flatBottom: 0.65, squareness: 3.8 },
+            { z: -0.45, cx: s * 0.46, cy: 0.36, halfW: 0.25, halfH: 0.125, flatBottom: 0.75, squareness: 3.8 },
+            { z: +0.05, cx: s * 0.42, cy: 0.30, halfW: 0.22, halfH: 0.125, flatBottom: 0.80, squareness: 3.6 },
+            { z: +0.58, cx: s * 0.32, cy: 0.23, halfW: 0.16, halfH: 0.100, flatBottom: 0.70, squareness: 3.2 },
+            { z: +1.05, cx: s * 0.20, cy: 0.20, halfW: 0.095, halfH: 0.072, flatBottom: 0.55, squareness: 2.8 },
+            { z: +1.28, cx: s * 0.14, cy: 0.20, halfW: 0.055, halfH: 0.048, flatBottom: 0.40, squareness: 2.5 },
           ],
           16
         )
@@ -931,43 +931,50 @@ export class CarRig2026 {
       this.root.add(st);
     }
 
-    // --- 6. HALO (3 smooth TubeGeometry curves, slim tapered center pillar) ---
-    const leftHaloCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.26, 0.68, +0.16),
-      new THREE.Vector3(-0.33, 0.87, -0.18),
-      new THREE.Vector3(0.0, 0.89, -0.56),
+    // --- 6. SMOOTH ROUNDED U-SHAPED 2026 F1 HALO (NO pointy coat-hanger peak!) ---
+    const haloHoopCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.26, 0.67, +0.16),
+      new THREE.Vector3(-0.34, 0.85, -0.10),
+      new THREE.Vector3(-0.27, 0.87, -0.44),
+      new THREE.Vector3(0.0, 0.865, -0.57),
+      new THREE.Vector3(+0.27, 0.87, -0.44),
+      new THREE.Vector3(+0.34, 0.85, -0.10),
+      new THREE.Vector3(+0.26, 0.67, +0.16),
     ]);
-    const rightHaloCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(+0.26, 0.68, +0.16),
-      new THREE.Vector3(+0.33, 0.87, -0.18),
-      new THREE.Vector3(0.0, 0.89, -0.56),
-    ]);
-    const pillarCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.0, 0.89, -0.56),
-      new THREE.Vector3(0.0, 0.76, -0.68),
-      new THREE.Vector3(0.0, 0.61, -0.78),
-    ]);
+    const haloArch = new THREE.Mesh(
+      this.trackGeo(new THREE.TubeGeometry(haloHoopCurve, 32, 0.0155, 8, false)),
+      carbonMat
+    );
+    haloArch.name = 'haloRoundedHoop';
+    this.root.add(haloArch);
 
+    // Subtle colored aero fairing trim cap curving cleanly along front arch
+    const trimCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.18, 0.878, -0.50),
+      new THREE.Vector3(0.0, 0.875, -0.575),
+      new THREE.Vector3(+0.18, 0.878, -0.50),
+    ]);
     this.root.add(
       Object.assign(
-        new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(leftHaloCurve, 14, 0.014, 8, false)), secondaryMat),
-        { name: 'haloLeftHoop' }
-      ),
-      Object.assign(
-        new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(rightHaloCurve, 14, 0.014, 8, false)), secondaryMat),
-        { name: 'haloRightHoop' }
+        new THREE.Mesh(this.trackGeo(new THREE.TubeGeometry(trimCurve, 12, 0.011, 6, false)), secondaryMat),
+        { name: 'haloTrim' }
       )
     );
 
+    const pillarCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.0, 0.865, -0.57),
+      new THREE.Vector3(0.0, 0.72, -0.68),
+      new THREE.Vector3(0.0, 0.56, -0.78),
+    ]);
     this.haloPillarMesh = new THREE.Mesh(
       this.trackGeo(new THREE.TubeGeometry(pillarCurve, 10, 0.012, 8, false)),
       this.haloPillarMat
     );
-    this.haloPillarMesh.scale.x = 0.68; // ~0.027 m slim profile
+    this.haloPillarMesh.scale.x = 0.62;
     this.haloPillarMesh.name = 'haloCenterPillar';
     this.root.add(this.haloPillarMesh);
 
-    // --- 7. SCULPTED WING MIRRORS WITH LIVE REFLECTIVE GLASS (clearly inside Cockpit & T-Cam FOV!) ---
+    // --- 7. SCULPTED TEARDROP AERO WING MIRRORS WITH LIVE REFLECTIVE GLASS ---
     this.mirrorCanvasL = document.createElement('canvas');
     this.mirrorCanvasL.width = 64;
     this.mirrorCanvasL.height = 32;
@@ -988,29 +995,32 @@ export class CarRig2026 {
     this.mirrorTexR.minFilter = THREE.LinearFilter;
     this.mirrorTexR.magFilter = THREE.LinearFilter;
 
-    const mirrorShellGeo = this.trackGeo(new THREE.BoxGeometry(0.165, 0.068, 0.075));
-    const mirrorBezelGeo = this.trackGeo(new THREE.BoxGeometry(0.156, 0.058, 0.012));
-    const mirrorGlassGeo = this.trackGeo(new THREE.PlaneGeometry(0.142, 0.048));
+    const mirrorPodGeo = this.trackGeo(new THREE.CapsuleGeometry(0.032, 0.115, 6, 12));
+    mirrorPodGeo.rotateZ(Math.PI / 2);
+    mirrorPodGeo.scale(1.0, 0.92, 1.18);
+    const mirrorBezelGeo = this.trackGeo(new THREE.BoxGeometry(0.146, 0.050, 0.012));
+    const mirrorGlassGeo = this.trackGeo(new THREE.PlaneGeometry(0.134, 0.042));
     for (const s of [-1, 1]) {
       const mGroup = new THREE.Group();
-      mGroup.position.set(s * 0.40, 0.655, -0.65);
-      mGroup.rotation.y = s * -0.26; // Angled smoothly back toward driver eye!
+      mGroup.position.set(s * 0.40, 0.648, -0.65);
+      mGroup.rotation.y = s * -0.26;
       mGroup.name = `wingMirror_${s < 0 ? 'L' : 'R'}`;
 
-      const shell = new THREE.Mesh(mirrorShellGeo, secondaryMat);
+      const shell = new THREE.Mesh(mirrorPodGeo, secondaryMat);
+      shell.position.z = -0.008;
       const bezel = new THREE.Mesh(mirrorBezelGeo, carbonMat);
-      bezel.position.z = 0.036;
+      bezel.position.z = 0.022;
       const glassMat = this.trackMat(
         new THREE.MeshBasicMaterial({ map: s < 0 ? this.mirrorTexL : this.mirrorTexR })
       );
       const glass = new THREE.Mesh(mirrorGlassGeo, glassMat);
-      glass.position.z = 0.043; // Faces +Z (directly back toward Cockpit & T-Cam!)
+      glass.position.z = 0.029;
       mGroup.add(shell, bezel, glass);
       this.root.add(mGroup);
 
-      // Twin slender F1 aero mirror stalks anchored into cockpit shoulder + sidepod leading edge
-      this.trackStrut(new THREE.Vector3(s * 0.255, 0.56, -0.62), new THREE.Vector3(s * 0.36, 0.635, -0.65), 0.007, carbonMat, 'mirrorStalkInner');
-      this.trackStrut(new THREE.Vector3(s * 0.42, 0.54, -0.70), new THREE.Vector3(s * 0.43, 0.625, -0.65), 0.006, carbonMat, 'mirrorStalkOuter');
+      // Twin slender F1 aero mirror vanes
+      this.trackStrut(new THREE.Vector3(s * 0.245, 0.55, -0.62), new THREE.Vector3(s * 0.36, 0.628, -0.65), 0.006, carbonMat, 'mirrorStalkInner');
+      this.trackStrut(new THREE.Vector3(s * 0.42, 0.52, -0.70), new THREE.Vector3(s * 0.43, 0.618, -0.65), 0.005, carbonMat, 'mirrorStalkOuter');
     }
     this.updateWingMirrors([], 0, '#3d85c6', '#edf4fb', false);
 

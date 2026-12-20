@@ -179,6 +179,7 @@ export class F1GameEngine {
     // 4. Rich Textured Track Scene (anisotropy up to 4)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.track = new TrackRuntime2026(opts.trackData, this.scene, maxAniso);
+    this.track.setRacingLineVisible(opts.config.racingLine !== false);
     this.scene.add(this.track.group);
 
     // 5. Engineer + Race Control + 22 Entries
@@ -193,6 +194,7 @@ export class F1GameEngine {
       playerDriverId: opts.config.driver.id,
       qualifyingGrid: opts.qualifyingGrid,
       engineer: this.engineer,
+      assistMode: opts.config.assistMode ?? 'EASY',
     });
 
     const baseLapEstimate = opts.trackData.lengthKm * 17.5;
@@ -283,6 +285,14 @@ export class F1GameEngine {
     this.powerMode = mode;
     this.applyPowerMode(mode);
     this.publishCalmSnapshot(performance.now());
+  }
+
+  public setAssistMode(mode: 'EASY' | 'BALANCED' | 'SIM'): void {
+    this.raceCtrl.assistMode = mode;
+  }
+
+  public setRacingLineVisible(visible: boolean): void {
+    this.track.setRacingLineVisible(visible);
   }
 
   private applyPowerMode(mode: PowerMode): void {

@@ -25,6 +25,7 @@ export interface TrackPhysicsContext {
   speedCapMs?: number;     // optional SC/VSC speed limiter cap
   getSurfaceAt: (t: number, lateralOffset: number) => CarState['surface'];
   roadCurvature?: number;   // signed curvature (+ right, - left) in rad/m
+  assistMode?: 'EASY' | 'BALANCED' | 'SIM';
   rewardPitBonusSec?: number; // earned from engineer targets
 }
 
@@ -125,13 +126,19 @@ export function stepCarPhysics(
     car.lateralOffset += (mergeTarget - car.lateralOffset) * Math.min(1, 2.2 * stepDt);
   }
 
-  const wingPenalty = 1.0 - car.frontWingDamage * 0.24;
-  const puncturePenalty = car.puncture ? 0.52 : 1.0;
-  // Realistic 2026 F1 aero downforce progression (~2.3G slow -> ~3.4G mid -> ~5.1G high speed)
-  const aeroDownforce = 1.0 + 1.55 * speedRatio * speedRatio;
-  const tyreGrip = car.compoundGrip * (1.0 - 0.34 * car.tyreWear) * weatherMatch;
-  const availableGrip = surf.grip * tyreGrip * track.weatherGripMult * aeroDownforce * cornerTrait * wingPenalty * puncturePenalty;
-  const maxLatAccel = availableGrip * 21.5; // m/s^2 peak lateral tyre acceleration
+  const assist = track.assistMode ?? 'SIM';
+  const gripAssist = assist === 'EASY' ? 1.48 : assist === 'BALANCED' ? 1.20 : 1.04;
+  const curvCoupling = assist === 'EASY' ? 0.36 : assist === 'BALANCED' ? 0.68 : 1.0;
+  const spinAssist = assist === 'EASY' ? 0.12 : assist === 'BALANCED' ? 0.42 : 0.85;
+  const steerPow = assist === 'EASY' ? 1.15 : assist === 'BALANCED' ? 1.28 : 1.42;
+
+  const wingPenalty = 1.0 - car.frontWingDamage * (assist === 'EASY' ? 0.12 : 0.22);
+  const puncturePenalty = car.puncture ? 0.54 : 1.0;
+  // Realistic 2026 F1 high-downforce slicks (planted & on rails at speed!)
+  const aeroDownforce = 1.0 + 1.65 * speedRatio * speedRatio;
+  const tyreGrip = car.compoundGrip * (1.0 - 0.30 * car.tyreWear) * weatherMatch;
+  const availableGrip = surf.grip * tyreGrip * track.weatherGripMult * aeroDownforce * cornerTrait * wingPenalty * puncturePenalty * gripAssist;
+  const maxLatAccel = availableGrip * 22.5; // m/s^2 peak lateral tyre acceleration
 
   // 2. 2026 Power Unit: MGU-K Harvest, ERS Mode & Manual Override / Push
   let ersPowerBoost = 0;
@@ -161,17 +168,17 @@ export function stepCarPhysics(
   const overheatCut = car.overheatLevel > 0.85 ? 0.86 : 1.0;
 
   // 3. Longitudinal Acceleration, Braking & Gravel Quadratic Drag
-  const tcAssist = car.tcAbsLevel === 'HIGH' ? 1.12 : car.tcAbsLevel === 'LOW' ? 1.03 : 0.94;
+  const tcAssist = car.tcAbsLevel === 'HIGH' ? 1.15 : car.tcAbsLevel === 'LOW' ? 1.05 : 0.96;
   const effectiveStraightCap = MAX_SPEED_MS * (0.94 + (car.teamPerf.straightLine - 0.90) * 0.58) * (1 + track.slipstreamBonus * 0.65 + (car.overtakeActive ? 0.05 : 0));
   const finalMaxMs = Math.min(
     track.speedCapMs ?? 120,
     car.puncture ? 48 : effectiveStraightCap * overheatCut
   );
 
-  // Authentic F1 launch + aero-limited acceleration (slightly gentler below 40 km/h for clean launches)
+  // Authentic F1 launch + aero-limited acceleration
   const baseAccel = (19.6 * (1 - 0.44 * speedRatio) * (0.92 + (car.teamPerf.straightLine - 0.9) * 0.6) + ersPowerBoost * 4.4) * overheatCut;
   const brakeBiasScale = 1.0 - Math.abs(car.brakeBiasPct - 56) * 0.012;
-  const brakeDecel = 22.0 * Math.min(2.4, availableGrip) * brakeBiasScale * (car.tcAbsLevel === 'HIGH' ? 1.06 : 1.0);
+  const brakeDecel = 23.0 * Math.min(2.5, availableGrip) * brakeBiasScale * (car.tcAbsLevel === 'HIGH' ? 1.08 : 1.0);
   const aeroDrag = 0.00044 * (1 - track.slipstreamBonus) * car.speedMs * car.speedMs;
 
   // Gravel / Grass / Sand quadratic drag (bogs car down instead of ice-skating)
@@ -181,9 +188,9 @@ export function stepCarPhysics(
   const accel = input.throttle * baseAccel * bogPenalty - input.brake * brakeDecel - aeroDrag - surfaceDrag;
   car.speedMs = clamp(car.speedMs + accel * stepDt, 0, finalMaxMs);
 
-  // 4. Natural Speed-Sensitive F1 Bicycle Steering + Curvature Coupling (NO snap-back!)
+  // 4. Natural Speed-Sensitive F1 Bicycle Steering + High-Grip Planted Turn-In
   const steerWithPull = clamp(input.steer + car.steeringPull * 0.07, -1, 1);
-  const shapedSteer = Math.sign(steerWithPull) * Math.pow(Math.abs(steerWithPull), 1.48);
+  const shapedSteer = Math.sign(steerWithPull) * Math.pow(Math.abs(steerWithPull), steerPow);
   const surfaceSteerAuth = car.surface === 'gravel' ? 0.52 : car.surface === 'sand' ? 0.56 : 1.0;
   // Progressive steering lock: handles Monaco hairpin (0.36 rad) while staying surgical at 347 km/h (~0.065 rad)
   const maxFrontAngle = 0.36 * (1 - 0.82 * Math.pow(speedRatio, 0.68)) * surfaceSteerAuth;
@@ -192,15 +199,15 @@ export function stepCarPhysics(
 
   // Cockpit steering wheel strictly -180..+180 deg with smooth rack inertia
   const targetWheelDeg = clamp(input.steer * 180, -180, 180);
-  car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 12 * stepDt);
+  car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 13 * stepDt);
 
   const roadCurv = track.roadCurvature ?? 0;
   const absSpeed = Math.max(0.1, car.speedMs);
 
   if (car.speedMs < 0.8) {
     car.yawRate = 0;
-    car.slipAngle *= Math.exp(-10 * stepDt);
-    car.lateralVel *= Math.exp(-10 * stepDt);
+    car.slipAngle *= Math.exp(-12 * stepDt);
+    car.lateralVel *= Math.exp(-14 * stepDt);
     car.cornerLoad *= Math.exp(-10 * stepDt);
   } else {
     // Kinematic bicycle yaw rate capped smoothly by real F1 tyre lateral grip
@@ -212,33 +219,45 @@ export function stepCarPhysics(
     // Corner load ratio (0..1)
     car.cornerLoad = clamp(Math.max(desiredLatAccel, car.speedMs * Math.abs(car.yawRate)) / Math.max(10, maxLatAccel), 0, 1);
 
-    // First-order tyre lateral build-up (smooth inertia, zero instantaneous teleportation!)
-    const tyreResp = car.surface === 'asphalt' || car.surface === 'kerb' ? 8.8 : 4.2;
+    // Crisp F1 front-end bite (planted on asphalt, softer on gravel/grass!)
+    const tyreResp = car.surface === 'asphalt' || car.surface === 'kerb'
+      ? (assist === 'EASY' ? 13.5 : assist === 'BALANCED' ? 11.5 : 10.2)
+      : 4.5;
     car.yawRate += (targetYawRate - car.yawRate) * (1 - Math.exp(-tyreResp * stepDt));
 
-    // Cornering-only slip & subtle rear step-out under high load + throttle/braking
-    const isCornering = Math.abs(frontWheelAngle) > 0.015 || Math.abs(car.yawRate) > 0.06;
-    if (isCornering && desiredLatAccel > maxLatAccel * tcAssist * 0.92) {
-      const spinScale = car.tcAbsLevel === 'HIGH' ? 0.20 : car.tcAbsLevel === 'LOW' ? 0.52 : 0.95;
-      const excessRatio = (desiredLatAccel - maxLatAccel * tcAssist * 0.92) / Math.max(12, maxLatAccel);
+    // Only slip when genuinely overdriving past slick grip limit (never soap-slippy!)
+    const isDryAsphalt = (car.surface === 'asphalt' || car.surface === 'painted') && track.weather === 'DRY';
+    const slipDamp = isDryAsphalt ? 16.0 : 9.0;
+    const isCornering = Math.abs(frontWheelAngle) > 0.018 || Math.abs(car.yawRate) > 0.08;
+    if (isCornering && desiredLatAccel > maxLatAccel * tcAssist * (isDryAsphalt ? 1.0 : 0.90)) {
+      const spinScale = (car.tcAbsLevel === 'HIGH' ? 0.16 : car.tcAbsLevel === 'LOW' ? 0.42 : 0.85) * spinAssist;
+      const excessRatio = (desiredLatAccel - maxLatAccel * tcAssist * 0.96) / Math.max(14, maxLatAccel);
       const slideDir = Math.sign(frontWheelAngle || car.yawRate);
-      const pedalFactor = 0.5 + 0.5 * input.throttle + 0.35 * input.brake;
-      car.slipAngle = clamp(car.slipAngle + slideDir * excessRatio * pedalFactor * (1 + surf.spinRisk) * spinScale * 0.55 * stepDt, -0.34, 0.34);
-      car.lateralVel = clamp(car.lateralVel + slideDir * excessRatio * 3.6 * spinScale * stepDt, -6.5, 6.5);
+      const pedalFactor = 0.4 + 0.6 * input.throttle + 0.3 * input.brake;
+      car.slipAngle = clamp(car.slipAngle + slideDir * excessRatio * pedalFactor * (1 + surf.spinRisk) * spinScale * 0.35 * stepDt, -0.22, 0.22);
+      car.lateralVel = clamp(car.lateralVel + slideDir * excessRatio * 1.9 * spinScale * stepDt, -3.5, 3.5);
     } else {
-      car.slipAngle *= Math.exp(-7.5 * stepDt);
-      car.lateralVel *= Math.exp(-9.0 * stepDt);
+      car.slipAngle *= Math.exp(-slipDamp * stepDt);
+      car.lateralVel *= Math.exp(-(slipDamp + 2) * stepDt);
     }
 
-    // Apply true Frenet relative heading rate: car yaw minus road turning rate!
-    // (+curv = right turn, so straight car heading drifts left relative to curving road)
+    // Apply Frenet relative heading rate scaled by AssistMode (SIM = 1.0 raw Newtonian!)
     const vForward = car.speedMs * Math.cos(car.headingOffset);
-    const curveYaw = roadCurv * vForward;
+    const curveYaw = roadCurv * vForward * curvCoupling;
     car.headingOffset = clamp(car.headingOffset + (car.yawRate - curveYaw) * stepDt, -0.78, 0.78);
 
-    // True directional stability on straights: damp yawRate/oscillation without forcing headingOffset back to centerline
-    if (Math.abs(steerWithPull) < 0.03 && Math.abs(roadCurv) < 0.0018) {
-      car.yawRate *= Math.exp(-10.5 * stepDt);
+    // Release stabilization: EASY gently settles straight so keyboard driving never crab-walks; SIM is raw!
+    if (Math.abs(steerWithPull) < 0.04) {
+      const isStraight = Math.abs(roadCurv) < 0.0022;
+      if (isStraight) {
+        car.yawRate *= Math.exp(-10.5 * stepDt);
+        if (assist === 'EASY') car.headingOffset *= Math.exp(-3.6 * stepDt);
+        else if (assist === 'BALANCED') car.headingOffset *= Math.exp(-1.4 * stepDt);
+      } else if (assist === 'EASY') {
+        car.headingOffset *= Math.exp(-1.5 * stepDt);
+      } else if (assist === 'BALANCED') {
+        car.headingOffset *= Math.exp(-0.35 * stepDt);
+      }
     }
   }
 
@@ -289,12 +308,13 @@ export function stepCarPhysics(
     car.yawRate *= 0.2;
     // Align heading smoothly along barrier if nosing into it
     if (car.headingOffset * wallSide > 0) car.headingOffset *= 0.28;
-    car.speedMs *= impactSpeed > 14 ? 0.68 : impactSpeed > 6 ? 0.84 : 0.94;
-    if (impactSpeed > 7) {
-      const dmgAdd = clamp((impactSpeed - 6) * 0.022, 0, 0.45);
+    const hardScrub = assist === 'EASY' ? 0.88 : impactSpeed > 14 ? 0.68 : 0.84;
+    car.speedMs *= impactSpeed > 6 ? hardScrub : 0.95;
+    if (impactSpeed > (assist === 'EASY' ? 12 : 7)) {
+      const dmgAdd = clamp((impactSpeed - 6) * (assist === 'EASY' ? 0.011 : 0.022), 0, 0.45);
       car.frontWingDamage = Math.min(1, car.frontWingDamage + dmgAdd);
-      car.steeringPull = clamp(car.steeringPull - wallSide * dmgAdd * 0.65, -1, 1);
-      if (impactSpeed > 28) car.puncture = true;
+      car.steeringPull = clamp(car.steeringPull - wallSide * dmgAdd * (assist === 'EASY' ? 0.25 : 0.65), -1, 1);
+      if (impactSpeed > 28 && assist !== 'EASY') car.puncture = true;
     }
   }
 

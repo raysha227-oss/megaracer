@@ -45,6 +45,8 @@ export interface SessionLaunchConfig {
   unit: 'KM/H' | 'MPH';
   haloMode: HaloMode;
   powerMode: PowerMode;
+  assistMode: 'EASY' | 'BALANCED' | 'SIM';
+  racingLine: boolean;
   mouseSteering: boolean;
   engineerMuted: boolean;
 }
@@ -59,6 +61,8 @@ export interface SessionHubProps {
   defaultUnit?: 'KM/H' | 'MPH';
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
+  defaultAssistMode?: 'EASY' | 'BALANCED' | 'SIM';
+  defaultRacingLine?: boolean;
   defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
@@ -115,6 +119,8 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultUnit = 'KM/H',
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
+  defaultAssistMode = 'EASY',
+  defaultRacingLine = true,
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
@@ -137,6 +143,8 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   const [unit, setUnit] = useState<'KM/H' | 'MPH'>(defaultUnit);
   const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
+  const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(defaultAssistMode);
+  const [racingLine, setRacingLine] = useState<boolean>(defaultRacingLine);
   const [mouseSteering, setMouseSteering] = useState<boolean>(defaultMouseSteering);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
 
@@ -191,6 +199,8 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       unit,
       haloMode,
       powerMode,
+      assistMode,
+      racingLine,
       mouseSteering,
       engineerMuted,
     });
@@ -208,6 +218,39 @@ export const SessionHub: React.FC<SessionHubProps> = ({
         </div>
 
         <div className="hub-prefs">
+          <div className="hub-segmented" role="group" aria-label="Driving assist">
+            {([
+              ['EASY', 'Assist: Easy'],
+              ['BALANCED', 'Balanced'],
+              ['SIM', 'Sim'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className={assistMode === val ? 'active' : ''}
+                onClick={() => setAssistMode(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="hub-segmented" role="group" aria-label="Dynamic racing line">
+            {([
+              [true, 'Line: On'],
+              [false, 'Off'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={label}
+                type="button"
+                className={racingLine === val ? 'active' : ''}
+                onClick={() => setRacingLine(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="hub-segmented" role="group" aria-label="Power mode">
             {POWER_MODES.map((pm) => (
               <button
