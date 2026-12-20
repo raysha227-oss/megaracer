@@ -327,6 +327,9 @@ export class AiCarBatch2026 {
   private readonly dummy = new THREE.Object3D();
   private readonly wheelDummy = new THREE.Object3D();
   private readonly tmpColor = new THREE.Color();
+  private readonly chassisMat = new THREE.Matrix4();
+  private readonly wheelLocalMat = new THREE.Matrix4();
+  private readonly finalMat = new THREE.Matrix4();
 
   private readonly wheelOffsets: ReadonlyArray<readonly [number, number, number, number, number]> = [
     [-0.80, 0.36, -1.70, 0.27, 1],
@@ -488,10 +491,10 @@ export class AiCarBatch2026 {
     const carbonGeo = mergeSimpleGeometries(carbonGeos);
 
     // Smooth rounded toroidal 18-inch F1 tyres (unit width scaled per axle)
-    const wheelGeo = makeRoundedUnitTyreGeo(0.36, 16);
+    const wheelGeo = makeRoundedUnitTyreGeo(0.36, 22);
 
     // Crisp thin Pirelli compound sidewall ring (NOT thick 4 cm neon donuts!)
-    const ringGeo = new THREE.RingGeometry(0.256, 0.276, 18);
+    const ringGeo = new THREE.RingGeometry(0.256, 0.276, 24);
     ringGeo.rotateY(Math.PI / 2);
 
     const shadowGeo = new THREE.PlaneGeometry(2.35, 5.15);
@@ -601,53 +604,53 @@ export class AiCarBatch2026 {
     this.dummy.rotation.set(pose.pitch, pose.yaw, pose.roll, 'YXZ');
     this.dummy.scale.set(1, 1, 1);
     this.dummy.updateMatrix();
-    this.bodyMesh.setMatrixAt(index, this.dummy.matrix);
-    this.secondaryMesh.setMatrixAt(index, this.dummy.matrix);
-    this.carbonMesh.setMatrixAt(index, this.dummy.matrix);
+    this.chassisMat.copy(this.dummy.matrix);
+    this.bodyMesh.setMatrixAt(index, this.chassisMat);
+    this.secondaryMesh.setMatrixAt(index, this.chassisMat);
+    this.carbonMesh.setMatrixAt(index, this.chassisMat);
 
-    this.wheelDummy.position.set(pose.x, pose.y + 0.025, pose.z);
-    this.wheelDummy.rotation.set(0, pose.yaw, 0);
+    // Grounded contact shadow in full chassis plane (follows hills & banking!)
+    this.wheelDummy.position.set(0, 0.025, 0);
+    this.wheelDummy.rotation.set(0, 0, 0);
     this.wheelDummy.scale.set(1, 1, 1);
     this.wheelDummy.updateMatrix();
-    this.shadowMesh.setMatrixAt(index, this.wheelDummy.matrix);
+    this.finalMat.multiplyMatrices(this.chassisMat, this.wheelDummy.matrix);
+    this.shadowMesh.setMatrixAt(index, this.finalMat);
 
-    const cosY = Math.cos(pose.yaw);
-    const sinY = Math.sin(pose.yaw);
-    this.wheelDummy.position.set(pose.x + sinY * 2.04, pose.y + 0.34, pose.z + cosY * 2.04);
-    this.wheelDummy.rotation.set(0, pose.yaw, 0);
+    // Rear ERS status beacon locked to rear crash structure
+    this.wheelDummy.position.set(0, 0.34, 2.04);
+    this.wheelDummy.rotation.set(0, 0, 0);
     this.wheelDummy.scale.set(1, 1, 1);
     this.wheelDummy.updateMatrix();
-    this.ersMesh.setMatrixAt(index, this.wheelDummy.matrix);
+    this.finalMat.multiplyMatrices(this.chassisMat, this.wheelDummy.matrix);
+    this.ersMesh.setMatrixAt(index, this.finalMat);
     this.tmpColor.setHex(pose.ersColorHex);
     this.ersMesh.setColorAt(index, this.tmpColor);
 
+    // All 4 wheels + Pirelli sidewall rings rigidly anchored to tilted/banked suspension axles!
     this.tmpColor.setHex(pose.compoundColorHex);
     for (let w = 0; w < 4; w++) {
       const wo = this.wheelOffsets[w];
       const lx = wo[0];
       const ly = wo[1];
       const lz = wo[2];
-      const wx = pose.x + lx * cosY + lz * sinY;
-      const wz = pose.z - lx * sinY + lz * cosY;
-      const wy = pose.y + ly;
-      const wYaw = pose.yaw + (wo[4] === 1 ? pose.steerAngle : 0);
+      const localSteer = wo[4] === 1 ? pose.steerAngle : 0;
 
-      this.wheelDummy.position.set(wx, wy, wz);
-      this.wheelDummy.rotation.set(pose.wheelSpin, wYaw, 0, 'YXZ');
+      this.wheelDummy.position.set(lx, ly, lz);
+      this.wheelDummy.rotation.set(pose.wheelSpin, localSteer, 0, 'YXZ');
       this.wheelDummy.scale.set(wo[3], 1, 1);
       this.wheelDummy.updateMatrix();
-      this.wheelMesh.setMatrixAt(index * 4 + w, this.wheelDummy.matrix);
+      this.finalMat.multiplyMatrices(this.chassisMat, this.wheelDummy.matrix);
+      this.wheelMesh.setMatrixAt(index * 4 + w, this.finalMat);
 
-      // Outer sidewall compound ring flush just outside tyre face
       const sideSign = lx < 0 ? -1 : 1;
       const rOff = (wo[3] * 0.5 + 0.008) * sideSign;
-      const rx = pose.x + (lx + rOff) * cosY + lz * sinY;
-      const rz = pose.z - (lx + rOff) * sinY + lz * cosY;
-      this.wheelDummy.position.set(rx, wy, rz);
-      this.wheelDummy.rotation.set(0, wYaw, 0, 'YXZ');
+      this.wheelDummy.position.set(lx + rOff, ly, lz);
+      this.wheelDummy.rotation.set(0, localSteer, 0, 'YXZ');
       this.wheelDummy.scale.set(1, 1, 1);
       this.wheelDummy.updateMatrix();
-      this.ringMesh.setMatrixAt(index * 4 + w, this.wheelDummy.matrix);
+      this.finalMat.multiplyMatrices(this.chassisMat, this.wheelDummy.matrix);
+      this.ringMesh.setMatrixAt(index * 4 + w, this.finalMat);
       this.ringMesh.setColorAt(index * 4 + w, this.tmpColor);
     }
   }

@@ -216,8 +216,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
         {/* TOP CENTER: Narrow 2D Rear Mirror + Start Lights Pod + Crisp Actionable Flag Badge */}
         <div className="f1-hud-top-center">
-          <div className="f1-rear-mirror-wrap" aria-label="Rear proximity mirror">
-            <canvas ref={rearCanvasRef} width={132} height={42} />
+          <div className="f1-rear-mirror-wrap" aria-label="Proximity radar">
+            <canvas ref={rearCanvasRef} width={148} height={64} />
           </div>
 
           {snap.startLightsState.phase !== 'HIDDEN' && (
@@ -234,9 +234,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                 })}
               </span>
               <span className="f1-start-text">
-                {snap.startLightsState.phase === 'GO'
-                  ? 'GREEN — GO!'
-                  : `${snap.startLightsState.redLit} RED LIGHT${snap.startLightsState.redLit === 1 ? '' : 'S'}`}
+                {snap.startLightsState.launchText
+                  ? snap.startLightsState.launchText
+                  : snap.startLightsState.phase === 'GO'
+                    ? 'GREEN — GO!'
+                    : `${snap.startLightsState.redLit} RED LIGHT${snap.startLightsState.redLit === 1 ? '' : 'S'}`}
               </span>
             </div>
           )}

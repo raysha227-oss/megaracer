@@ -61,6 +61,7 @@ export class F1InputController {
   private tcLevelIndex = 1; // LOW
   private autopilotActive = false;
   private lapInvalidatedByAutopilot = false;
+  private lastCamCycleMs = 0;
 
   // Scratch output (zero per-frame allocations)
   private readonly outInput: DriverInput = {
@@ -234,9 +235,14 @@ export class F1InputController {
       case 'Escape':
         this.callbacks.onTogglePause?.();
         break;
-      case 'KeyC':
-        this.callbacks.onCycleCamera?.();
+      case 'KeyC': {
+        const now = performance.now();
+        if (now - this.lastCamCycleMs > 120) {
+          this.lastCamCycleMs = now;
+          this.callbacks.onCycleCamera?.();
+        }
         break;
+      }
       case 'KeyH':
         this.callbacks.onCycleHalo?.();
         break;

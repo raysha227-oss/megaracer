@@ -8,8 +8,8 @@
       "chassis": "F1 W17",
       "powerUnit": "Mercedes",
       "livery": {
-        "primary": "#e5e9ef",
-        "secondary": "#00d2be",
+        "primary": "#C8D0DA",
+        "secondary": "#00D2BE",
         "accent": "#111827"
       },
       "performance": {
@@ -60,9 +60,9 @@
       "chassis": "SF-26",
       "powerUnit": "Ferrari",
       "livery": {
-        "primary": "#dc0000",
-        "secondary": "#ffffff",
-        "accent": "#facc15"
+        "primary": "#DC0000",
+        "secondary": "#FFFFFF",
+        "accent": "#FACC15"
       },
       "performance": {
         "highSpeedCorner": 1,
@@ -112,8 +112,8 @@
       "chassis": "RB22",
       "powerUnit": "Red Bull Ford",
       "livery": {
-        "primary": "#1E3A8A",
-        "secondary": "#EF4444",
+        "primary": "#0F296B",
+        "secondary": "#DC2626",
         "accent": "#FACC15"
       },
       "performance": {
@@ -165,7 +165,7 @@
       "powerUnit": "Mercedes",
       "livery": {
         "primary": "#FF8000",
-        "secondary": "#1F2937",
+        "secondary": "#14181F",
         "accent": "#38BDF8"
       },
       "performance": {
@@ -216,8 +216,8 @@
       "chassis": "VCARB 03",
       "powerUnit": "Red Bull Ford",
       "livery": {
-        "primary": "#2563EB",
-        "secondary": "#FFFFFF",
+        "primary": "#F4F7FB",
+        "secondary": "#1D4ED8",
         "accent": "#EF4444"
       },
       "performance": {
@@ -268,8 +268,8 @@
       "chassis": "A526",
       "powerUnit": "Mercedes",
       "livery": {
-        "primary": "#0284c7",
-        "secondary": "#ec4899",
+        "primary": "#0093E9",
+        "secondary": "#F472B6",
         "accent": "#111827"
       },
       "performance": {
@@ -372,9 +372,9 @@
       "chassis": "R26",
       "powerUnit": "Audi",
       "livery": {
-        "primary": "#9CA3AF",
-        "secondary": "#DC2626",
-        "accent": "#111827"
+        "primary": "#A6AEB8",
+        "secondary": "#E11D2E",
+        "accent": "#141619"
       },
       "performance": {
         "highSpeedCorner": 0.94,
@@ -424,7 +424,7 @@
       "chassis": "FW48",
       "powerUnit": "Mercedes",
       "livery": {
-        "primary": "#1D4ED8",
+        "primary": "#1868DB",
         "secondary": "#0F172A",
         "accent": "#38BDF8"
       },
@@ -528,9 +528,9 @@
       "chassis": "MAC-26",
       "powerUnit": "Ferrari",
       "livery": {
-        "primary": "#18181B",
-        "secondary": "#EAB308",
-        "accent": "#F8FAFC"
+        "primary": "#F4F6F9",
+        "secondary": "#111827",
+        "accent": "#D4AF37"
       },
       "performance": {
         "highSpeedCorner": 0.89,

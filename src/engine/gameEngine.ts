@@ -546,7 +546,7 @@ export class F1GameEngine {
     }
 
     const lightsHud = this.raceCtrl.getStartLightsHud();
-    const lightsKey = `${lightsHud.phase}:${lightsHud.redLit}`;
+    const lightsKey = `${lightsHud.phase}:${lightsHud.redLit}:${lightsHud.launchText ?? ''}`;
     if (lightsKey !== this.prevStartLightsKey || nowMs - this.lastCalmMs >= 500) {
       this.prevStartLightsKey = lightsKey;
       this.lastCalmMs = nowMs;
@@ -643,7 +643,7 @@ export class F1GameEngine {
       const r = this.raceCtrl.racers[i];
       if (r.isPlayer || r.state.retired || r.state.pitState !== 'ON_TRACK') continue;
       const dLong = deltaT(p.t, r.state.t) * this.track.lengthMeters;
-      if (dLong < -80 || dLong >= -1) continue;
+      if (dLong < -48 || dLong > 14) continue;
       const b = this.mirrorBlips[count++];
       b.relDistM = dLong;
       b.relLatM = r.state.lateralOffset - p.lateralOffset;

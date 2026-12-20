@@ -71,8 +71,12 @@ export class RaceControl2026 {
   public weather: WeatherState = 'DRY';
   public weatherProgress = 0; // 0..1 smooth transition driver
   public lightsTimerSec = 0;
+  public lightsOutAtSec = 3.25;
   public lightsLit = 0;
   public greenLightTimerSec = 0;
+  public jumpStartPenalty = false;
+  public playerReactionSec: number | null = null;
+  public launchBannerTimerSec = 0;
   public raceStarted = false;
   public raceFinished = false;
   public scActive = false;
@@ -228,11 +232,15 @@ export class RaceControl2026 {
       this.racers.push(r);
     }
 
-    // Put Race into clean 5-red-light start sequence; Practice/Quali go green immediately
+    // Put Race into clean 5-red-light start sequence with randomized F1 hold; Practice/Quali go green immediately
     if (opts.sessionMode === 'RACE') {
       this.raceStarted = false;
       this.lightsTimerSec = 0;
+      this.lightsOutAtSec = 2.65 + Math.random() * 1.45;
       this.lightsLit = 0;
+      this.jumpStartPenalty = false;
+      this.playerReactionSec = null;
+      this.launchBannerTimerSec = 0;
       this.flag = 'NONE';
     } else {
       this.raceStarted = true;
@@ -248,22 +256,32 @@ export class RaceControl2026 {
   public step(playerInput: DriverInput, autopilotActive: boolean, autopilotInvalidated: boolean, dt: number, nowMs: number): void {
     const stepDt = Math.min(dt, 0.05);
 
-    // 1. 5-red-light -> GREEN GO! Race Start Procedure
+    // 1. 5-red-light -> Random Hold -> GREEN GO! Race Start Procedure + Jump-Start Penalty
     if (this.sessionMode === 'RACE') {
       this.lightsTimerSec += stepDt;
     }
     if (!this.raceStarted) {
-      if (this.lightsTimerSec < 2.5) {
-        this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 0.45) + 1);
-      } else if (this.lightsTimerSec >= 3.15) {
+      this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 0.45) + 1);
+      // Detect early jump-start if player accelerates during the final hold window before lights out
+      if (!autopilotActive && !this.jumpStartPenalty && this.lightsLit >= 4 && playerInput.throttle > 0.45) {
+        this.jumpStartPenalty = true;
+        this.player.state.timePenaltySec += 5;
+        this.launchBannerTimerSec = 4.2;
+      }
+      if (this.lightsTimerSec >= this.lightsOutAtSec) {
         this.lightsLit = 0;
         this.raceStarted = true;
-        this.greenLightTimerSec = 1.65;
+        this.greenLightTimerSec = 2.8;
         this.flag = 'GREEN';
       }
       this.track.updateStartLights(this.lightsLit, this.raceStarted);
       return;
     }
+    if (this.sessionMode === 'RACE' && !autopilotActive && this.playerReactionSec === null && playerInput.throttle > 0.20) {
+      this.playerReactionSec = Math.max(0.05, this.lightsTimerSec - this.lightsOutAtSec);
+      this.launchBannerTimerSec = 4.0;
+    }
+    if (this.launchBannerTimerSec > 0) this.launchBannerTimerSec = Math.max(0, this.launchBannerTimerSec - stepDt);
     if (this.greenLightTimerSec > 0) {
       this.greenLightTimerSec = Math.max(0, this.greenLightTimerSec - stepDt);
       this.track.updateStartLights(0, this.greenLightTimerSec > 0);
@@ -321,7 +339,7 @@ export class RaceControl2026 {
       this.physicsCtx.maxBarrierOffset =
         tid === 'monaco'
           ? this.track.widthMeters * 0.5 + 1.05
-          : tid === 'baku' || tid === 'singapore' || tid === 'lasvegas'
+          : tid === 'baku' || tid === 'singapore' || tid === 'lasvegas' || tid === 'miami'
             ? this.track.widthMeters * 0.5 + 1.45
             : undefined;
 
@@ -505,7 +523,7 @@ export class RaceControl2026 {
     inp.deploy = false;
     inp.togglePit = false;
 
-    if (this.lightsTimerSec < 3.15 + r.startReactionSec && this.sessionMode === 'RACE' && !r.isPlayer) {
+    if (this.lightsTimerSec < this.lightsOutAtSec + r.startReactionSec && this.sessionMode === 'RACE' && !r.isPlayer) {
       inp.throttle = 0;
       return;
     }
@@ -797,11 +815,25 @@ export class RaceControl2026 {
     }));
   }
 
-  public getStartLightsHud(): { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number } {
-    if (this.sessionMode !== 'RACE') return { phase: 'HIDDEN', redLit: 0 };
-    if (!this.raceStarted) return { phase: 'COUNTDOWN', redLit: this.lightsLit };
-    if (this.greenLightTimerSec > 0) return { phase: 'GO', redLit: 0 };
-    return { phase: 'HIDDEN', redLit: 0 };
+  public getStartLightsHud(): { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null } {
+    if (this.sessionMode !== 'RACE') return { phase: 'HIDDEN', redLit: 0, launchText: null };
+    if (!this.raceStarted) {
+      return {
+        phase: 'COUNTDOWN',
+        redLit: this.lightsLit,
+        launchText: this.jumpStartPenalty ? 'FALSE START — +5s PENALTY' : null,
+      };
+    }
+    if (this.greenLightTimerSec > 0 || this.launchBannerTimerSec > 0) {
+      let launchText: string | null = null;
+      if (this.jumpStartPenalty) launchText = 'FALSE START — +5s PENALTY';
+      else if (this.playerReactionSec !== null) {
+        const s = this.playerReactionSec.toFixed(3);
+        launchText = this.playerReactionSec < 0.28 ? `GREAT LAUNCH · ${s}s` : `REACTION · ${s}s`;
+      }
+      return { phase: 'GO', redLit: 0, launchText };
+    }
+    return { phase: 'HIDDEN', redLit: 0, launchText: null };
   }
 
   public getTrackData(): TrackData2026 {

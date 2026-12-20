@@ -69,7 +69,22 @@ export function stepCarPhysics(
   track: TrackPhysicsContext,
   dt: number
 ): boolean {
-  const stepDt = Math.min(dt, 0.05);
+  const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+  const substeps = clampedDt > 0.022 ? Math.ceil(clampedDt / 0.0167) : 1;
+  const subDt = clampedDt / substeps;
+  let inPit = false;
+  for (let s = 0; s < substeps; s++) {
+    inPit = stepCarPhysicsSingle(car, input, track, subDt) || inPit;
+  }
+  return inPit;
+}
+
+function stepCarPhysicsSingle(
+  car: CarState,
+  input: DriverInput,
+  track: TrackPhysicsContext,
+  stepDt: number
+): boolean {
   if (car.ghostTimerSec > 0) car.ghostTimerSec = Math.max(0, car.ghostTimerSec - stepDt);
 
   if (car.retired) {
