@@ -306,13 +306,28 @@ function createLiveryTexture(primary: string, secondary: string): THREE.CanvasTe
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = primary;
   ctx.fillRect(0, 0, 256, 256);
-  // Crisp longitudinal racing stripe (no plaid cross-hatch on mirrors!)
+
+  // Subtle baked clearcoat sheen gradient (gives sculpted metallic depth at zero shader cost!)
+  const sheen = ctx.createLinearGradient(0, 0, 256, 0);
+  sheen.addColorStop(0.0, 'rgba(15, 23, 42, 0.14)');
+  sheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.10)');
+  sheen.addColorStop(0.50, 'rgba(255, 255, 255, 0.16)');
+  sheen.addColorStop(0.72, 'rgba(255, 255, 255, 0.08)');
+  sheen.addColorStop(1.0, 'rgba(15, 23, 42, 0.14)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Crisp motorsport center racing stripe + twin razor pinstripes
   ctx.fillStyle = secondary;
   ctx.fillRect(114, 0, 28, 256);
-  // Very subtle panel seam hairlines
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+  ctx.fillRect(105, 0, 4, 256);
+  ctx.fillRect(147, 0, 4, 256);
+
+  // Subtle body panel seam & fastener dots
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
   ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(0, 128); ctx.lineTo(256, 128); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 96); ctx.lineTo(256, 96); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 178); ctx.lineTo(256, 178); ctx.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -456,37 +471,37 @@ export class CarRig2026 {
     this.carbonTex = createCarbonTexture();
     this.liveryTex = createLiveryTexture(livery.primary, livery.secondary);
 
-    // Tuned Phong materials give glossy paint & matte carbon contrast at low GPU cost
+    // Crisp clearcoat gloss on the single player car only (world + 21 AI cars stay lightweight Lambert!)
     const bodyMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ map: this.liveryTex, color: 0xffffff })
+      new THREE.MeshPhongMaterial({ map: this.liveryTex, color: 0xffffff, specular: 0x5c6978, shininess: 48 })
     );
     const accentMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: livery.accent })
+      new THREE.MeshPhongMaterial({ color: livery.accent, specular: 0x475569, shininess: 42 })
     );
     const secondaryMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: livery.secondary })
+      new THREE.MeshPhongMaterial({ color: livery.secondary, specular: 0x526070, shininess: 46 })
     );
     const carbonMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ map: this.carbonTex, color: 0x9ca3af })
+      new THREE.MeshLambertMaterial({ map: this.carbonTex, color: 0xa4acb8 })
     );
     const rubberMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x17191d })
+      new THREE.MeshPhongMaterial({ color: 0x16181c, specular: 0x262a33, shininess: 14 })
     );
     const rimMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x475569 })
+      new THREE.MeshPhongMaterial({ color: 0x475569, specular: 0x94a3b8, shininess: 60 })
     );
     const nutMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0xe5e7eb })
+      new THREE.MeshPhongMaterial({ color: 0xe5e7eb, specular: 0xffffff, shininess: 85 })
     );
     const intakeVoidMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x090b0f }));
     const exhaustMat = this.trackMat(
       new THREE.MeshLambertMaterial({ color: 0x52525b })
     );
     const helmetMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: livery.helmetColor ?? '#f59e0b' })
+      new THREE.MeshPhongMaterial({ color: livery.helmetColor ?? '#f59e0b', specular: 0x94a3b8, shininess: 68 })
     );
     const visorMat = this.trackMat(
-      new THREE.MeshLambertMaterial({ color: 0x0f172a })
+      new THREE.MeshPhongMaterial({ color: 0x0f172a, specular: 0x38bdf8, shininess: 90 })
     );
     this.haloPillarMat = this.trackMat(
       new THREE.MeshLambertMaterial({ color: livery.secondary })

@@ -196,18 +196,18 @@ export class TrackRuntime2026 {
   public readonly group = new THREE.Group();
   public readonly startLightMats: THREE.MeshBasicMaterial[] = [];
 
-  private readonly lutCount = 720;
-  private readonly px = new Float32Array(720);
-  private readonly py = new Float32Array(720);
-  private readonly pz = new Float32Array(720);
-  private readonly tx = new Float32Array(720);
-  private readonly ty = new Float32Array(720);
-  private readonly tz = new Float32Array(720);
-  private readonly rx = new Float32Array(720);
-  private readonly ry = new Float32Array(720);
-  private readonly rz = new Float32Array(720);
-  private readonly bankRad = new Float32Array(720);
-  private readonly curv = new Float32Array(720);
+  private readonly lutCount = 960;
+  private readonly px = new Float32Array(960);
+  private readonly py = new Float32Array(960);
+  private readonly pz = new Float32Array(960);
+  private readonly tx = new Float32Array(960);
+  private readonly ty = new Float32Array(960);
+  private readonly tz = new Float32Array(960);
+  private readonly rx = new Float32Array(960);
+  private readonly ry = new Float32Array(960);
+  private readonly rz = new Float32Array(960);
+  private readonly bankRad = new Float32Array(960);
+  private readonly curv = new Float32Array(960);
 
   private readonly createdGeos: THREE.BufferGeometry[] = [];
   private readonly createdMats: THREE.Material[] = [];
@@ -226,7 +226,8 @@ export class TrackRuntime2026 {
       data.id === 'lusail';
 
     const pts = data.spine.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-    const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.45);
+    // Centripetal Catmull-Rom prevents cusp/overshoot/pinching on tight F1 hairpins!
+    const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
     const curveLen = curve.getLength();
     this.lengthMeters = Math.max(data.lengthKm * 1000, curveLen * 0.9);
 
@@ -434,7 +435,7 @@ export class TrackRuntime2026 {
     const midHex = this.isNightTrack ? '#162238' : this.data.id === 'abudhabi' ? '#7aa4d6' : '#b7d7f4';
     const horHex = this.isNightTrack ? '#24344d' : this.data.id === 'abudhabi' ? '#f6d2a4' : '#edf4fb';
     const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, !this.isNightTrack));
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(1850, 20, 12));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(2500, 20, 12));
     const skyMesh = new THREE.Mesh(
       skyGeo,
       this.trackMat(new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }))
@@ -444,7 +445,7 @@ export class TrackRuntime2026 {
 
     const fogColor = new THREE.Color(horHex);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00095 : 0.00062);
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00088 : 0.00052);
 
     // 2. Mowed Grass Ground Plane (#476b3d w/ subtle mowing stripes, safely BELOW minSpineY!)
     const groundTex = this.trackTex(
@@ -454,12 +455,12 @@ export class TrackRuntime2026 {
           ? createGrassTexture('#cbb793', '#d6c4a0', this.maxAniso)
           : createGrassTexture('#476b3d', '#507745', this.maxAniso)
     );
-    groundTex.repeat.set(90, 90);
+    groundTex.repeat.set(110, 110);
     let minSpineY = 0;
     for (let i = 0; i < this.data.spine.length; i++) {
       if (this.data.spine[i].y < minSpineY) minSpineY = this.data.spine[i].y;
     }
-    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(5200, 5200, 1, 1));
+    const groundGeo = this.trackGeo(new THREE.PlaneGeometry(6200, 6200, 1, 1));
     groundGeo.rotateX(-Math.PI / 2);
     const ground = new THREE.Mesh(
       groundGeo,
@@ -472,7 +473,7 @@ export class TrackRuntime2026 {
     // 3. Daylight Mid-Dark Grey Asphalt (#525863) w/ rubbered line, aggregate grain & banked white edges
     const asphaltTex = this.trackTex(createAsphaltTexture(this.isNightTrack ? '#3f454e' : '#525863', this.maxAniso));
     const halfW = this.widthMeters * 0.5;
-    const sampleCount = 360;
+    const sampleCount = 480;
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const skirtFloorY = minSpineY - 8.0;
@@ -1015,8 +1016,8 @@ export class TrackRuntime2026 {
       return baseOff;
     };
 
-    // Build smooth 360-segment continuous CURVED banked barrier ribbons + catchfence (ZERO straight chunks!)
-    const ribbonSteps = 360;
+    // Build smooth 480-segment continuous CURVED banked barrier ribbons + catchfence (ZERO straight chunks!)
+    const ribbonSteps = 480;
     const rawOffsetsL = new Float32Array(ribbonSteps + 1);
     const rawOffsetsR = new Float32Array(ribbonSteps + 1);
     for (let i = 0; i <= ribbonSteps; i++) {
@@ -1425,33 +1426,55 @@ export class TrackRuntime2026 {
     this.freezeStatic(gantry);
     this.group.add(gantry);
 
-    // Distant Rolling Hills Horizon Ring (eliminates stark flat horizon dropoff!)
-    const hillSegs = 48;
-    const hillPos: number[] = [];
-    const hillIdx: number[] = [];
-    const hillRadius = 1520;
-    for (let i = 0; i <= hillSegs; i++) {
-      const ang = (i / hillSegs) * Math.PI * 2;
-      const hx = Math.cos(ang) * hillRadius;
-      const hz = Math.sin(ang) * hillRadius;
-      const peak = Math.max(14, 46 + Math.sin(ang * 5) * 26 + Math.cos(ang * 11) * 16 + Math.sin(ang * 3) * 18);
-      hillPos.push(hx, -20, hz, hx, peak, hz);
-      if (i < hillSegs) {
-        const b = i * 2;
-        hillIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-      }
+    // Double-Layer Atmospheric Rolling Hills / Mountain Horizon Rings (safely outside circuit bounds!)
+    let maxTrackR = 450;
+    for (let i = 0; i < this.data.spine.length; i++) {
+      const sp = this.data.spine[i];
+      const r = Math.hypot(sp.x, sp.z);
+      if (r > maxTrackR) maxTrackR = r;
     }
-    const hillGeo = this.trackGeo(new THREE.BufferGeometry());
-    hillGeo.setAttribute('position', new THREE.Float32BufferAttribute(hillPos, 3));
-    hillGeo.setIndex(hillIdx);
-    hillGeo.computeVertexNormals();
-    const hillColor = this.isNightTrack ? 0x1a2638 : this.data.region === 'MIDDLE_EAST' ? 0xc2ab85 : 0x709080;
-    const hillsMesh = new THREE.Mesh(
-      hillGeo,
-      this.trackMat(new THREE.MeshBasicMaterial({ color: hillColor, side: THREE.DoubleSide }))
-    );
-    this.freezeStatic(hillsMesh);
-    this.group.add(hillsMesh);
+    const addHillRing = (radius: number, basePeak: number, ampA: number, ampB: number, colorHex: number, phase: number, opacity = 1): void => {
+      const hillSegs = 72;
+      const hillPos: number[] = [];
+      const hillIdx: number[] = [];
+      for (let i = 0; i <= hillSegs; i++) {
+        const ang = (i / hillSegs) * Math.PI * 2;
+        const hx = Math.cos(ang) * radius;
+        const hz = Math.sin(ang) * radius;
+        const peak = Math.max(
+          10,
+          basePeak + Math.sin(ang * 5 + phase) * ampA + Math.cos(ang * 11 - phase * 0.7) * ampB + Math.sin(ang * 3 + phase * 1.4) * (ampA * 0.6)
+        );
+        hillPos.push(hx, -28, hz, hx, peak, hz);
+        if (i < hillSegs) {
+          const b = i * 2;
+          hillIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+      const hillGeo = this.trackGeo(new THREE.BufferGeometry());
+      hillGeo.setAttribute('position', new THREE.Float32BufferAttribute(hillPos, 3));
+      hillGeo.setIndex(hillIdx);
+      hillGeo.computeVertexNormals();
+      const hillsMesh = new THREE.Mesh(
+        hillGeo,
+        this.trackMat(
+          new THREE.MeshBasicMaterial({
+            color: colorHex,
+            side: THREE.DoubleSide,
+            transparent: opacity < 1,
+            opacity,
+          })
+        )
+      );
+      this.freezeStatic(hillsMesh);
+      this.group.add(hillsMesh);
+    };
+    const nearCol = this.isNightTrack ? 0x162235 : this.data.region === 'MIDDLE_EAST' ? 0xb99d73 : 0x5c7d62;
+    const farCol = this.isNightTrack ? 0x20314a : this.data.region === 'MIDDLE_EAST' ? 0xd2be9b : 0x87a8a0;
+    const nearR = maxTrackR + 320;
+    const farR = maxTrackR + 620;
+    addHillRing(nearR, 34, 18, 10, nearCol, 0.4, 1);
+    addHillRing(farR, 62, 28, 16, farCol, 1.9, 0.90);
 
     // Tunnel shell for Monaco / Madring
     if (this.data.hasTunnel && this.data.tunnelRangeT) {
@@ -1647,27 +1670,44 @@ function createSkyCloudTexture(top: string, mid: string, horiz: string, addCloud
   const ctx = c.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0.0, top);
-  grad.addColorStop(0.32, mid);
-  grad.addColorStop(0.55, horiz);
+  grad.addColorStop(0.28, mid);
+  grad.addColorStop(0.50, horiz);
   grad.addColorStop(1.0, horiz);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
   if (addClouds) {
-    // Soft painted white daylight clouds matching 04_tcam.png
-    const clouds = [
-      [80, 96, 46, 12], [185, 84, 58, 14], [300, 102, 48, 11],
-      [420, 88, 62, 14], [36, 114, 34, 9], [250, 112, 40, 10],
+    // Atmospheric warm sun glow matching directional light vector
+    const sunGrad = ctx.createRadialGradient(340, 68, 2, 340, 68, 95);
+    sunGrad.addColorStop(0.0, 'rgba(255, 252, 232, 0.92)');
+    sunGrad.addColorStop(0.18, 'rgba(255, 245, 210, 0.36)');
+    sunGrad.addColorStop(1.0, 'rgba(255, 245, 210, 0.00)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, 512, 180);
+
+    // Subtle multi-lobe volumetric cumulus clouds (cool underside + sunlit white crest)
+    const clouds: Array<[number, number, number, number]> = [
+      [74, 96, 48, 12], [182, 82, 62, 15], [296, 102, 52, 12],
+      [428, 88, 66, 14], [32, 114, 38, 10], [244, 112, 44, 11],
+      [126, 72, 34, 9], [380, 110, 42, 9],
     ];
     for (const [cx, cy, rx, ry] of clouds) {
-      ctx.fillStyle = 'rgba(255,255,255,0.42)';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.62)';
-      ctx.beginPath();
-      ctx.ellipse(cx - 8, cy - 4, rx * 0.62, ry * 0.72, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = 'rgba(203, 218, 238, 0.32)';
+      ctx.beginPath(); ctx.ellipse(cx + 4, cy + 4, rx * 0.96, ry * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+      ctx.beginPath(); ctx.ellipse(cx - 10, cy - 4, rx * 0.55, ry * 0.68, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 14, cy - 3, rx * 0.38, ry * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    // Subtle crisp starlight dots on night circuits
+    let seed = 777;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+    for (let i = 0; i < 60; i++) {
+      seed = (seed * 16807) % 2147483647; const x = seed % 512;
+      seed = (seed * 16807) % 2147483647; const y = seed % 98;
+      ctx.fillRect(x, y, 1.5, 1.5);
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -1679,31 +1719,52 @@ function createSkyCloudTexture(top: string, mid: string, horiz: string, addCloud
 
 function createAsphaltTexture(baseHex: string, aniso: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
+  c.width = 512;
   c.height = 256;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 256);
 
-  // Subtle darker rubbered-in racing line down center
-  const groove = ctx.createLinearGradient(0, 0, 256, 0);
-  groove.addColorStop(0.0, 'rgba(20, 24, 30, 0.00)');
-  groove.addColorStop(0.28, 'rgba(18, 22, 28, 0.16)');
-  groove.addColorStop(0.50, 'rgba(16, 19, 24, 0.24)');
-  groove.addColorStop(0.72, 'rgba(18, 22, 28, 0.16)');
-  groove.addColorStop(1.0, 'rgba(20, 24, 30, 0.00)');
-  ctx.fillStyle = groove;
-  ctx.fillRect(0, 0, 256, 256);
+  // Subtle longitudinal sheen patches across track width
+  const baseGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  baseGrad.addColorStop(0.0, 'rgba(0,0,0,0.08)');
+  baseGrad.addColorStop(0.14, 'rgba(255,255,255,0.04)');
+  baseGrad.addColorStop(0.50, 'rgba(255,255,255,0.02)');
+  baseGrad.addColorStop(0.86, 'rgba(255,255,255,0.04)');
+  baseGrad.addColorStop(1.0, 'rgba(0,0,0,0.08)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, 512, 256);
 
-  // Fine mineral aggregate speckle (zero horizontal modulo banding!)
+  // Dual realistic F1 rubbered tyre-track wheel grooves + subtle marbles outside
+  for (const gx of [176, 336]) {
+    const gr = ctx.createLinearGradient(gx - 58, 0, gx + 58, 0);
+    gr.addColorStop(0.0, 'rgba(15,18,24,0.00)');
+    gr.addColorStop(0.5, 'rgba(15,18,24,0.28)');
+    gr.addColorStop(1.0, 'rgba(15,18,24,0.00)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(gx - 58, 0, 116, 256);
+  }
+  const centerLane = ctx.createLinearGradient(220, 0, 292, 0);
+  centerLane.addColorStop(0.0, 'rgba(255,255,255,0.00)');
+  centerLane.addColorStop(0.5, 'rgba(22,26,32,0.12)');
+  centerLane.addColorStop(1.0, 'rgba(255,255,255,0.00)');
+  ctx.fillStyle = centerLane;
+  ctx.fillRect(220, 0, 72, 256);
+
+  // Fine mineral aggregate speckle + tyre marbles near edges (zero horizontal strobing!)
   let seed = 4242;
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 8200; i++) {
     seed = (seed * 16807) % 2147483647;
-    const x = seed % 256;
+    const x = seed % 512;
     seed = (seed * 16807) % 2147483647;
     const y = seed % 256;
     seed = (seed * 16807) % 2147483647;
-    ctx.fillStyle = seed % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+    const edge = x < 64 || x > 448;
+    ctx.fillStyle = edge && seed % 5 === 0
+      ? 'rgba(10,12,16,0.24)'
+      : seed % 2 === 0
+        ? 'rgba(255,255,255,0.055)'
+        : 'rgba(0,0,0,0.09)';
     ctx.fillRect(x, y, 2, 2);
   }
   const tex = new THREE.CanvasTexture(c);
@@ -1944,21 +2005,34 @@ function createChevronTexture(dir: 'left' | 'right', aniso: number): THREE.Canva
 
 function createArmcoTexture(aniso: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
+  c.width = 512;
   c.height = 64;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(0, 0, 256, 64);
-  // Corrugated steel rail bands
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillRect(0, 12, 256, 8);
-  ctx.fillRect(0, 34, 256, 8);
-  ctx.fillStyle = '#475569';
-  ctx.fillRect(0, 50, 256, 14);
-  // Crisp white/red panel blocks
+  const bg = ctx.createLinearGradient(0, 0, 0, 64);
+  bg.addColorStop(0.0, '#f1f5f9');
+  bg.addColorStop(0.35, '#dce3ec');
+  bg.addColorStop(0.8, '#cbd5e1');
+  bg.addColorStop(1.0, '#64748b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 64);
+
+  // Top/bottom corrugated steel rail shadows & highlights
+  for (const ry of [12, 34]) {
+    ctx.fillStyle = '#64748b'; ctx.fillRect(0, ry, 512, 3);
+    ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, ry + 3, 512, 4);
+    ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, ry + 7, 512, 2);
+  }
+  // Crisp alternating red/white motorsport barrier panels
   ctx.fillStyle = '#dc2626';
-  ctx.fillRect(0, 20, 64, 14);
-  ctx.fillRect(128, 20, 64, 14);
+  ctx.fillRect(0, 21, 128, 13);
+  ctx.fillRect(256, 21, 128, 13);
+  // Subtle dark lower kick-skirt & vertical steel stanchion seams
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(0, 52, 512, 12);
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.35)';
+  for (let x = 0; x < 512; x += 64) {
+    ctx.fillRect(x, 0, 3, 64);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;

@@ -174,7 +174,7 @@ export class F1GameEngine {
 
     // 3. Camera (>= 900m sightline)
     const aspect = (this.container.clientWidth || window.innerWidth) / Math.max(1, this.container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.08, 2400);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.08, 3200);
 
     // 4. Rich Textured Track Scene (anisotropy up to 4)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
