@@ -563,10 +563,11 @@ export class TrackRuntime2026 {
   }
 
   private buildVisualScene(scene: THREE.Scene): void {
-    // 1. Circuit-authentic sky gradient from tracks2026_detailed.json (clouds on daylight circuits, stars at night!)
-    const topHex = this.data.sky?.[0] || (this.isNightTrack ? '#0b101d' : '#3d85c6');
-    const midHex = this.data.sky?.[1] || (this.isNightTrack ? '#162238' : '#b7d7f4');
-    const horHex = this.data.sky?.[2] || (this.isNightTrack ? '#24344d' : '#edf4fb');
+    // 1. Calm atmospheric sky gradient matched seamlessly to horizon fog (GoRaceF1-inspired anti-strobe clarity!)
+    const isSunset = this.data.id === 'abudhabi';
+    const topHex = this.isNightTrack ? '#0b101d' : isSunset ? (this.data.sky?.[0] || '#3b4f8c') : '#8fbde0';
+    const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c86a8') : '#c6deec';
+    const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f6d2a4') : '#e2eae8';
     const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, !this.isNightTrack));
     const skyGeo = this.trackGeo(new THREE.SphereGeometry(2500, 20, 12));
     const skyMesh = new THREE.Mesh(
@@ -578,21 +579,21 @@ export class TrackRuntime2026 {
 
     const fogColor = new THREE.Color(horHex);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00084 : 0.00048);
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00105 : 0.00095);
 
-    // 2. Circuit-authentic terrain ground plane (Mediterranean stone, urban slate, desert sand, or mowed grass!)
+    // 2. Calm matte circuit-authentic ground plane (zero noisy stripes or Moiré shimmer!)
     const isMonaco = this.data.id === 'monaco';
     const isDesert = this.data.region === 'MIDDLE_EAST' || this.data.id === 'lasvegas';
     const groundTex = this.trackTex(
       this.isNightTrack
-        ? createGrassTexture(this.isStreetCircuit ? '#252a34' : '#1d3328', this.isStreetCircuit ? '#2c323e' : '#233d30', this.maxAniso)
+        ? createGrassTexture(this.isStreetCircuit ? '#282e38' : '#1f362a', this.isStreetCircuit ? '#2b313c' : '#223a2d', this.maxAniso)
         : isMonaco
-          ? createGrassTexture('#9c9588', '#8f887b', this.maxAniso)
+          ? createGrassTexture('#b0a99b', '#aba496', this.maxAniso)
           : isDesert
-            ? createGrassTexture('#cbb793', '#d6c4a0', this.maxAniso)
+            ? createGrassTexture('#d4c39e', '#cfc09b', this.maxAniso)
             : this.isStreetCircuit
-              ? createGrassTexture('#7b828e', '#6f7682', this.maxAniso)
-              : createGrassTexture('#4b7341', '#56804a', this.maxAniso)
+              ? createGrassTexture('#8a929e', '#858d99', this.maxAniso)
+              : createGrassTexture('#7ca75c', '#76a157', this.maxAniso)
     );
     groundTex.repeat.set(110, 110);
     let minSpineY = 0;
@@ -1676,9 +1677,13 @@ export class TrackRuntime2026 {
       const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeData.length);
 
       const useConifers = this.data.id === 'spa' || this.data.id === 'spielberg' || this.data.id === 'suzuka';
-      const crownGeo = this.trackGeo(new THREE.DodecahedronGeometry(1.0, 1));
-      const crownMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+      const crownGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.0, 0));
+      const crownMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }));
       const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, treeData.length * 3);
+      const tShadowGeo = this.trackGeo(new THREE.CircleGeometry(1.0, 10));
+      tShadowGeo.rotateX(-Math.PI / 2);
+      const tShadowMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x1e2b1d, transparent: true, opacity: 0.22, depthWrite: false }));
+      const tShadowMesh = new THREE.InstancedMesh(tShadowGeo, tShadowMat, treeData.length);
 
       let ci = 0;
       for (let i = 0; i < treeData.length; i++) {
@@ -1690,6 +1695,12 @@ export class TrackRuntime2026 {
         dummy.scale.set(jScale, jScale, jScale);
         dummy.updateMatrix();
         trunkMesh.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tr.x + 0.6, tr.y + 0.08, tr.z + 0.4);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(tr.sx * 1.05 * jScale, 1, tr.sx * 0.92 * jScale);
+        dummy.updateMatrix();
+        tShadowMesh.setMatrixAt(i, dummy.matrix);
 
         if (useConifers) {
           for (const [hFrac, wMult, hMult, lShift] of [[0.42, 1.02, 0.24, -0.025], [0.64, 0.82, 0.23, 0.01], [0.83, 0.56, 0.21, 0.035]] as const) {
@@ -1718,12 +1729,15 @@ export class TrackRuntime2026 {
       }
       trunkMesh.instanceMatrix.needsUpdate = true;
       crownMesh.instanceMatrix.needsUpdate = true;
+      tShadowMesh.instanceMatrix.needsUpdate = true;
       if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
       trunkMesh.frustumCulled = false;
       crownMesh.frustumCulled = false;
+      tShadowMesh.frustumCulled = false;
       this.freezeStatic(trunkMesh);
       this.freezeStatic(crownMesh);
-      this.group.add(trunkMesh, crownMesh);
+      this.freezeStatic(tShadowMesh);
+      this.group.add(tShadowMesh, trunkMesh, crownMesh);
     }
 
     // Tiered Dark-Roofed Grandstands with Striped Seating Texture (2 draw calls: bowl + roof!)
@@ -1901,27 +1915,27 @@ export class TrackRuntime2026 {
       this.group.add(hillsMesh);
     };
     const nearCol = this.isNightTrack
-      ? 0x162235
+      ? 0x1a273a
       : this.data.id === 'monaco'
-        ? 0x9c9586
+        ? 0xb5afa3
         : this.data.region === 'MIDDLE_EAST'
-          ? 0xb99d73
+          ? 0xc9b48f
           : this.data.id === 'zandvoort'
-            ? 0xc4b592
-            : 0x5c7d62;
+            ? 0xcdc0a2
+            : 0x8ea99a;
     const farCol = this.isNightTrack
-      ? 0x20314a
+      ? 0x22324a
       : this.data.id === 'monaco'
-        ? 0xb7b0a2
+        ? 0xcbc6bc
         : this.data.region === 'MIDDLE_EAST'
-          ? 0xd2be9b
+          ? 0xdcccb0
           : this.data.id === 'zandvoort'
-            ? 0xd9cdb0
-            : 0x87a8a0;
+            ? 0xddd4bf
+            : 0xc2d5d1;
     const nearR = maxTrackR + 320;
     const farR = maxTrackR + 620;
-    addHillRing(nearR, this.data.id === 'monaco' || this.data.id === 'spielberg' || this.data.id === 'spa' ? 56 : 34, 24, 14, nearCol, 0.4, 1);
-    addHillRing(farR, this.data.id === 'monaco' || this.data.id === 'spielberg' || this.data.id === 'spa' ? 92 : 62, 34, 18, farCol, 1.9, 0.90);
+    addHillRing(nearR, this.data.id === 'monaco' || this.data.id === 'spielberg' || this.data.id === 'spa' ? 52 : 30, 22, 12, nearCol, 0.4, 1);
+    addHillRing(farR, this.data.id === 'monaco' || this.data.id === 'spielberg' || this.data.id === 'spa' ? 84 : 54, 30, 16, farCol, 1.9, 0.85);
 
     // Real slope-aligned enclosed tunnel with concrete side walls, ceiling & warm amber strip lights (Monaco / Madring)
     if (this.data.hasTunnel && this.data.tunnelRangeT) {
@@ -2428,47 +2442,24 @@ function createAsphaltTexture(baseHex: string, aniso: number): THREE.CanvasTextu
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 512, 256);
 
-  // Subtle longitudinal sheen patches across track width
+  // Silky smooth longitudinal matte crown tone (ZERO polka-dot aggregate shimmer!)
   const baseGrad = ctx.createLinearGradient(0, 0, 512, 0);
-  baseGrad.addColorStop(0.0, 'rgba(0,0,0,0.08)');
-  baseGrad.addColorStop(0.14, 'rgba(255,255,255,0.04)');
-  baseGrad.addColorStop(0.50, 'rgba(255,255,255,0.02)');
-  baseGrad.addColorStop(0.86, 'rgba(255,255,255,0.04)');
-  baseGrad.addColorStop(1.0, 'rgba(0,0,0,0.08)');
+  baseGrad.addColorStop(0.0, 'rgba(0,0,0,0.06)');
+  baseGrad.addColorStop(0.14, 'rgba(255,255,255,0.03)');
+  baseGrad.addColorStop(0.50, 'rgba(255,255,255,0.015)');
+  baseGrad.addColorStop(0.86, 'rgba(255,255,255,0.03)');
+  baseGrad.addColorStop(1.0, 'rgba(0,0,0,0.06)');
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, 512, 256);
 
-  // Dual realistic F1 rubbered tyre-track wheel grooves + subtle marbles outside
+  // Whisper-soft natural rubbered wheel-track darkening (NOT harsh stripes!)
   for (const gx of [176, 336]) {
-    const gr = ctx.createLinearGradient(gx - 58, 0, gx + 58, 0);
+    const gr = ctx.createLinearGradient(gx - 68, 0, gx + 68, 0);
     gr.addColorStop(0.0, 'rgba(15,18,24,0.00)');
-    gr.addColorStop(0.5, 'rgba(15,18,24,0.28)');
+    gr.addColorStop(0.5, 'rgba(15,18,24,0.095)');
     gr.addColorStop(1.0, 'rgba(15,18,24,0.00)');
     ctx.fillStyle = gr;
-    ctx.fillRect(gx - 58, 0, 116, 256);
-  }
-  const centerLane = ctx.createLinearGradient(220, 0, 292, 0);
-  centerLane.addColorStop(0.0, 'rgba(255,255,255,0.00)');
-  centerLane.addColorStop(0.5, 'rgba(22,26,32,0.12)');
-  centerLane.addColorStop(1.0, 'rgba(255,255,255,0.00)');
-  ctx.fillStyle = centerLane;
-  ctx.fillRect(220, 0, 72, 256);
-
-  // Fine mineral aggregate speckle + tyre marbles near edges (zero horizontal strobing!)
-  let seed = 4242;
-  for (let i = 0; i < 8200; i++) {
-    seed = (seed * 16807) % 2147483647;
-    const x = seed % 512;
-    seed = (seed * 16807) % 2147483647;
-    const y = seed % 256;
-    seed = (seed * 16807) % 2147483647;
-    const edge = x < 64 || x > 448;
-    ctx.fillStyle = edge && seed % 5 === 0
-      ? 'rgba(10,12,16,0.24)'
-      : seed % 2 === 0
-        ? 'rgba(255,255,255,0.055)'
-        : 'rgba(0,0,0,0.09)';
-    ctx.fillRect(x, y, 2, 2);
+    ctx.fillRect(gx - 68, 0, 136, 256);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
@@ -2483,19 +2474,15 @@ function createGrassTexture(c1: string, c2: string, aniso: number): THREE.Canvas
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  for (let x = 0; x < 256; x += 32) {
-    ctx.fillStyle = (x / 32) % 2 === 0 ? c1 : c2;
-    ctx.fillRect(x, 0, 32, 256);
-  }
-  let seed = 9001;
-  for (let i = 0; i < 1600; i++) {
-    seed = (seed * 16807) % 2147483647;
-    const x = seed % 256;
-    seed = (seed * 16807) % 2147483647;
-    const y = seed % 256;
-    ctx.fillStyle = seed % 3 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
-    ctx.fillRect(x, y, 2, 3);
-  }
+  // Calm matte turf — ultra-subtle low-frequency gradient bands (zero Moiré/strobing!)
+  ctx.fillStyle = c1;
+  ctx.fillRect(0, 0, 256, 256);
+  const g = ctx.createLinearGradient(0, 0, 256, 0);
+  g.addColorStop(0.0, c1);
+  g.addColorStop(0.5, c2);
+  g.addColorStop(1.0, c1);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;

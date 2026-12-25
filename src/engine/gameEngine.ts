@@ -251,6 +251,7 @@ export class F1GameEngine {
         onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
         onTogglePause: () => this.setPaused(!this.paused),
         onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
+        onSteerSensChange: () => this.publishCalmSnapshot(performance.now()),
         onPointerLockChange: (locked) => this.callbacks.onPointerLockChange?.(locked),
       },
       { mouseSteeringEnabled: opts.config.mouseSteering }
@@ -406,7 +407,8 @@ export class F1GameEngine {
       this.inputCtrl.isAutopilotActive(),
       this.inputCtrl.isLapInvalidatedByAutopilot(),
       dt,
-      nowMs
+      nowMs,
+      this.inputCtrl.getSteerSensMult()
     );
     if (pState.lap > prevLap) this.inputCtrl.onNewLap();
 
@@ -801,6 +803,7 @@ export class F1GameEngine {
       fpsDisplay: this.fpsDisplay,
       frameMsDisplay: this.avgFrameMs,
       powerMode: this.powerMode,
+      steerSensitivity: this.inputCtrl.getSteerSensitivity(),
       startLightsState: this.raceCtrl.getStartLightsHud(),
     };
   }

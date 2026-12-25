@@ -254,7 +254,14 @@ export class RaceControl2026 {
     return this.track.lengthMeters;
   }
 
-  public step(playerInput: DriverInput, autopilotActive: boolean, autopilotInvalidated: boolean, dt: number, nowMs: number): void {
+  public step(
+    playerInput: DriverInput,
+    autopilotActive: boolean,
+    autopilotInvalidated: boolean,
+    dt: number,
+    nowMs: number,
+    steerSensMult = 1.0
+  ): void {
     const stepDt = Math.min(dt, 0.05);
 
     // 1. 5-red-light -> Random Hold -> GREEN GO! Race Start Procedure + Jump-Start Penalty
@@ -347,10 +354,12 @@ export class RaceControl2026 {
 
       if (r.isPlayer && !autopilotActive) {
         this.physicsCtx.assistMode = this.assistMode;
+        this.physicsCtx.steerSensMult = steerSensMult;
         stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
         if (autopilotInvalidated) r.state.lapInvalidated = true;
       } else {
         this.physicsCtx.assistMode = 'SIM';
+        this.physicsCtx.steerSensMult = 1.0;
         this.computeAiInput(r, stepDt, nowMs);
         if (r.isPlayer && autopilotActive && playerInput.togglePit) {
           this.aiInput.togglePit = true;

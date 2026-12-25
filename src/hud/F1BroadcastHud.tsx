@@ -280,6 +280,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           {snap.rewards.lastRewardBanner && (
             <div className="f1-reward-toast">{snap.rewards.lastRewardBanner}</div>
           )}
+          <SteerSensToast sens={snap.steerSensitivity} />
         </div>
 
         {/* TOP RIGHT: Targets, Perf Chip & Damage */}
@@ -584,6 +585,29 @@ function buildPitBanner(snap: CalmHudSnapshot): { label: string; tone: string } 
   }
   return null;
 }
+
+const SteerSensToast: React.FC<{ sens?: number }> = ({ sens }) => {
+  const prevRef = useRef<number | undefined>(sens);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (sens === undefined) return;
+    if (prevRef.current !== undefined && prevRef.current !== sens) {
+      setVisible(true);
+      const id = window.setTimeout(() => setVisible(false), 1600);
+      prevRef.current = sens;
+      return () => window.clearTimeout(id);
+    }
+    prevRef.current = sens;
+  }, [sens]);
+
+  if (!visible || sens === undefined) return null;
+  return (
+    <div className="f1-chip" role="status">
+      STEERING SENSITIVITY {sens} / 5
+    </div>
+  );
+};
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));

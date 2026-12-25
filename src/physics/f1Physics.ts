@@ -27,6 +27,7 @@ export interface TrackPhysicsContext {
   getSurfaceAt: (t: number, lateralOffset: number) => CarState['surface'];
   roadCurvature?: number;   // signed curvature (+ right, - left) in rad/m
   assistMode?: 'EASY' | 'BALANCED' | 'SIM';
+  steerSensMult?: number;  // 0.82 (1/5) .. 1.22 (5/5), live [ / ] tuning
   maxBarrierOffset?: number; // exact distance from centerline to visible barrier wall
   rewardPitBonusSec?: number; // earned from engineer targets
 }
@@ -185,7 +186,49 @@ function stepCarPhysicsSingle(
   // Outside tyre carries heavy aero load at high speed -> negative Ackermann keeps it at optimal slip angle (+2.5% peak high-speed bite)
   const antiAckGain = 1.0 + (speedRatio > 0.35 ? 0.025 * smoothstep((speedRatio - 0.35) / 0.45) : -0.01 * (1 - speedRatio / 0.35));
 
-  const availableGrip = surf.grip * tyreGrip * track.weatherGripMult * cornerTrait * suspPenalty * puncturePenalty * gripAssist * antiAckGain;
+  const roadCurv = track.roadCurvature ?? 0;
+  const absCurv = Math.abs(roadCurv);
+  const steerSens = track.steerSensMult ?? 1.0;
+
+  // Invisible geometric racing-line grip differential (ZERO painted line on asphalt!):
+  // In corners, the natural rubbered apex band has +4.5% bite; drifting wide onto dirty outside marbles costs -5%.
+  let lineGripMult = 1.0;
+  if (car.surface === 'asphalt' && absCurv > 0.008) {
+    const curvSign = Math.sign(roadCurv);
+    const idealApexLat = curvSign * halfW * 0.66;
+    const distFromApex = Math.abs(car.lateralOffset - idealApexLat);
+    if (distFromApex < halfW * 0.50) {
+      lineGripMult = 1.045 - (distFromApex / (halfW * 0.50)) * 0.045;
+    } else if (car.lateralOffset * curvSign < -halfW * 0.28) {
+      const marbleDepth = clamp((-car.lateralOffset * curvSign - halfW * 0.28) / Math.max(1.5, halfW * 0.72), 0, 1);
+      lineGripMult = 1.0 - marbleDepth * 0.05;
+    }
+  }
+
+  // Dynamic out-in-out trajectory radius bonus: cutting across the apex (moving toward/away from inside kerb) opens effective radius!
+  const lineCrossGain =
+    absCurv > 0.008 && car.speedMs > 14
+      ? clamp((Math.abs(car.lateralVel) + Math.abs(car.speedMs * Math.sin(car.headingOffset))) * 0.018, 0, 0.085)
+      : 0;
+  const effLineBonus = 1.0 + (car.surface === 'asphalt' ? lineCrossGain : 0);
+
+  // Mid-corner lift-to-rotate weight transfer: lifting off W shifts load onto the front axle (+8% bite)
+  const liftToRotate = input.throttle < 0.28 && car.cornerLoad > 0.22 && car.surface === 'asphalt'
+    ? 1.0 + (0.28 - input.throttle) * 0.28
+    : 1.0;
+
+  const availableGrip =
+    surf.grip *
+    tyreGrip *
+    track.weatherGripMult *
+    cornerTrait *
+    suspPenalty *
+    puncturePenalty *
+    gripAssist *
+    antiAckGain *
+    lineGripMult *
+    effLineBonus *
+    liftToRotate;
   const maxLatAccel = baseLatAccel * availableGrip;
 
   // 2. 2026 Power Unit: MGU-K Harvest, ERS Mode & Manual Override / Push
@@ -212,14 +255,14 @@ function stepCarPhysicsSingle(
 
   // Sidepod damage reduces radiator cooling -> faster overheat!
   const coolingPenalty = 1.0 + sidepodDmg * 1.45;
-  if (car.overtakeActive || sidepodDmg > 0.45 && input.throttle > 0.85) {
+  if (car.overtakeActive || (sidepodDmg > 0.45 && input.throttle > 0.85)) {
     car.overheatLevel = Math.min(1, car.overheatLevel + 0.032 * coolingPenalty * stepDt);
   } else {
     car.overheatLevel = Math.max(0, car.overheatLevel - (0.022 / coolingPenalty) * stepDt);
   }
   const overheatCut = car.overheatLevel > 0.85 ? 0.85 : 1.0;
 
-  // 3. Longitudinal Acceleration, Braking, Sidepod/Wing Drag & Gravel Quadratic Drag
+  // 3. Longitudinal Acceleration, Non-Linear Throttle Torque, Lift-Off Engine Braking & Drag
   const tcAssist = car.tcAbsLevel === 'HIGH' ? 1.12 : car.tcAbsLevel === 'LOW' ? 1.04 : 0.96;
   const dmgDragMult = 1.0 + sidepodDmg * 0.14 + car.rearWingDamage * 0.08 + car.frontWingDamage * 0.06;
   const effectiveStraightCap = MAX_SPEED_MS * (0.94 + (car.teamPerf.straightLine - 0.90) * 0.58) * (1 + track.slipstreamBonus * 0.65 + (car.overtakeActive ? 0.05 : 0));
@@ -228,10 +271,15 @@ function stepCarPhysicsSingle(
     car.puncture ? 48 : (effectiveStraightCap * overheatCut) / (1 + sidepodDmg * 0.06)
   );
 
-  const baseAccel = (19.2 * (1 - 0.44 * speedRatio) * (0.92 + (car.teamPerf.straightLine - 0.9) * 0.6) + ersPowerBoost * 4.4) * overheatCut;
+  // Expressive non-linear throttle pedal map: feathering 50-70% feels noticeably gentler & smoother than mashing 100%!
+  const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
+  const lowGearTorque = car.gear <= 3 ? 1.10 : 1.0;
+  const baseAccel = (19.6 * lowGearTorque * (1 - 0.45 * speedRatio) * (0.92 + (car.teamPerf.straightLine - 0.9) * 0.6) + ersPowerBoost * 4.5) * overheatCut;
   const brakeBiasScale = 1.0 - Math.abs(car.brakeBiasPct - 56) * 0.012;
-  const brakeDecel = (22.5 + 26.0 * speedRatio * speedRatio) * Math.min(1.35, availableGrip) * brakeBiasScale * (car.tcAbsLevel === 'HIGH' ? 1.06 : 1.0);
+  const brakeDecel = (23.0 + 26.5 * speedRatio * speedRatio) * Math.min(1.35, availableGrip) * brakeBiasScale * (car.tcAbsLevel === 'HIGH' ? 1.06 : 1.0);
   const aeroDrag = 0.00044 * dmgDragMult * (1 - track.slipstreamBonus) * car.speedMs * car.speedMs;
+  // Real F1 lift-off engine braking / MGU-K regeneration drag when off throttle
+  const engineBrake = car.speedMs > 4 ? (1 - input.throttle) * (2.6 + 4.8 * (car.rpmNorm * 0.6 + speedRatio * 0.4)) : 0;
 
   // Heavy braking lockup flat-spot damage (if ABS OFF/LOW while turning hard)
   if (car.surface === 'asphalt' && input.brake > 0.88 && car.cornerLoad > 0.52 && car.speedMs > 28 && car.tcAbsLevel !== 'HIGH') {
@@ -242,19 +290,19 @@ function stepCarPhysicsSingle(
   const surfaceDrag = surf.drag * 0.026 * car.speedMs * car.speedMs;
   const bogPenalty = surf.sinkFactor && speedKmh < 35 ? 1 - surf.sinkFactor * 0.5 : 1.0;
 
-  const accel = input.throttle * baseAccel * bogPenalty - input.brake * brakeDecel - aeroDrag - surfaceDrag;
+  const accel = effThrottle * baseAccel * bogPenalty - input.brake * brakeDecel - engineBrake - aeroDrag - surfaceDrag;
   car.speedMs = clamp(car.speedMs + accel * stepDt, 0, finalMaxMs);
 
-  // 4. Natural Speed-Sensitive Anti-Ackermann F1 Steering + Smooth Continuous Traction Circle
+  // 4. Crisp GoRaceF1-Inspired Left/Right Steering + Anti-Ackermann + Persistent Heading
   const wingPull = (car.frontWingDamageR - car.frontWingDamageL) * 0.25;
   const suspPull = ((car.suspensionDamage[1] + car.suspensionDamage[3]) - (car.suspensionDamage[0] + car.suspensionDamage[2])) * 0.14;
   const totalPull = clamp(car.steeringPull + wingPull + suspPull, -1, 1);
-  const steerWithPull = clamp(input.steer + totalPull * 0.075, -1, 1);
+  const steerWithPull = clamp(input.steer * steerSens + totalPull * 0.075, -1, 1);
   const shapedSteer = Math.sign(steerWithPull) * Math.pow(Math.abs(steerWithPull), steerPow);
-  const surfaceSteerAuth = car.surface === 'gravel' ? 0.52 : car.surface === 'sand' ? 0.56 : 1.0;
+  const surfaceSteerAuth = car.surface === 'gravel' ? 0.48 : car.surface === 'sand' ? 0.52 : car.surface === 'grass' ? 0.62 : 1.0;
 
-  // Speed-sensitive F1 steering rack: 24 deg low-speed hairpin lock -> 3.4 deg surgical lock at 347 km/h
-  const maxFrontAngle = Math.max(0.06, 0.42 - 0.36 * Math.pow(speedRatio, 0.58)) * surfaceSteerAuth;
+  // Refined speed-sensitive F1 rack: 25° low-speed hairpin lock -> 4.8° surgical high-speed line placement (no mush!)
+  const maxFrontAngle = Math.max(0.084, 0.44 - 0.355 * Math.pow(speedRatio, 0.56)) * surfaceSteerAuth;
   // Average bicycle angle weighted by loaded outside tyre (Anti-Ackermann shifts outside ~14% sharper at speed)
   const antiAck = 0.02 + 0.14 * speedRatio;
   const effOutsideScale = 1 + antiAck * 0.18 * speedRatio;
@@ -263,9 +311,8 @@ function stepCarPhysicsSingle(
 
   // Cockpit steering wheel strictly clamped ±90 deg max either side (180 deg lock-to-lock)!
   const targetWheelDeg = clamp(input.steer * 90, -90, 90);
-  car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 13 * stepDt);
+  car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 15 * stepDt);
 
-  const roadCurv = track.roadCurvature ?? 0;
   const absSpeed = Math.max(0.1, car.speedMs);
 
   if (car.speedMs < 0.8) {
@@ -274,51 +321,53 @@ function stepCarPhysicsSingle(
     car.lateralVel *= Math.exp(-14 * stepDt);
     car.cornerLoad *= Math.exp(-10 * stepDt);
   } else {
-    // Real traction-circle budget: heavy braking/throttle steals lateral tyre grip!
-    const longDemand = clamp(input.brake * 0.82 + input.throttle * 0.42 * (1 - speedRatio * 0.45), 0, 0.90);
-    const latCircleScale = Math.sqrt(Math.max(0.28, 1 - 0.55 * longDemand * longDemand));
+    // Expressive traction-circle budget: mashing 100% throttle in low gears while turning noticeably eats lateral grip!
+    const lowGearSpinMult = car.gear <= 3 ? 1.25 : 1.0;
+    const longDemand = clamp(input.brake * 0.84 + effThrottle * 0.54 * lowGearSpinMult * (1 - speedRatio * 0.40), 0, 0.94);
+    const latCircleScale = Math.sqrt(Math.max(0.24, 1 - 0.60 * longDemand * longDemand));
     const effectiveMaxLat = maxLatAccel * latCircleScale;
 
     const rawYawRate = (car.speedMs / WHEELBASE_M) * Math.tan(frontWheelAngle);
     const desiredLatAccel = car.speedMs * Math.abs(rawYawRate);
     const gripYawCap = (effectiveMaxLat * tcAssist) / Math.max(8, absSpeed);
-    const yawLimit = Math.min(gripYawCap, 1.38);
-    // Smooth soft-knee saturation prevents abrupt snap when passing limit!
+    const yawLimit = Math.min(gripYawCap, 1.48);
+    // Smooth soft-knee saturation prevents abrupt snap when passing limit
     const rawRatio = Math.abs(rawYawRate) / Math.max(0.05, yawLimit);
     const targetYawRate = Math.sign(rawYawRate) * yawLimit * Math.tanh(rawRatio * 0.98) / Math.max(0.75, Math.tanh(0.98));
     const clampedTargetYaw = clamp(targetYawRate, -yawLimit, yawLimit);
 
     car.cornerLoad = clamp(Math.max(desiredLatAccel, car.speedMs * Math.abs(car.yawRate)) / Math.max(10, effectiveMaxLat), 0, 1);
 
+    // Crisp GoRaceF1-style front-end turn-in bite on asphalt (no sluggish steering lag!)
     const tyreResp = car.surface === 'asphalt' || car.surface === 'kerb'
-      ? (assist === 'EASY' ? 9.4 : assist === 'BALANCED' ? 9.0 : 8.6)
-      : 4.4;
+      ? (assist === 'EASY' ? 12.6 : assist === 'BALANCED' ? 12.0 : 11.4)
+      : 4.8;
     car.yawRate += (clampedTargetYaw - car.yawRate) * (1 - Math.exp(-tyreResp * stepDt));
 
-    // Smooth continuous slip ramp past 85% traction limit (NO binary cliff / NO jolt!)
+    // Smooth continuous slip ramp past traction limit (clear rear step-out under full throttle in low gears!)
     const isDryAsphalt = (car.surface === 'asphalt' || car.surface === 'painted') && track.weather === 'DRY';
-    const slipThreshold = effectiveMaxLat * tcAssist * (isDryAsphalt ? 0.86 : 0.78);
+    const slipThreshold = effectiveMaxLat * tcAssist * (isDryAsphalt ? 0.82 : 0.74);
     const rawExcess = (desiredLatAccel - slipThreshold) / Math.max(12, effectiveMaxLat);
-    const smoothExcess = smoothstep(rawExcess * 1.4) * Math.max(0, rawExcess);
+    const smoothExcess = smoothstep(rawExcess * 1.35) * Math.max(0, rawExcess);
     const aeroStableDamp = (isDryAsphalt ? 12.5 : 8.0) + speedRatio * speedRatio * 4.8;
 
-    if (smoothExcess > 0.0005 && (Math.abs(frontWheelAngle) > 0.015 || Math.abs(car.yawRate) > 0.06)) {
-      const spinScale = (car.tcAbsLevel === 'HIGH' ? 0.14 : car.tcAbsLevel === 'LOW' ? 0.38 : 0.82) * spinAssist;
+    if (smoothExcess > 0.0005 && (Math.abs(frontWheelAngle) > 0.014 || Math.abs(car.yawRate) > 0.05)) {
+      const spinScale = (car.tcAbsLevel === 'HIGH' ? 0.14 : car.tcAbsLevel === 'LOW' ? 0.44 : 0.88) * spinAssist;
       const slideDir = Math.sign(frontWheelAngle || car.yawRate);
-      // Rear wing damage increases tail-happy oversteer under high-speed cornering!
+      // Rear wing damage & full throttle in low gear amplify tail-happy oversteer!
       const rwBias = car.rearWingDamage * 0.65 * speedRatio;
-      const rearOversteerFactor = Math.max(0.12, input.throttle * 0.80 - input.brake * 0.32 + surf.spinRisk * 0.45 + rwBias);
-      car.slipAngle = clamp(car.slipAngle + slideDir * smoothExcess * rearOversteerFactor * spinScale * 0.24 * stepDt, -0.22, 0.22);
-      car.lateralVel = clamp(car.lateralVel + slideDir * smoothExcess * 1.75 * (0.45 + spinScale * 0.55) * stepDt, -3.6, 3.6);
+      const rearOversteerFactor = Math.max(0.10, effThrottle * (car.gear <= 3 ? 1.05 : 0.82) - input.brake * 0.34 + surf.spinRisk * 0.42 + rwBias);
+      car.slipAngle = clamp(car.slipAngle + slideDir * smoothExcess * rearOversteerFactor * spinScale * 0.28 * stepDt, -0.25, 0.25);
+      car.lateralVel = clamp(car.lateralVel + slideDir * smoothExcess * 1.95 * (0.45 + spinScale * 0.55) * stepDt, -3.9, 3.9);
     } else {
       car.slipAngle *= Math.exp(-aeroStableDamp * stepDt);
       car.lateralVel *= Math.exp(-(aeroStableDamp + 1.5) * stepDt);
     }
 
-    // Pure Newtonian Frenet relative heading rate (smooth curvature coupling, zero snap!)
+    // Pure Newtonian Frenet relative heading rate — heading PERSISTS when A/D is released!
     const vForward = car.speedMs * Math.cos(car.headingOffset);
     const curveYaw = roadCurv * vForward;
-    car.headingOffset = clamp(car.headingOffset + (car.yawRate - curveYaw) * stepDt, -0.78, 0.78);
+    car.headingOffset = clamp(car.headingOffset + (car.yawRate - curveYaw) * stepDt, -0.82, 0.82);
   }
 
   // Gentle floor/suspension wear from aggressive high-speed kerb riding
@@ -328,9 +377,11 @@ function stepCarPhysicsSingle(
     car.suspensionDamage[kSide] = Math.min(1, car.suspensionDamage[kSide] + 0.010 * stepDt);
   }
 
-  // 5. Integrate Track-Space Position
+  // 5. Integrate Track-Space Position with EXACT Curved-Track Arc-Length Metric!
+  // Right turn (roadCurv > 0): hugging inside right kerb (lateralOffset > 0) travels a SHORTER arc (arcScale < 1)!
   const forwardDist = car.speedMs * Math.cos(car.headingOffset) * stepDt;
-  const distFrac = forwardDist / track.lengthMeters;
+  const arcScale = clamp(1 - roadCurv * car.lateralOffset, 0.72, 1.32);
+  const distFrac = forwardDist / (track.lengthMeters * arcScale);
   car.t = wrapT(car.t + distFrac);
   if (car.totalProgress < 0) {
     car.totalProgress += distFrac;

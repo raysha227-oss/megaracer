@@ -101,9 +101,9 @@ export class F1CameraController {
       return;
     }
 
-    // 4. Follow Cam — FIXED-RADIUS polar heading-damped chase camera!
-    // NEVER modulates stiffness by cornerLoad and NEVER uses world-space chord lerp,
-    // so steering left/right NEVER causes the car to lunge/boost forward or snap back!
+    // 4. Follow Cam — GoRaceF1-inspired speed-linked pullback + gentle yaw lag (zero roll, ZERO steer surge!)
+    // Distance & FOV depend STRICTLY on speedMs (never cornerLoad/steer), so left/right steering NEVER surges forward!
+    // Gentle 6.8 rad/s yaw lag lets you clearly read the car's nose angle & rear-quarter rotation into the exact apex line.
     rig.setCockpitActive(false);
     rig.root.getWorldPosition(this.carWorldPos);
     rig.root.getWorldQuaternion(this.worldQuat);
@@ -117,31 +117,31 @@ export class F1CameraController {
       let yawErr = carYaw - this.followYaw;
       while (yawErr > Math.PI) yawErr -= Math.PI * 2;
       while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-      // Smooth constant yaw damping (independent of cornerLoad/steering taps!)
-      this.followYaw += yawErr * (1 - Math.exp(-10.5 * stepDt));
+      this.followYaw += yawErr * (1 - Math.exp(-6.8 * stepDt));
     }
 
-    const followDist = 6.20;
-    const followHeight = 2.06;
+    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 330);
+    const followDist = THREE.MathUtils.lerp(5.45, 7.35, speedRatio);
+    const followHeight = THREE.MathUtils.lerp(1.94, 2.22, speedRatio);
     const sinY = Math.sin(this.followYaw);
     const cosY = Math.cos(this.followYaw);
-    // Exact constant radial offset behind car center (+sinY/+cosY is opposite forward -sinY/-cosY)
+    // Exact speed-governed radial offset behind car center (+sinY/+cosY is opposite forward -sinY/-cosY)
     this.followPos.set(
       this.carWorldPos.x + sinY * followDist + shakeX,
       this.carWorldPos.y + followHeight + shakeY,
       this.carWorldPos.z + cosY * followDist
     );
+    const lookAhead = THREE.MathUtils.lerp(11.0, 14.5, speedRatio);
     this.followLook.set(
-      this.carWorldPos.x - sinY * 11.5,
-      this.carWorldPos.y + 0.72 + this.carForward.y * 8.0,
-      this.carWorldPos.z - cosY * 11.5
+      this.carWorldPos.x - sinY * lookAhead,
+      this.carWorldPos.y + 0.68 + this.carForward.y * 8.0,
+      this.carWorldPos.z - cosY * lookAhead
     );
 
     camera.position.copy(this.followPos);
     camera.lookAt(this.followLook);
 
-    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 340);
-    const targetFov = THREE.MathUtils.lerp(54, 57, speedRatio);
+    const targetFov = THREE.MathUtils.lerp(52, 58, speedRatio);
     this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-5.0 * stepDt));
     this.setFov(camera, this.currentFov);
   }

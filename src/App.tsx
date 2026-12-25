@@ -317,14 +317,15 @@ const GameViewport: React.FC<{
             </div>
 
             <div className="f1-key-ref-grid">
-              <span><strong>WASD / Arrows:</strong> Drive</span>
+              <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> 60% Throttle)</span>
+              <span><strong>[ / ]:</strong> Steering Sensitivity (1–5)</span>
               <span><strong>{config.mouseSteering ? 'Mouse L / R + X:' : 'Mouse L / R:'}</strong> {config.mouseSteering ? 'Accel / Brake / Steer (Locked)' : 'Accel / Brake'}</span>
               <span><strong>Mouse Steer:</strong> {config.mouseSteering ? 'On (Click Track to Lock)' : 'Off (Locked)'}</span>
               <span><strong>Space / E:</strong> Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
               <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>
               <span><strong>P:</strong> Request / Cancel Box</span>
-              <span><strong>C:</strong> Cycle Camera</span>
+              <span><strong>C:</strong> Cycle Camera (or click badge)</span>
               <span><strong>H:</strong> Halo Pillar Mode</span>
               <span><strong>L (hold):</strong> Look-Back</span>
               <span><strong>1:</strong> Autopilot (No PB/Quali)</span>

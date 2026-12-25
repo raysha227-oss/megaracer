@@ -114,6 +114,7 @@ export interface CalmHudSnapshot {
   fpsDisplay: number;
   frameMsDisplay: number;
   powerMode: PowerMode;
+  steerSensitivity?: number;
   startLightsState: { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null };
 }
 
