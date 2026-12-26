@@ -582,7 +582,10 @@ export class TrackRuntime2026 {
       if (isInRangeT(wt, pit.entryLineT, pit.exitLineT)) {
         return halfW + 12.2; // Full Two-Lane FIA Pit Complex (Fast Lane + Working Apron)
       }
-      return halfW + 6.8; // Pit Entry deceleration spur & smooth 165m Pit Exit merge road
+      if (isInRangeT(wt, entryStartT, pit.entryLineT)) {
+        return halfW + 10.5; // Wide Pit Entry deceleration spur (never clips outer wall when swinging in)
+      }
+      return halfW + 7.2; // Smooth 165m Pit Exit merge road
     }
     const seg = this.getSegmentAt(wt);
     const spec = parseSideDescriptor(side < 0 ? seg.left : seg.right);
@@ -1807,7 +1810,7 @@ export class TrackRuntime2026 {
     const tightOff = isMonaco ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
 
     const pitEntryStart = wrapT(pit.entryT - 0.014);
-    const pitExitMerge = wrapT(pit.exitLineT + 115 / this.lengthMeters);
+    const pitExitMerge = wrapT(pit.exitLineT + 165 / this.lengthMeters);
 
     // Helper: smooth continuous barrier offset that curves gracefully around 1:1 dynamic track width & two-lane pit complex
     const computeBarrierOffset = (t: number, dir: number): number => {
@@ -2870,7 +2873,7 @@ export class TrackRuntime2026 {
         const detW = this.getHalfWidthAt(z.detectionT) * 2 - 0.8;
         const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.28)), detLineMat);
         detLine.position.set(s.px, s.py + 0.036, s.pz);
-        detLine.rotation.set(s.pitch, s.yaw, -s.bankRad, 'YXZ');
+        detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
         this.freezeStatic(detLine);
         this.group.add(detLine);
 
@@ -2879,7 +2882,7 @@ export class TrackRuntime2026 {
         const actHalfW = this.getHalfWidthAt(z.startT);
         const actLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(actHalfW * 2 - 0.8, 0.02, 0.42)), actLineMat);
         actLine.position.set(s.px, s.py + 0.036, s.pz);
-        actLine.rotation.set(s.pitch, s.yaw, -s.bankRad, 'YXZ');
+        actLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
         this.freezeStatic(actLine);
         this.group.add(actLine);
 

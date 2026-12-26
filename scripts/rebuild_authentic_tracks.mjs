@@ -583,30 +583,62 @@ function buildClothoidAdaptiveSpine(tr, rawPts) {
   }
 
   // Zero fake corner banking on flat circuits (eliminates hands-off inward gravity camber drift!)
-  // Authentic FIA corner banking ONLY on genuinely banked turns: Zandvoort T3/T14 & Madring banked turn.
-  const spine = rawNodes.map((n, i) => {
-    const absK = Math.abs(n.k);
+  // Authentic FIA corner banking ONLY on genuinely banked turns: Zandvoort T3/T14 & Madring La Monumental.
+  // Coordinate convention in trackRuntime2026.ts: y = py + sin(bankRad) * lat (lat > 0 is RIGHT).
+  // Therefore inward banking has sign(bankDeg) === -sign(curv):
+  //   - Left-hand turn (curv < 0): bankDeg > 0 (outside/RIGHT edge rises)
+  //   - Right-hand turn (curv > 0): bankDeg < 0 (outside/LEFT edge rises)
+  const raisedCos = (t, t0, t1) => {
+    if (!isInRangeT(t, t0, t1)) return 0;
+    const span = ((t1 - t0) % 1 + 1) % 1;
+    if (span <= 1e-6) return 0;
+    const u = (((t - t0) % 1 + 1) % 1) / span;
+    return 0.5 * (1 - Math.cos(2 * Math.PI * u));
+  };
+
+  const bankVals = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const t = rawNodes[i].t;
     let bankDeg = 0;
     if (tr.id === 'zandvoort') {
-      if (isInRangeT(n.t, 0.16, 0.25)) {
-        bankDeg = Math.sign(n.k) * Math.min(16.0, Math.max(0, absK * 460));
-      } else if (isInRangeT(n.t, 0.82, 0.95)) {
-        bankDeg = Math.sign(n.k) * Math.min(18.0, Math.max(0, absK * 500));
-      }
+      // T3 Hugenholtzbocht (left-hand, curv < 0)
+      bankDeg += 10.0 * raisedCos(t, 0.190, 0.246);
+      // T14 Arie Luyendykbocht (right-hand, curv > 0) — returns to 0° strictly before pit entry spur at t=0.944
+      bankDeg -= 10.0 * raisedCos(t, 0.892, 0.944);
     } else if (tr.id === 'madrid') {
-      if (isInRangeT(n.t, 0.56, 0.68) && absK > 0.008) {
-        bankDeg = Math.sign(n.k) * Math.min(13.0, absK * 420);
-      }
+      // La Monumental banked left-hand sweep (curv < 0)
+      bankDeg += 9.0 * raisedCos(t, 0.628, 0.674);
     }
+    bankVals[i] = bankDeg;
+  }
 
-    return {
-      x: Number(n.x.toFixed(2)),
-      y: Number(Math.max(0, ys[i]).toFixed(2)),
-      z: Number(n.z.toFixed(2)),
-      bankDeg: Number(bankDeg.toFixed(1)),
-      curv: Number(n.k.toFixed(5)),
-    };
-  });
+  // 2 passes of 3-tap cyclic [0.25, 0.5, 0.25] smoothing for butter-smooth banking transitions
+  const bankTmp = new Float64Array(N);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < N; i++) {
+      const iPrev = (i - 1 + N) % N;
+      const iNext = (i + 1) % N;
+      bankTmp[i] = 0.25 * bankVals[iPrev] + 0.5 * bankVals[i] + 0.25 * bankVals[iNext];
+    }
+    bankVals.set(bankTmp);
+  }
+
+  // Guarantee 100% dead-flat 0.0° banking across EVERY pit entry spur, pit complex, and 165m pit exit merge
+  const flatPitStart = wrapT(tr.pitLane.entryT - 0.014);
+  const flatPitEnd = wrapT(tr.pitLane.exitLineT + 165 / lengthMeters);
+  for (let i = 0; i < N; i++) {
+    if (isInRangeT(rawNodes[i].t, flatPitStart, flatPitEnd)) {
+      bankVals[i] = 0;
+    }
+  }
+
+  const spine = rawNodes.map((n, i) => ({
+    x: Number(n.x.toFixed(2)),
+    y: Number(Math.max(0, ys[i]).toFixed(2)),
+    z: Number(n.z.toFixed(2)),
+    bankDeg: Number(bankVals[i].toFixed(2)),
+    curv: Number(n.k.toFixed(5)),
+  }));
 
   return { spine, curvProbe, lengthMeters };
 }
@@ -616,7 +648,7 @@ function detectFeatures(tr, curvProbe, lengthMeters) {
   const pit = tr.pitLane;
   const pitSide = pit.side;
   const pitEntryMargin = wrapT(pit.entryT - 0.015);
-  const pitExitMargin = wrapT(pit.exitLineT + 115 / lengthMeters);
+  const pitExitMargin = wrapT(pit.exitLineT + 165 / lengthMeters);
 
   // 1. Detect corners -> Outside Entry Kerbs + Inside Apex Kerbs + Outside Exit Kerbs + Strict Corners
   const cornerKerbs = [];
@@ -907,7 +939,21 @@ for (let idx = 0; idx < existing.tracks.length; idx++) {
             },
           ],
         }
-      : baseTr;
+      : baseTr.id === 'zandvoort'
+        ? {
+            ...baseTr,
+            pitLane: {
+              ...baseTr.pitLane,
+              side: 'right',
+              entryT: 0.958,      // entryStartT = 0.944 (dead-flat 128m pit entry spur after T14 banking finishes!)
+              entryLineT: 0.974,  // Speed limit line right at start of flat front straight
+              boxStopT: 0.002,    // Team pit boxes along main straight (~101m run-up to holographic turn-in box)
+              exitLineT: 0.032,   // Pit exit line ~128m after box, ~68m before Tarzanbocht T1
+              speedLimitKmh: 80,
+              optimalTurnInSpeedKmh: 125,
+            },
+          }
+        : baseTr;
 
   const rawPts = loadCanonicalGeoCoords(tr, geoId);
   const { spine, curvProbe, lengthMeters } = buildClothoidAdaptiveSpine(tr, rawPts);

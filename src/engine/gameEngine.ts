@@ -527,7 +527,7 @@ export class F1GameEngine {
       this.aiPose.z = wz;
       this.aiPose.yaw = r.state.worldInitialized ? r.state.worldYaw : this.tmpSample.yaw - r.state.headingOffset;
       this.aiPose.pitch = this.tmpSample.pitch;
-      this.aiPose.roll = -this.tmpSample.bankRad;
+      this.aiPose.roll = this.tmpSample.bankRad;
       this.aiPose.wheelSpin = r.wheelSpin;
       this.aiPose.steerAngle = -r.state.steerApplied * 0.38;
       this.aiPose.compoundColorHex = COMPOUND_COLOR_HEX[r.state.compound] ?? 0xef4444;
@@ -754,7 +754,7 @@ export class F1GameEngine {
     const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset;
     const yaw = p.worldInitialized ? p.worldYaw : this.tmpSample.yaw - p.headingOffset;
     this.playerRig.root.position.set(wx, wy, wz);
-    this.playerRig.root.rotation.set(this.tmpSample.pitch, yaw, -this.tmpSample.bankRad, 'YXZ');
+    this.playerRig.root.rotation.set(this.tmpSample.pitch, yaw, this.tmpSample.bankRad, 'YXZ');
   }
 
   private stepParticles(dt: number): void {

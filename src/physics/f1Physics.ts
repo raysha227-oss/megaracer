@@ -623,12 +623,10 @@ function stepCarPhysicsSingle(
     const Cr = Math.abs(alphaR) > 1e-4 ? Math.max(0.05 * crInit, Fyr / alphaR) : crInit;
 
     // Real corner banking gravity component ONLY on genuinely banked tracks (Zandvoort / Madring)
+    // Convention: y = py + sin(bankRad)*lat (lat > 0 RIGHT), so bankRad < 0 (right turn) pulls +right (inward).
     const bankAssist =
       Math.abs(SCRATCH_SAMPLE.bankRad) > 0.002
-        ? Math.sin(Math.abs(SCRATCH_SAMPLE.bankRad)) *
-          Math.sign(roadCurv || 1) *
-          GRAVITY *
-          Math.cos(car.headingOffset)
+        ? -Math.sin(SCRATCH_SAMPLE.bankRad) * GRAVITY * Math.cos(car.headingOffset)
         : 0;
 
     // Physical asymmetric drag/braking yaw torque when 2 wheels touch grass/gravel while 2 stay on tarmac
@@ -748,14 +746,17 @@ function stepCarPhysicsSingle(
     car.suspensionDamage[kSide] = Math.min(1, car.suspensionDamage[kSide] + 0.009 * stepDt);
   }
 
-  // 7. Solid Pit Dividing Wall — strictly starts AFTER entryLineT (zero snag on Pit Entry Road!)
+  // 7. Solid Pit Dividing Wall — strictly starts AFTER entryLineT and NEVER blocks cars ENTERING the pit!
   const pit = track.pitLane;
   const pitDir = pit.side === 'right' ? 1 : -1;
-  const wallTStart = wrapT(pit.entryLineT + 0.004);
+  const wallTStart = wrapT(pit.entryLineT + 0.009);
   const wallTEnd = wrapT(pit.exitLineT - 0.003);
-  if (isInRangeT(car.t, wallTStart, wallTEnd)) {
+  if (
+    (car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED') &&
+    isInRangeT(car.t, wallTStart, wallTEnd)
+  ) {
     const wallOffset = pitDir * (currHW + PIT_WALL_OFFSET_EXTRA);
-    const wasTrackSide = prevLat * pitDir <= wallOffset * pitDir;
+    const wasTrackSide = prevLat * pitDir <= currHW + 0.45;
     if (wasTrackSide && car.lateralOffset * pitDir > wallOffset * pitDir - CAR_HALF_WIDTH) {
       const targetLat = wallOffset - pitDir * CAR_HALF_WIDTH;
       const corr = targetLat - car.lateralOffset;
@@ -907,24 +908,31 @@ function handlePitLaneStateMachine(
   const boxLaneOff = pitDir * (halfW + PIT_BOX_LANE_EXTRA);
 
   // 1. Pre-pit entry: 100% manual world-space driving & braking onto Pit Entry Road!
+  const entryCaptureEndT = wrapT(pit.entryLineT + 0.008);
   if (car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED') {
     car.pitTurnInCountdownSec = null;
-    const inEntryZone = isInRangeT(car.t, entryStartT, pit.entryLineT);
-    const onEntrySpur = car.lateralOffset * pitDir > halfW + 0.55;
+    const inEntryZone = isInRangeT(car.t, entryStartT, entryCaptureEndT);
+    const onEntrySpur = car.lateralOffset * pitDir > halfW + 0.25;
 
     if (inEntryZone && onEntrySpur) {
       car.pitState = 'ENTERING';
       car.pitTurnInQuality = 'NONE';
       car.pitSpeedingPenalty = false;
+      // If already crossing entryLineT, fall straight through into ENTERING -> FAST_LANE on the same tick!
+      if (!isInRangeT(car.t, pit.entryLineT, pit.exitLineT)) {
+        return false;
+      }
     } else if (
       car.pitState === 'REQUESTED' &&
-      isInRangeT(car.t, wrapT(pit.entryLineT + 0.006), wrapT(pit.entryLineT + 0.028)) &&
+      isInRangeT(car.t, wrapT(pit.entryLineT + 0.008), wrapT(pit.entryLineT + 0.028)) &&
       car.lateralOffset * pitDir < halfW + 1.15
     ) {
       car.pitState = 'ON_TRACK';
       car.missedPitEntryTimer = 3.5;
+      return false;
+    } else {
+      return false;
     }
-    return false;
   }
 
   // 2. ENTERING: Still 100% real manual braking & steering on Pit Entry Road until crossing pit.entryLineT!
@@ -936,7 +944,7 @@ function handlePitLaneStateMachine(
       return false;
     }
     if (isInRangeT(car.t, pit.entryLineT, pit.exitLineT)) {
-      if (car.lateralOffset * pitDir > halfW + 0.45) {
+      if (car.lateralOffset * pitDir > halfW + 0.20) {
         car.pitState = 'FAST_LANE';
         car.pitTurnInQuality = 'NONE';
         car.pitTurnInBonusSec = 0;
