@@ -330,7 +330,7 @@ const GameViewport: React.FC<{
               <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> 64% Throttle)</span>
               <span><strong>S / Down (from stop):</strong> Reverse Gear (R)</span>
               <span><strong>[ / ]:</strong> Steering Sensitivity (1–5)</span>
-              <span><strong>F:</strong> FIA DRS Flap (in DRS zone)</span>
+              <span><strong>F:</strong> Active Aero Straight Mode (SM)</span>
               <span><strong>Space / E:</strong> ERS Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
               <span><strong>N / B:</strong> Next Tyre / Brake Bias</span>

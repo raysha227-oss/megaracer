@@ -47,6 +47,7 @@ export interface TrackPhysicsContext {
   maxBarrierOffset?: number;
   rewardPitBonusSec?: number;
   drsZoneActive?: boolean;
+  overtakeEligible?: boolean;
   isRaceSession?: boolean;
 }
 
@@ -60,9 +61,10 @@ const ALPHA_PEAK_R = 0.076;        // ~4.4 deg high-stiffness planted rear axle 
 
 // Two-lane FIA pit geometry constants (matched 1:1 with TrackRuntime2026)
 export const PIT_WALL_OFFSET_EXTRA = 1.85;
+export const PIT_WALL_HALF_THICKNESS = 0.28;
 export const PIT_FAST_LANE_EXTRA = 4.15;
 export const PIT_BOX_LANE_EXTRA = 8.95;
-export const PIT_EXIT_MERGE_METERS = 165;
+export const PIT_EXIT_MERGE_METERS = 125;
 
 const OPTIMAL_TYRE_TEMP: Record<CarState['compound'], number> = {
   SOFT: 96,
@@ -378,16 +380,20 @@ function stepCarPhysicsSingle(
     }
   }
 
-  // 2. 2026 Power Unit: MGU-K Harvest, ERS Mode & Manual Override Push
+  // 2. 2026 Power Unit: MGU-K Harvest, Boost & Overtake Mode (electrical override up to 337 km/h when <= 1.0s!)
+  const otEligible = Boolean(track.overtakeEligible || car.overtakeEligible);
+  // Standard cars taper electrical power gently above 290 km/h (80.5 m/s); Overtake Mode holds full boost to 337 km/h (93.6 m/s)
+  const stdErsTaper = otEligible ? 1.25 : 1.0 - 0.35 * smoothstep((speedMs - 80.5) / 14.0);
   let ersPowerBoost = 0;
   car.overtakeActive = false;
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
-    ersPowerBoost = 1.0 * ersEfficiency;
+    ersPowerBoost = 1.0 * ersEfficiency * stdErsTaper;
     car.overtakeActive = true;
-    car.ersCharge = Math.max(0, car.ersCharge - (18.5 / ersEfficiency) * stepDt);
+    const drainRate = otEligible ? 14.5 : 18.5;
+    car.ersCharge = Math.max(0, car.ersCharge - (drainRate / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.55 && car.ersCharge > 4 && !car.inReverse) {
-    ersPowerBoost = 0.55 * ersEfficiency;
+    ersPowerBoost = 0.55 * ersEfficiency * stdErsTaper;
     car.ersCharge = Math.max(0, car.ersCharge - (7.5 / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (input.brake > 0.12 && speedMs > 12 && car.ersCharge < 99.5) {
@@ -418,9 +424,9 @@ function stepCarPhysicsSingle(
   // Non-linear progressive throttle pedal map (Shift 64% modulation feels distinctly controlled vs 100% mash)
   const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
   const lowGearTorque = car.gear <= 2 ? 1.22 : car.gear === 3 ? 1.10 : 1.0;
-  // Power-limited P/v drive curve: authentic ~2.1G launch tapering smoothly to power/drag equilibrium (~335 km/h)!
+  // Authentic 2026 power/drag curve: ~311-330 km/h Corner Mode | ~328-347 km/h Straight Mode | ~350-363 km/h SM+OT+tow
   const wheelTorqueCap = 20.6 * lowGearTorque * puTorqueLow;
-  const powerCurveAccel = (490 * puPowerTrait + ersPowerBoost * 92) / Math.max(19.5, speedMs);
+  const powerCurveAccel = (468 * puPowerTrait + ersPowerBoost * 88) / Math.max(19.5, speedMs);
   const basePowerAccel = Math.min(wheelTorqueCap, powerCurveAccel) * overheatCut;
 
   // Base tyre & surface grip multiplier (pure physical — ZERO fake rails!)
@@ -438,20 +444,19 @@ function stepCarPhysicsSingle(
     puncturePenalty *
     lineGripMult;
 
-  // True F1 25 Ground-Effect Downforce (referenced to V_AERO_REF = 75 m/s = 270 km/h):
-  // ~1.8-1.9G @ 85 km/h | ~2.8G @ 155 km/h | ~3.85G @ 225 km/h | ~4.9-5.2G @ 275-300 km/h!
+  // True 2026 Ground-Effect Downforce (referenced to V_AERO_REF = 75 m/s = 270 km/h):
   const aeroSpeedSq = Math.min(1.52, (speedMs / V_AERO_REF) * (speedMs / V_AERO_REF));
   const totalAeroG = 3.32 * aeroDownforceTrait * aeroSpeedSq * floorSealMult * floorPenalty;
-  const frontAeroShare = clamp(0.43 * wingPenalty + aeroBalanceFront, 0.28, 0.52);
-  const rearAeroShare = clamp(0.57 * (drsOpen ? 0.88 : 1.0) * rearWingPenalty - aeroBalanceFront, 0.42, 0.68);
+  // 2026 Active Aero Straight Mode (SM): BOTH front and rear wings flatten symmetrically!
+  const smAeroScale = drsOpen ? 0.88 : 1.0;
+  const frontAeroShare = clamp(0.43 * smAeroScale * wingPenalty + aeroBalanceFront, 0.28, 0.52);
+  const rearAeroShare = clamp(0.57 * smAeroScale * rearWingPenalty - aeroBalanceFront, 0.42, 0.68);
   const frontAeroAccel = totalAeroG * GRAVITY * frontAeroShare;
   const rearAeroAccel = totalAeroG * GRAVITY * rearAeroShare;
 
   const baseMechAccel = 18.4 * mechGripTrait; // ~1.88G mechanical base on Mediums, ~1.98G on Softs
   // Dynamic longitudinal weight transfer from previous substep's longitudinal acceleration
   const prevLongAccel = car.longitudinalG * GRAVITY;
-  // Braking / lift-off shifts normal load ONTO the front axle (+weightShift -> razor trail-brake turn-in!)
-  // Hard throttle shifts normal load ONTO the rear axle (-weightShift -> exit push if too aggressive!)
   const weightShift = clamp(-prevLongAccel * (hCg / wheelbaseM), -3.2, 3.2);
 
   // Tire load sensitivity: realistic F1 rubber load exponent 0.90
@@ -464,11 +469,11 @@ function stepCarPhysicsSingle(
   const rearCapRaw = 0.545 * baseMechAccel * loadSens(rearLoadNorm) * envGrip;
 
   // Quadratic Aero Drag + Rolling Resistance:
-  // Active FIA DRS cuts drag by 21.5% -> natural +16-21 km/h Vmax gain!
+  // Active 2026 Straight Mode (SM) cuts drag by 21.5% -> natural +16-20 km/h Vmax gain!
   const drsDragMult = drsOpen ? 0.785 : 1.0;
   const dmgDragMult = 1.0 + sidepodDmg * 0.14 + car.rearWingDamage * 0.08 + car.frontWingDamage * 0.06;
   const aeroDrag =
-    0.000545 *
+    0.000558 *
     aeroDragTrait *
     drsDragMult *
     dmgDragMult *
@@ -764,31 +769,58 @@ function stepCarPhysicsSingle(
     car.suspensionDamage[kSide] = Math.min(1, car.suspensionDamage[kSide] + 0.009 * stepDt);
   }
 
-  // 7. Solid Pit Dividing Wall — strictly starts AFTER entryLineT and NEVER blocks cars ENTERING the pit!
+  // 7. Solid Two-Sided Pit Dividing Wall — matches visual 0.56m concrete wall 1:1 (ZERO crossing from EITHER side!)
   const pit = track.pitLane;
   const pitDir = pit.side === 'right' ? 1 : -1;
-  const wallTStart = wrapT(pit.entryLineT + 0.009);
-  const wallTEnd = wrapT(pit.exitLineT - 0.003);
-  if (
-    (car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED') &&
-    isInRangeT(car.t, wallTStart, wallTEnd)
-  ) {
-    const wallOffset = pitDir * (currHW + PIT_WALL_OFFSET_EXTRA);
-    const wasTrackSide = prevLat * pitDir <= currHW + 0.45;
-    if (wasTrackSide && car.lateralOffset * pitDir > wallOffset * pitDir - CAR_HALF_WIDTH) {
-      const targetLat = wallOffset - pitDir * CAR_HALF_WIDTH;
+  const wallTStart = wrapT(pit.entryLineT + 0.0022);
+  const wallTEnd = wrapT(pit.exitLineT + 0.0005);
+  if (isInRangeT(car.t, wallTStart, wallTEnd)) {
+    const wallCenter = currHW + PIT_WALL_OFFSET_EXTRA;
+    const trackSideMaxLat = wallCenter - PIT_WALL_HALF_THICKNESS - CAR_HALF_WIDTH;
+    const pitSideMinLat = wallCenter + PIT_WALL_HALF_THICKNESS + CAR_HALF_WIDTH;
+    const signedLat = car.lateralOffset * pitDir;
+    const isTrackSideCar = car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED';
+    const isPitSideCar =
+      car.pitState === 'ENTERING' || car.pitState === 'FAST_LANE' || car.pitState === 'BOX_RELEASE';
+
+    if (isTrackSideCar && signedLat > trackSideMaxLat) {
+      const targetLat = pitDir * trackSideMaxLat;
       const corr = targetLat - car.lateralOffset;
       car.worldX += SCRATCH_SAMPLE.rx * corr;
       car.worldZ += SCRATCH_SAMPLE.rz * corr;
       car.lateralOffset = targetLat;
       const vNorm = car.worldVx * SCRATCH_SAMPLE.rx * pitDir + car.worldVz * SCRATCH_SAMPLE.rz * pitDir;
       if (vNorm > 0) {
-        car.worldVx -= SCRATCH_SAMPLE.rx * pitDir * vNorm * 1.1;
-        car.worldVz -= SCRATCH_SAMPLE.rz * pitDir * vNorm * 1.1;
-        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.90;
-        car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.4;
+        car.worldVx -= SCRATCH_SAMPLE.rx * pitDir * vNorm * 1.12;
+        car.worldVz -= SCRATCH_SAMPLE.rz * pitDir * vNorm * 1.12;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.88;
+        car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.35;
+        if (vNorm > (assist === 'EASY' ? 9.5 : 5.5)) {
+          const wDmg = clamp((vNorm - 5.0) * 0.022, 0, 0.32);
+          if (pitDir > 0) {
+            car.frontWingDamageR = Math.min(1, car.frontWingDamageR + wDmg);
+            car.sidepodDamageR = Math.min(1, car.sidepodDamageR + wDmg * 0.6);
+          } else {
+            car.frontWingDamageL = Math.min(1, car.frontWingDamageL + wDmg);
+            car.sidepodDamageL = Math.min(1, car.sidepodDamageL + wDmg * 0.6);
+          }
+        }
       }
-      car.yawRate *= 0.35;
+      car.yawRate *= 0.30;
+    } else if (isPitSideCar && signedLat < pitSideMinLat) {
+      const targetLat = pitDir * pitSideMinLat;
+      const corr = targetLat - car.lateralOffset;
+      car.worldX += SCRATCH_SAMPLE.rx * corr;
+      car.worldZ += SCRATCH_SAMPLE.rz * corr;
+      car.lateralOffset = targetLat;
+      const vInward = -(car.worldVx * SCRATCH_SAMPLE.rx * pitDir + car.worldVz * SCRATCH_SAMPLE.rz * pitDir);
+      if (vInward > 0) {
+        car.worldVx += SCRATCH_SAMPLE.rx * pitDir * vInward * 1.08;
+        car.worldVz += SCRATCH_SAMPLE.rz * pitDir * vInward * 1.08;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.92;
+        car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.30;
+      }
+      car.yawRate *= 0.30;
     }
   }
 
@@ -930,7 +962,8 @@ function handlePitLaneStateMachine(
   if (car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED') {
     car.pitTurnInCountdownSec = null;
     const inEntryZone = isInRangeT(car.t, entryStartT, entryCaptureEndT);
-    const onEntrySpur = car.lateralOffset * pitDir > halfW + 0.25;
+    const entryThreshold = car.pitState === 'REQUESTED' ? 0.25 : 1.35;
+    const onEntrySpur = car.lateralOffset * pitDir > halfW + entryThreshold;
 
     if (inEntryZone && onEntrySpur) {
       car.pitState = 'ENTERING';
@@ -962,7 +995,7 @@ function handlePitLaneStateMachine(
       return false;
     }
     if (isInRangeT(car.t, pit.entryLineT, pit.exitLineT)) {
-      if (car.lateralOffset * pitDir > halfW + 0.20) {
+      if (car.lateralOffset * pitDir > halfW - 0.10) {
         car.pitState = 'FAST_LANE';
         car.pitTurnInQuality = 'NONE';
         car.pitTurnInBonusSec = 0;
@@ -1163,8 +1196,8 @@ function handlePitLaneStateMachine(
     car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
 
     const remainingT = forwardDeltaT(car.t, pit.exitLineT);
-    if (remainingT > 0.5 || remainingT < 0.004) {
-      // Hand back 100% real world-space physics IMMEDIATELY at pit exit line (NO fake lateral auto-merge!)
+    if (remainingT > 0.5 || remainingT < 0.0002) {
+      // Hand back 100% real world-space physics STRICTLY after clearing the pit dividing wall at exitLineT!
       car.pitState = 'ON_TRACK';
       car.pitExitMergeTimer = 0;
       car.pitTurnInCountdownSec = null;

@@ -654,15 +654,12 @@ export class F1GameEngine {
     this.fastFrame.ersActiveState =
       pState.ersMode === 'DEPLOY' ? 'DEPLOYING' : pState.ersMode === 'HARVEST' ? 'CHARGING' : 'BALANCED';
     this.fastFrame.overtakeActive = pState.overtakeActive;
+    this.fastFrame.overtakeEligible = pState.overtakeEligible;
     this.fastFrame.drsAvailable = pState.drsAvailable;
     this.fastFrame.drsActive = pState.drsActive;
     this.fastFrame.offTrack = pState.offTrack;
-    this.fastFrame.offTrack = pState.offTrack;
     this.fastFrame.currentLapSec = pState.lapTimeSec;
-    this.fastFrame.upcomingCorner =
-      pState.pitState === 'ON_TRACK' || pState.pitState === 'REQUESTED'
-        ? this.track.getUpcomingCornerCue(pState.t, pState.speedMs)
-        : null;
+    this.fastFrame.upcomingCorner = null;
     this.fastFrame.pitState = pState.pitState;
     this.fastFrame.pitSide = pit.side;
     this.fastFrame.pitSpeedLimitKmh = pit.speedLimitKmh;
@@ -759,8 +756,8 @@ export class F1GameEngine {
 
   private stepParticles(dt: number): void {
     const p = this.raceCtrl.player.state;
-    const emit = ((p.surface === 'gravel' || p.surface === 'sand') && p.speedMs > 8) || Boolean(p.breakdownLabel);
-    if (emit) {
+    const emitPlayer = ((p.surface === 'gravel' || p.surface === 'sand') && p.speedMs > 8) || Boolean(p.breakdownLabel);
+    if (emitPlayer) {
       const idx = this.particleCursor;
       this.particleCursor = (this.particleCursor + 1) % this.particleCount;
       this.particlePos[idx * 3] = this.playerRig.root.position.x + (Math.random() - 0.5) * 1.4;
@@ -770,6 +767,22 @@ export class F1GameEngine {
       this.particleVel[idx * 3 + 1] = 1.6 + Math.random() * 1.8;
       this.particleVel[idx * 3 + 2] = (Math.random() - 0.5) * 2.0;
       this.particleLife[idx] = 0.7;
+    }
+
+    // Emit rising engine smoke plumes from every broken-down AI car waiting for the tow truck
+    const racers = this.raceCtrl.racers;
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i];
+      if (r.isPlayer || !r.state.retired || r.state.retiredCleared || Math.random() > 0.35) continue;
+      const idx = this.particleCursor;
+      this.particleCursor = (this.particleCursor + 1) % this.particleCount;
+      this.particlePos[idx * 3] = r.state.worldX + (Math.random() - 0.5) * 0.9;
+      this.particlePos[idx * 3 + 1] = 0.75;
+      this.particlePos[idx * 3 + 2] = r.state.worldZ + (Math.random() - 0.5) * 0.9;
+      this.particleVel[idx * 3] = (Math.random() - 0.5) * 1.1;
+      this.particleVel[idx * 3 + 1] = 2.4 + Math.random() * 1.6;
+      this.particleVel[idx * 3 + 2] = (Math.random() - 0.5) * 1.1;
+      this.particleLife[idx] = 1.15;
     }
 
     for (let i = 0; i < this.particleCount; i++) {
@@ -867,6 +880,7 @@ export class F1GameEngine {
       autopilotActive: this.inputCtrl.isAutopilotActive(),
       lapInvalidated: p.lapInvalidated || this.inputCtrl.isLapInvalidatedByAutopilot(),
       offTrack: p.offTrack,
+      overtakeEligible: p.overtakeEligible,
       drsAvailable: p.drsAvailable,
       drsActive: p.drsActive,
       timePenaltySec: p.timePenaltySec,
@@ -890,22 +904,7 @@ export class F1GameEngine {
       damage: damageStatus,
       targets: { ...this.engineer.targets },
       rewards: { ...this.engineer.rewards },
-      radioMessage: this.engineer.tick({
-        nowMs,
-        flag: this.raceCtrl.flag,
-        weather: this.raceCtrl.weather,
-        pitState: p.pitState,
-        pitSide: pit.side,
-        pitTurnInBonusSec: p.pitTurnInBonusSec,
-        distanceToPitEntryM: distToPit,
-        missedPitEntry: missedPit,
-        tyreWearPct: p.tyreWear * 100,
-        lap: p.lap,
-        totalLaps: this.raceCtrl.totalLaps,
-        position: this.raceCtrl.getPlayerPosition(),
-        autopilotActive: this.inputCtrl.isAutopilotActive(),
-        damage: damageStatus,
-      }),
+      radioMessage: this.engineer.getActiveMessage(nowMs),
       engineerMuted: this.engineer.muted,
       cameraLabel: this.camCtrl.mode === 'TCAM_OFFSET' ? 'T-CAM OFFSET' : this.camCtrl.mode,
       haloMode: this.playerRig.haloMode,

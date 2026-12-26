@@ -17,19 +17,29 @@ export interface EngineerInitConfig {
   teamPitStopSec: number;
 }
 
+// Strictly prefer Natural / Neural / Online / Enhanced / Premium English voices (skip robotic espeak/festival!)
 const PREFERRED_VOICE_PATTERNS = [
+  /Microsoft Ryan Online \(Natural\)/i,
+  /Microsoft Thomas Online \(Natural\)/i,
+  /Microsoft Libby Online \(Natural\)/i,
   /Google UK English Male/i,
+  /Jamie \(Premium\)/i,
+  /Oliver \(Enhanced\)/i,
+  /Daniel \(Enhanced\)/i,
+  /Arthur \(Enhanced\)/i,
+  /\(Natural\)|Neural|Enhanced|Premium/i,
   /Microsoft Ryan/i,
   /Microsoft Oliver/i,
   /Microsoft Guy/i,
   /Daniel/i,
-  /Arthur/i,
   /Oliver/i,
+  /Arthur/i,
   /George/i,
-  /en[-_]GB/i,
-  /en[-_]AU/i,
-  /en[-_]US/i,
 ];
+
+function pickVariant(pool: readonly string[]): string {
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 export class RaceEngineer {
   public targets: EngineerTargets = {
@@ -61,13 +71,19 @@ export class RaceEngineer {
   private prevBreakdown: string | null = null;
   private prevPuncture = false;
   private prevWingDamaged = false;
+  private prevSidepodDamaged = false;
+  private prevRearWingDamaged = false;
+  private prevSuspDamaged = false;
   private prevOverheat = false;
+  private finalLapAnnounced = false;
   private pitWindowAnnounced = false;
   private currentBaseStopSec = 2.5;
 
   private selectedVoice: SpeechSynthesisVoice | null = null;
+  private voiceIsHighQuality = false;
   private voiceListenerAttached = false;
   private audioCtx: AudioContext | null = null;
+  private staticGainNode: GainNode | null = null;
 
   constructor() {
     this.ensureVoiceSelection();
@@ -78,16 +94,25 @@ export class RaceEngineer {
     const pick = () => {
       const voices = window.speechSynthesis.getVoices();
       if (!voices || voices.length === 0) return;
-      const nonEspeak = voices.filter((v) => !/espeak/i.test(v.name));
-      const pool = nonEspeak.length > 0 ? nonEspeak : voices;
+      const cleanEnglish = voices.filter(
+        (v) => /^en/i.test(v.lang) && !/espeak|festival|mbrola|compact|synth/i.test(v.name)
+      );
+      if (cleanEnglish.length === 0) {
+        this.selectedVoice = null;
+        this.voiceIsHighQuality = false;
+        return;
+      }
       for (const pat of PREFERRED_VOICE_PATTERNS) {
-        const found = pool.find((v) => pat.test(v.name) || pat.test(v.lang));
+        const found = cleanEnglish.find((v) => pat.test(v.name));
         if (found) {
           this.selectedVoice = found;
+          this.voiceIsHighQuality = true;
           return;
         }
       }
-      this.selectedVoice = pool.find((v) => /^en/i.test(v.lang)) ?? pool[0] ?? null;
+      const gb = cleanEnglish.find((v) => /en[-_]GB/i.test(v.lang));
+      this.selectedVoice = gb ?? cleanEnglish[0] ?? null;
+      this.voiceIsHighQuality = Boolean(this.selectedVoice);
     };
     pick();
     if (!this.voiceListenerAttached) {
@@ -96,28 +121,80 @@ export class RaceEngineer {
     }
   }
 
-  /** Subtle 45ms F1 team radio PTT chirp (zero external audio files). */
-  private playRadioChirp(isEnd = false): void {
-    if (typeof window === 'undefined') return;
+  private getAudioCtx(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
     try {
       const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtor) return;
+      if (!AudioCtor) return null;
       if (!this.audioCtx) this.audioCtx = new AudioCtor();
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
-      const ctx = this.audioCtx;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(isEnd ? 840 : 1220, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(isEnd ? 640 : 960, ctx.currentTime + 0.042);
-      gain.gain.setValueAtTime(0.032, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.045);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.048);
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Authentic FIA F1 pit-wall dual-tone PTT chirp + bandpass VHF static bed. */
+  private playRadioChirp(isEnd = false): void {
+    const ctx = this.getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      if (!isEnd) {
+        // Classic crisp dual-tone intro beep (1180 Hz -> 1480 Hz)
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1180, now);
+        osc.frequency.setValueAtTime(1480, now + 0.032);
+        gain.gain.setValueAtTime(0.038, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.072);
+
+        // Subtle bandpass-filtered VHF static bed during speech
+        if (!this.staticGainNode) {
+          const bufLen = Math.floor(ctx.sampleRate * 1.5);
+          const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1450;
+          bp.Q.value = 1.6;
+          const g = ctx.createGain();
+          g.gain.value = 0;
+          src.connect(bp);
+          bp.connect(g);
+          g.connect(ctx.destination);
+          src.start();
+          this.staticGainNode = g;
+        }
+        this.staticGainNode.gain.setTargetAtTime(0.0045, now, 0.015);
+      } else {
+        // Crisp PTT squelch release click
+        if (this.staticGainNode) {
+          this.staticGainNode.gain.setTargetAtTime(0, now, 0.015);
+        }
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(860, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.038);
+        gain.gain.setValueAtTime(0.028, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.042);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.045);
+      }
     } catch {
       // Ignore autoplay / sandbox audio restrictions
     }
@@ -148,7 +225,11 @@ export class RaceEngineer {
     this.prevBreakdown = null;
     this.prevPuncture = false;
     this.prevWingDamaged = false;
+    this.prevSidepodDamaged = false;
+    this.prevRearWingDamaged = false;
+    this.prevSuspDamaged = false;
     this.prevOverheat = false;
+    this.finalLapAnnounced = false;
 
     if (cfg.sessionMode === 'RACE') {
       const targetStr = cfg.targetLapTimeSec ? ` Pace target ${formatShortLap(cfg.targetLapTimeSec)}.` : '';
@@ -165,6 +246,13 @@ export class RaceEngineer {
     if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+  }
+
+  public getActiveMessage(nowMs = performance.now()): RadioMessage | null {
+    if (this.activeMessage && nowMs >= this.activeMessage.expiresAtMs) {
+      this.activeMessage = null;
+    }
+    return this.activeMessage;
   }
 
   public getEffectivePitStopSec(): number {
@@ -197,30 +285,43 @@ export class RaceEngineer {
     }
 
     if (params.damage.breakdownLabel && params.damage.breakdownLabel !== this.prevBreakdown) {
-      this.enqueue('DAMAGE', 3, `Stop the car, mate — ${params.damage.breakdownLabel.toLowerCase()}. Pull clear of the track.`, 'breakdown', nowMs, 15_000);
+      this.enqueue('DAMAGE', 3, `Stop the car — ${params.damage.breakdownLabel.toLowerCase()}. Pull off the line.`, 'breakdown', nowMs, 15_000);
     }
     this.prevBreakdown = params.damage.breakdownLabel;
 
     if (params.damage.puncture && !this.prevPuncture) {
-      this.enqueue('DAMAGE', 3, 'Puncture, puncture! Bring it in this lap, box this lap.', 'puncture', nowMs, 12_000);
+      this.enqueue('DAMAGE', 3, pickVariant(['Puncture. Box this lap.', 'Rear left puncture — bring it in this lap.']), 'puncture', nowMs, 12_000);
     }
     this.prevPuncture = params.damage.puncture;
 
     const wingBad = params.damage.frontWingDamage >= 0.3;
     if (wingBad && !this.prevWingDamaged) {
-      this.enqueue('DAMAGE', 2, 'Bit of front-wing damage there. You might feel some push in the fast stuff.', 'wing', nowMs, 20_000);
+      this.enqueue('DAMAGE', 2, 'Front wing damage. Expect some push in the fast corners.', 'wing', nowMs, 20_000);
     }
     this.prevWingDamaged = wingBad;
 
     const spMax = Math.max(params.damage.sidepodDamageL ?? 0, params.damage.sidepodDamageR ?? 0);
-    if (spMax >= 0.35) {
-      this.enqueue('DAMAGE', 2, 'Cooling is down a touch from sidepod damage. Keep an eye on temps.', 'sidepod', nowMs, 25_000);
+    const spBad = spMax >= 0.35;
+    if (spBad && !this.prevSidepodDamaged) {
+      this.enqueue('DAMAGE', 2, 'Cooling down slightly from sidepod damage. Mind the temps.', 'sidepod', nowMs, 25_000);
     }
-    if ((params.damage.rearWingDamage ?? 0) >= 0.35) {
-      this.enqueue('DAMAGE', 2, 'Lost a bit of rear load, mate. Take care on the high-speed entries.', 'rearwing', nowMs, 25_000);
+    this.prevSidepodDamaged = spBad;
+
+    const rwBad = (params.damage.rearWingDamage ?? 0) >= 0.35;
+    if (rwBad && !this.prevRearWingDamaged) {
+      this.enqueue('DAMAGE', 2, 'Lost a bit of rear load. Easy on entry.', 'rearwing', nowMs, 25_000);
     }
-    if (params.damage.suspensionDamage && Math.max(...params.damage.suspensionDamage) >= 0.45) {
-      this.enqueue('DAMAGE', 2, 'Corner took a knock — expect a bit of pull on the wheel.', 'susp', nowMs, 25_000);
+    this.prevRearWingDamaged = rwBad;
+
+    const suspBad = Boolean(params.damage.suspensionDamage && Math.max(...params.damage.suspensionDamage) >= 0.45);
+    if (suspBad && !this.prevSuspDamaged) {
+      this.enqueue('DAMAGE', 2, 'Suspension took a knock. Wheel might pull a touch.', 'susp', nowMs, 25_000);
+    }
+    this.prevSuspDamaged = suspBad;
+
+    if (!this.finalLapAnnounced && params.totalLaps >= 2 && params.lap === params.totalLaps && params.pitState === 'ON_TRACK') {
+      this.finalLapAnnounced = true;
+      this.enqueue('TARGET', 2, pickVariant(['Last lap. Give it everything.', 'Final lap now. Bring it home.']), 'final_lap', nowMs, 30_000);
     }
 
     const hot = params.damage.overheatLevel >= 0.78;
@@ -297,6 +398,11 @@ export class RaceEngineer {
     return this.activeMessage;
   }
 
+  public reportCarStopped(driverCode: string, reason: string, nowMs = performance.now()): void {
+    const shortReason = reason.toLowerCase().includes('power') ? 'engine issue' : reason.toLowerCase().includes('gear') ? 'gearbox' : 'stopped';
+    this.enqueue('FLAG', 2, `Yellow ahead — ${driverCode} ${shortReason}, off the line.`, `ret_${driverCode}`, nowMs, 20_000);
+  }
+
   public reportRivalPit(
     rivalCode: string,
     event: 'BOXING' | 'FAKE_PIT' | 'EXITED',
@@ -305,11 +411,11 @@ export class RaceEngineer {
   ): void {
     if (Math.abs(gapSec) > 5.0 && event !== 'FAKE_PIT') return;
     if (event === 'FAKE_PIT') {
-      this.enqueue('RIVAL', 2, `Dummy stop from ${rivalCode}, their crew came out and he stayed out.`, `fake_${rivalCode}`, nowMs, 12_000);
+      this.enqueue('RIVAL', 2, `${rivalCode} dummy stop — stayed out.`, `fake_${rivalCode}`, nowMs, 12_000);
     } else if (event === 'BOXING') {
-      this.enqueue('RIVAL', 2, `${rivalCode} has pitted. Hammer time, mate — push this lap.`, `box_${rivalCode}`, nowMs, 12_000);
+      this.enqueue('RIVAL', 2, `${rivalCode} boxed. Push now.`, `box_${rivalCode}`, nowMs, 12_000);
     } else {
-      this.enqueue('RIVAL', 1, `${rivalCode} is back out on fresh rubber.`, `exit_${rivalCode}`, nowMs, 15_000);
+      this.enqueue('RIVAL', 1, `${rivalCode} back out on fresh tyres.`, `exit_${rivalCode}`, nowMs, 15_000);
     }
   }
 
@@ -333,7 +439,7 @@ export class RaceEngineer {
       this.rewards.teamConfidence += 10;
       this.rewards.lastRewardBanner = 'TARGET TIME MET — PIT CREW -0.25s';
       this.rewards.lastRewardExpiresMs = nowMs + 5500;
-      this.enqueue('REWARD', 2, 'Get in there! Target lap hit — crew found a quarter second.', 'reward_time', nowMs, 2_000);
+      this.enqueue('REWARD', 2, 'Good lap. Target hit — crew found a quarter second.', 'reward_time', nowMs, 2_000);
     }
 
     if (!this.targets.positionTargetMet && params.position <= this.targets.targetPosition && params.isRaceFinish) {
@@ -343,7 +449,7 @@ export class RaceEngineer {
       this.rewards.teamConfidence += 15;
       this.rewards.lastRewardBanner = `TARGET P${this.targets.targetPosition} MET — 1.25x POINTS`;
       this.rewards.lastRewardExpiresMs = nowMs + 6500;
-      this.enqueue('REWARD', 2, `Brilliant drive, mate! P${this.targets.targetPosition} — job done.`, 'reward_pos', nowMs, 2_000);
+      this.enqueue('REWARD', 2, `Nice one. P${this.targets.targetPosition} — job done.`, 'reward_pos', nowMs, 2_000);
     }
   }
 
@@ -375,17 +481,25 @@ export class RaceEngineer {
       expiresAtMs: nowMs + (priority === 3 ? 5400 : 4200),
     };
 
-    if (!this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (!this.muted) {
       this.ensureVoiceSelection();
-      if (priority === 3) window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      if (this.selectedVoice) utter.voice = this.selectedVoice;
-      utter.rate = 0.97 + (Math.random() * 0.06 - 0.03);
-      utter.pitch = 0.96 + (Math.random() * 0.04 - 0.02);
-      utter.volume = 0.88;
-      utter.onstart = () => this.playRadioChirp(false);
-      utter.onend = () => this.playRadioChirp(true);
-      window.speechSynthesis.speak(utter);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.voiceIsHighQuality && this.selectedVoice) {
+        if (priority === 3) window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.voice = this.selectedVoice;
+        utter.rate = 1.03 + (Math.random() * 0.05 - 0.025);
+        utter.pitch = 0.94 + (Math.random() * 0.04 - 0.02);
+        utter.volume = 0.88;
+        utter.onstart = () => this.playRadioChirp(false);
+        utter.onend = () => this.playRadioChirp(true);
+        window.speechSynthesis.speak(utter);
+      } else {
+        // No natural neural voice installed -> authentic F1 dual-tone radio beep + subtitle card (never robotic espeak!)
+        this.playRadioChirp(false);
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => this.playRadioChirp(true), 220);
+        }
+      }
     }
   }
 }

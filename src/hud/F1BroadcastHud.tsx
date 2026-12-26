@@ -4,7 +4,6 @@ import type {
   FastHudFrame,
   HudBridge,
   RaceFlag,
-  SectorStatus,
 } from './hudTypes';
 import type { TyreCompound } from '../car/carRig2026';
 import { drawRearMirror2D } from './rearMirror2D';
@@ -26,13 +25,6 @@ const TYRE_DOT: Record<TyreCompound, string> = {
   HARD: '#f8fafc',
   INTER: '#16a34a',
   WET: '#2563eb',
-};
-
-const SECTOR_CLASS: Record<SectorStatus, string> = {
-  NONE: 'sector-none',
-  SLOWER: 'sector-slower',
-  PERSONAL_BEST: 'sector-pb',
-  OVERALL_BEST: 'sector-ob',
 };
 
 export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
@@ -126,16 +118,20 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         ersPctRef.current.textContent = `${Math.round(f.ersCharge)}%`;
       }
       if (ersStateRef.current) {
-        ersStateRef.current.textContent = f.ersActiveState;
+        ersStateRef.current.textContent =
+          f.ersActiveState === 'CHARGING' ? 'CHG' : f.ersActiveState === 'DEPLOYING' ? 'DEP' : 'BAL';
         ersStateRef.current.dataset.state = f.ersActiveState;
       }
       if (overtakeBadgeRef.current) {
+        const otState = f.overtakeActive ? 'active' : f.overtakeEligible ? 'avail' : 'off';
         overtakeBadgeRef.current.dataset.active = f.overtakeActive ? 'true' : 'false';
+        overtakeBadgeRef.current.dataset.state = otState;
+        overtakeBadgeRef.current.textContent = f.overtakeActive ? 'OT ON' : f.overtakeEligible ? 'OT RDY' : 'OT';
       }
       if (drsBadgeRef.current) {
         const state = f.drsActive ? 'open' : f.drsAvailable ? 'avail' : 'off';
         drsBadgeRef.current.dataset.state = state;
-        drsBadgeRef.current.textContent = state === 'open' ? 'DRS OPEN' : state === 'avail' ? 'DRS [F]' : 'DRS';
+        drsBadgeRef.current.textContent = state === 'open' ? 'SM ON' : state === 'avail' ? 'SM [F]' : 'CM';
       }
       if (offTrackBadgeRef.current) {
         offTrackBadgeRef.current.dataset.active = f.offTrack ? 'true' : 'false';
@@ -348,28 +344,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
           </div>
 
-          <div className="f1-card f1-sectors-card">
-            <div className="f1-sectors-row">
-              {([0, 1, 2] as const).map((idx) => (
-                <div key={idx} className={`f1-sector-pill ${SECTOR_CLASS[snap.sectorStatuses[idx]]}`}>
-                  <span className="f1-sector-name">SECTOR {idx + 1}</span>
-                  <span className="f1-sector-time">
-                    {snap.sectorTimesSec[idx] === null ? '--.---' : snap.sectorTimesSec[idx]!.toFixed(3)}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="f1-bests-row">
-              <span>
-                <strong>BEST</strong> {formatLapTime(snap.playerBestLapSec ?? null)}
-              </span>
-              <span>
-                <strong>{snap.sessionMode === 'QUALIFYING' ? 'P1 QUALI' : 'FASTEST'}</strong>{' '}
-                {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
-              </span>
-            </div>
-          </div>
-
           {snap.timingTower && snap.timingTower.length > 0 && (() => {
             const rows = snap.timingTower;
             const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
@@ -380,12 +354,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                 ? 'DNF'
                 : row.inPit
                   ? 'PIT'
-                  : row.outLap
+                  : row.outLap && snap.sessionMode !== 'RACE'
                     ? 'OUT'
                     : row.pos === 1 && row.bestLapSec !== null
                       ? formatLapTime(row.bestLapSec)
                       : row.gapSec !== null
-                        ? `+${row.gapSec.toFixed(3)}`
+                        ? `+${row.gapSec.toFixed(1)}`
                         : '--';
             return (
               <>
@@ -398,7 +372,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                       <span className="f1-battle-pos">P{row.pos}</span>
                       <i className="f1-battle-dot" style={{ background: row.teamHex }} />
                       <span className="f1-battle-code">{row.code}</span>
-                      {row.retired || row.inPit || row.outLap ? (
+                      {row.retired || row.inPit || (row.outLap && snap.sessionMode !== 'RACE') ? (
                         <span className="f1-battle-gap">{fmtRowVal(row)}</span>
                       ) : row.gapSec !== null && row.pos > 1 ? (
                         <span className="f1-battle-gap">+{row.gapSec.toFixed(1)}</span>
@@ -420,6 +394,13 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
                 {towerOpen && (
                   <div className="f1-card f1-timing-drawer" aria-label="Live timing standings">
+                    <div className="f1-tt-header">
+                      <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
+                      <span>
+                        {snap.sessionMode === 'QUALIFYING' ? 'P1' : 'FL'}{' '}
+                        {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
+                      </span>
+                    </div>
                     {rows.map((row, i) => (
                       <React.Fragment key={row.code}>
                         {i > 0 && row.pos - rows[i - 1].pos > 1 && <div className="f1-tt-sep" />}
@@ -438,12 +419,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           })()}
         </div>
 
-        {/* TOP CENTER: ACC-Style Proximity Radar + Corner Turn-In Visual Cue + Start Lights + Flag */}
+        {/* TOP CENTER: Start Lights + Actionable Flags/Alerts + Pit Pod (zero 136px phantom spacer!) */}
         <div className="f1-hud-top-center">
-          <div ref={rearMirrorWrapRef} className="f1-rear-mirror-wrap" data-active="false" aria-label="Proximity radar">
-            <canvas ref={rearCanvasRef} width={136} height={136} />
-          </div>
-
           {snap.startLightsState.phase !== 'HIDDEN' && (
             <div className={`f1-start-lights-pod ${snap.startLightsState.phase === 'GO' ? 'go' : ''}`}>
               <span className="f1-start-bulbs" aria-hidden="true">
@@ -469,26 +446,28 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
           <div className="f1-badges-row">
             {showFlag && <FlagBadge flag={snap.flag} />}
-            <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+            {snap.weather !== 'DRY' && (
+              <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+            )}
             <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
               OFF TRACK
             </span>
             {snap.vscDeltaSec !== null && (
               <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
-                VSC DELTA {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(2)}s
+                VSC {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(2)}s
               </span>
             )}
             {snap.autopilotActive && (
-              <span className="f1-chip chip-autopilot">AUTOPILOT — LAP NOT COUNTED</span>
+              <span className="f1-chip chip-autopilot">AUTOPILOT</span>
             )}
             {snap.lapInvalidated && !snap.autopilotActive && (
-              <span className="f1-chip chip-invalid">LAP DELETED — TRACK LIMITS</span>
+              <span className="f1-chip chip-invalid">LAP DELETED</span>
             )}
             {snap.timePenaltySec > 0 && (
-              <span className="f1-chip chip-penalty">+{snap.timePenaltySec}s PENALTY</span>
+              <span className="f1-chip chip-penalty">+{snap.timePenaltySec}s</span>
             )}
             {snap.trackLimitWarnings > 0 && (
-              <span className="f1-chip chip-limits">TRACK LIMITS {snap.trackLimitWarnings}/3</span>
+              <span className="f1-chip chip-limits">LIMITS {snap.trackLimitWarnings}/3</span>
             )}
           </div>
 
@@ -514,28 +493,13 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <SteerSensToast sens={snap.steerSensitivity} />
         </div>
 
-        {/* TOP RIGHT: Targets, Perf Chip & Damage */}
-        <div className="f1-hud-top-right">
-          <div className="f1-card f1-targets-card">
-            <div className="f1-target-line">
-              <span className="f1-label">TARGET POSITION</span>
-              <span className={`f1-target-val ${snap.targets.positionTargetMet ? 'text-good' : ''}`}>
-                P{snap.targets.targetPosition}
-              </span>
-            </div>
-            <div className="f1-target-line">
-              <span className="f1-label">TARGET LAP</span>
-              <span className={`f1-target-val ${snap.targets.lapTargetMet ? 'text-good' : ''}`}>
-                {formatLapTime(snap.targets.targetLapTimeSec)}
-              </span>
-            </div>
-            {snap.rewards.pitStopBonusSec < 0 && (
-              <div className="f1-target-bonus">
-                PIT CREW BONUS {snap.rewards.pitStopBonusSec.toFixed(2)}s
-              </div>
-            )}
-          </div>
+        {/* Fixed-position proximity radar (auto-hides cleanly with zero layout jump!) */}
+        <div ref={rearMirrorWrapRef} className="f1-rear-mirror-wrap" data-active="false" aria-label="Proximity radar">
+          <canvas ref={rearCanvasRef} width={132} height={132} />
+        </div>
 
+        {/* TOP RIGHT: Minimal Camera Switcher + Damage Diagram (only when damaged!) */}
+        <div className="f1-hud-top-right">
           <button
             type="button"
             className="f1-card f1-perf-chip"
@@ -546,60 +510,27 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             title="Click or press C to cycle camera (Follow / T-Cam / Cockpit)"
             style={{ pointerEvents: 'auto', cursor: 'pointer' }}
           >
-            {snap.cameraLabel} · {snap.powerMode} · {snap.fpsDisplay} FPS ({snap.frameMsDisplay.toFixed(1)} ms)
+            {snap.cameraLabel} <kbd>C</kbd>
           </button>
 
           {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
         </div>
 
-        {/* BOTTOM LEFT: Compact Field Map + Race Engineer Radio + Tight Single-Key Control Card */}
+        {/* BOTTOM LEFT: Compact Field Map + Radio Subtitle + Minimal BOX / RADIO Bar */}
         <div className="f1-hud-bottom-left">
           <div className="f1-field-map" title="Live field distribution around circuit">
-            <canvas ref={minimapCanvasRef} width={86} height={86} />
+            <canvas ref={minimapCanvasRef} width={68} height={68} />
           </div>
           {snap.radioMessage && (
             <div className={`f1-card f1-radio-card priority-${snap.radioMessage.priority}`}>
               <div className="f1-radio-header">
-                <span className="f1-radio-tag">RACE ENGINEER</span>
-                <button
-                  type="button"
-                  className="f1-icon-btn"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onToggleMute?.();
-                  }}
-                >
-                  {snap.engineerMuted ? 'SOUND OFF' : 'SOUND ON'}
-                </button>
+                <span className="f1-radio-tag">TEAM RADIO</span>
               </div>
               <p className="f1-radio-text">{snap.radioMessage.text}</p>
             </div>
           )}
 
           <div className="f1-card f1-controls-strip">
-            <div className="f1-ctrl-item">
-              <span className="f1-key">N</span>
-              <span className="f1-ctrl-label">TYRE</span>
-              <span className="f1-ctrl-value">
-                <i className="f1-tyre-dot" style={{ background: TYRE_DOT[snap.nextTyre] }} />
-                {snap.nextTyre}
-              </span>
-            </div>
-            <div className="f1-ctrl-item">
-              <span className="f1-key">-/=</span>
-              <span className="f1-ctrl-label">BATTERY</span>
-              <span className="f1-ctrl-value">{snap.ersMode}</span>
-            </div>
-            <div className="f1-ctrl-item">
-              <span className="f1-key">B</span>
-              <span className="f1-ctrl-label">BIAS</span>
-              <span className="f1-ctrl-value">{snap.brakeBiasPct}%</span>
-            </div>
-            <div className="f1-ctrl-item">
-              <span className="f1-key">F</span>
-              <span className="f1-ctrl-label">DRS</span>
-              <span className="f1-ctrl-value">{snap.drsActive ? 'OPEN' : snap.drsAvailable ? 'RDY' : 'OFF'}</span>
-            </div>
             <button
               type="button"
               className={`f1-box-btn ${snap.pitState === 'REQUESTED' ? 'active' : ''}`}
@@ -609,12 +540,30 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               }}
             >
               <span className="f1-key">P</span>
-              {snap.pitState === 'REQUESTED' ? 'BOX REQ' : 'BOX'}
+              {snap.pitState === 'REQUESTED' ? (
+                <>
+                  <i className="f1-tyre-dot" style={{ background: TYRE_DOT[snap.nextTyre] }} />
+                  BOX
+                </>
+              ) : (
+                'BOX'
+              )}
+            </button>
+            <button
+              type="button"
+              className="f1-box-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute?.();
+              }}
+              title="Toggle team radio voice"
+            >
+              {snap.engineerMuted ? 'RADIO OFF' : 'RADIO ON'}
             </button>
           </div>
         </div>
 
-        {/* BOTTOM RIGHT: Speed, Gear, 15-LED RPM, Green Throttle, Red Brake, DRS & Live Battery */}
+        {/* BOTTOM RIGHT: Compact Speed, Gear, 15-LED RPM, THR/BRK/ERS & 2026 SM/OT Pills */}
         <div className="f1-hud-bottom-right">
           <div className="f1-card f1-telemetry-cluster">
             <div className="f1-rpm-strip" aria-hidden="true">
@@ -642,7 +591,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
 
             <div className="f1-pedal-row">
-              <span className="f1-bar-label">THROTTLE</span>
+              <span className="f1-bar-label">THR</span>
               <div className="f1-bar-track">
                 <div ref={throttleBarRef} className="f1-bar-fill fill-throttle" />
               </div>
@@ -650,7 +599,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
 
             <div className="f1-pedal-row">
-              <span className="f1-bar-label">BRAKE</span>
+              <span className="f1-bar-label">BRK</span>
               <div className="f1-bar-track">
                 <div ref={brakeBarRef} className="f1-bar-fill fill-brake" />
               </div>
@@ -658,7 +607,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
 
             <div className="f1-pedal-row">
-              <span className="f1-bar-label">BATTERY</span>
+              <span className="f1-bar-label">ERS</span>
               <div className="f1-bar-track">
                 <div ref={ersBarRef} className="f1-bar-fill fill-ers" data-state="BALANCED" />
               </div>
@@ -667,17 +616,17 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
             <div className="f1-cluster-footer">
               <span ref={ersStateRef} className="f1-ers-state-pill" data-state="BALANCED">
-                BALANCED
+                BAL
               </span>
-              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off">
-                DRS
+              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off" title="2026 Active Aero Straight Mode (F)">
+                CM
               </span>
-              <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false">
-                OVERTAKE
+              <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false" title="2026 Overtake Mode (Space / E)">
+                OT
               </span>
               <span className="f1-tyre-fitted">
                 <i className="f1-tyre-dot" style={{ background: TYRE_DOT[snap.currentTyre] }} />
-                {snap.currentTyre} · {Math.round(100 - snap.tyreWearPct)}%
+                {snap.currentTyre[0]} {Math.round(100 - snap.tyreWearPct)}%
               </span>
             </div>
           </div>

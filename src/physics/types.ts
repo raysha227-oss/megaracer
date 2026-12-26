@@ -99,10 +99,11 @@ export interface CarState {
   lateralG: number;       // current lateral G load
   longitudinalG: number;  // current longitudinal G load
 
-  // FIA DRS & Active Aero
-  drsAvailable: boolean;
-  drsActive: boolean;
-  drsArmedZoneIdx: number; // -1 if not armed, else zone index
+  // 2026 FIA Active Aero (Straight Mode SM / Corner Mode CM) & Overtake Mode
+  drsAvailable: boolean;    // true when car is inside a Straight Mode (SM) activation zone
+  drsActive: boolean;       // true when Active Aero wings are open in Straight Mode (SM)
+  drsArmedZoneIdx: number;  // legacy compatibility (-1 when idle)
+  overtakeEligible: boolean; // true in Race (Lap 2+) when within 1.0s at detection line (+0.5 MJ electrical override)
   offTrack: boolean;       // true when all 4 wheels are outside white lines
 
   // Tyres, ERS & Powertrain
@@ -211,6 +212,7 @@ export function createInitialCarState(opts: {
     drsAvailable: false,
     drsActive: false,
     drsArmedZoneIdx: -1,
+    overtakeEligible: false,
     offTrack: false,
     compound: opts.compound,
     nextCompound: opts.compound === 'SOFT' ? 'MEDIUM' : 'SOFT',

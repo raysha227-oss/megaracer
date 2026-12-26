@@ -41,23 +41,27 @@
 .f1-hud-bottom-left { position: fixed; bottom: 16px; left: 18px; display: flex; flex-direction: column; gap: 7px; }
 .f1-hud-bottom-right { position: fixed; bottom: 16px; right: 18px; }
 
-/* ACC-Style Proximity Radar (auto-hides cleanly when track around car is clear!) */
+/* ACC-Style Proximity Radar (fixed overlay — zero 136px layout jump when hidden!) */
 .f1-rear-mirror-wrap {
-  width: 136px;
-  height: 136px;
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  width: 132px;
+  height: 132px;
   border-radius: 50%;
   overflow: hidden;
   background: transparent;
   border: none;
   box-shadow: none;
   opacity: 0;
-  transform: scale(0.92);
+  transform: translateX(-50%) scale(0.92);
   transition: opacity 0.16s ease, transform 0.16s ease;
   pointer-events: none;
+  z-index: 18;
 }
 .f1-rear-mirror-wrap[data-active='true'] {
   opacity: 1;
-  transform: scale(1);
+  transform: translateX(-50%) scale(1);
 }
 .f1-rear-mirror-wrap canvas {
   display: block;
@@ -186,24 +190,24 @@
 .f1-box-btn { pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(15, 23, 42, 0.22); background: #f8fafc; font-size: 10px; font-weight: 800; color: #0f172a; }
 .f1-box-btn.active { background: #facc15; border-color: #eab308; }
 
-/* Bottom-Right Telemetry */
-.f1-telemetry-cluster { padding: 11px 14px; width: 278px; display: flex; flex-direction: column; gap: 7px; }
-.f1-rpm-strip { display: grid; grid-template-columns: repeat(15, 1fr); gap: 3px; }
-.f1-rpm-led { height: 7px; border-radius: 2px; background: rgba(15, 23, 42, 0.12); }
+/* Bottom-Right Telemetry (compact 236px cluster) */
+.f1-telemetry-cluster { padding: 10px 12px; width: 236px; display: flex; flex-direction: column; gap: 6px; }
+.f1-rpm-strip { display: grid; grid-template-columns: repeat(15, 1fr); gap: 2.5px; }
+.f1-rpm-led { height: 6px; border-radius: 2px; background: rgba(15, 23, 42, 0.12); }
 .led-green[data-lit='true'] { background: #16a34a; }
 .led-red[data-lit='true'] { background: #dc2626; }
 .led-cyan[data-lit='true'] { background: #0284c7; }
 
 .f1-speed-gear-row { display: flex; justify-content: space-between; align-items: flex-end; }
-.f1-speed-block { display: flex; align-items: baseline; gap: 5px; }
-.f1-speed-num { font-size: 48px; font-weight: 900; line-height: 0.92; letter-spacing: -0.03em; color: #0f172a; }
-.f1-speed-unit { font-size: 11px; font-weight: 800; color: #475569; }
-.f1-gear-block { display: flex; flex-direction: column; align-items: center; min-width: 44px; }
-.f1-gear-num { font-size: 36px; font-weight: 900; line-height: 0.95; color: #0f172a; }
+.f1-speed-block { display: flex; align-items: baseline; gap: 4px; }
+.f1-speed-num { font-size: 42px; font-weight: 900; line-height: 0.92; letter-spacing: -0.03em; color: #0f172a; }
+.f1-speed-unit { font-size: 10px; font-weight: 800; color: #475569; }
+.f1-gear-block { display: flex; flex-direction: column; align-items: center; min-width: 40px; }
+.f1-gear-num { font-size: 32px; font-weight: 900; line-height: 0.95; color: #0f172a; }
 
-.f1-pedal-row { display: grid; grid-template-columns: 58px 1fr 34px; align-items: center; gap: 7px; }
+.f1-pedal-row { display: grid; grid-template-columns: 30px 1fr 32px; align-items: center; gap: 6px; }
 .f1-bar-label { font-size: 9px; font-weight: 800; letter-spacing: 0.06em; color: #1e293b; }
-.f1-bar-track { height: 10px; border-radius: 4px; background: rgba(15, 23, 42, 0.12); overflow: hidden; }
+.f1-bar-track { height: 9px; border-radius: 4px; background: rgba(15, 23, 42, 0.12); overflow: hidden; }
 .f1-bar-fill { width: 100%; height: 100%; transform-origin: left center; transform: scaleX(0); will-change: transform; }
 .fill-throttle { background: linear-gradient(90deg, #16a34a, #22c55e); }
 .fill-brake { background: linear-gradient(90deg, #dc2626, #ef4444); }
@@ -212,12 +216,13 @@
 .fill-ers[data-state='DEPLOYING'] { background: #0284c7; }
 .f1-bar-pct { font-size: 10px; font-weight: 800; text-align: right; color: #0f172a; }
 
-.f1-cluster-footer { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding-top: 2px; }
+.f1-cluster-footer { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-top: 2px; }
 .f1-ers-state-pill { font-size: 9px; font-weight: 800; letter-spacing: 0.05em; padding: 3px 6px; border-radius: 4px; background: #e2e8f0; color: #0f172a; }
 .f1-ers-state-pill[data-state='CHARGING'] { background: #dcfce7; color: #166534; }
 .f1-ers-state-pill[data-state='BALANCED'] { background: #fef3c7; color: #92400e; }
 .f1-ers-state-pill[data-state='DEPLOYING'] { background: #e0f2fe; color: #0369a1; }
 .f1-overtake-pill { font-size: 9px; font-weight: 800; letter-spacing: 0.05em; padding: 3px 6px; border-radius: 4px; background: #e2e8f0; color: #334155; border: 1px solid rgba(15, 23, 42, 0.14); }
+.f1-overtake-pill[data-state='avail'] { background: #dbeafe; color: #1d4ed8; border-color: #60a5fa; }
 .f1-overtake-pill[data-active='true'] { background: #0284c7; color: #ffffff; border-color: #0284c7; }
 .f1-tyre-fitted { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 800; color: #0f172a; }
 
@@ -589,39 +594,24 @@
   color: #991b1b;
 }
 
-/* 60Hz Corner Turn-In Visual Cue Pill */
-.f1-corner-cue {
-  display: none;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.84);
-  color: #f8fafc;
-  border: 2px solid #94a3b8;
-  font-size: 12px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+.f1-tt-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #475569;
+  padding: 2px 5px 4px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.10);
+  margin-bottom: 2px;
 }
-.f1-corner-cue[data-active='true'] { display: inline-flex; }
-.f1-corner-cue[data-stage='BRAKE'] { border-color: #facc15; color: #fef08a; }
-.f1-corner-cue[data-stage='TURN_IN'] {
-  border-color: #22d3ee;
-  background: rgba(8, 145, 178, 0.92);
-  color: #ffffff;
-  box-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
-}
-.f1-corner-cue-arrow { font-size: 14px; line-height: 1; }
 
-/* Compact 2D Track Field Map */
+/* Compact 2D Track Field Map (zero blur) */
 .f1-field-map {
-  width: 90px;
-  height: 90px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.68);
-  backdrop-filter: blur(5px);
-  border: 1px solid rgba(248, 250, 252, 0.18);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(248, 250, 252, 0.20);
   display: inline-flex;
   align-items: center;
   justify-content: center;

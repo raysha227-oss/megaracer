@@ -139,6 +139,9 @@ export class RaceControl2026 {
   private readonly weatherShiftLap: number;
   private readonly targetWeather: WeatherState;
   private playerManualDrsClosedZone = -1;
+  private playerOverheatSec = 0;
+  private playerRetiredTimerSec = 0;
+  private aiRetirementCount = 0;
 
   // Scratch structs (zero per-frame allocations)
   private readonly tmpSample: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
@@ -287,7 +290,15 @@ export class RaceControl2026 {
     }
 
     const lenM = opts.track.lengthMeters;
-    const baseEstLapSec = opts.track.data.lengthKm * 14.5;
+    let curvSum = 0;
+    for (let k = 0; k < 64; k++) {
+      opts.track.sampleAt(k / 64, this.tmpSample);
+      curvSum += Math.abs(this.tmpSample.curv);
+    }
+    const avgCurv = curvSum / 64;
+    // Maps Monza (low avgCurv ~0.0038 -> ~14.5 s/km = 84s) to Monaco (high avgCurv ~0.015 -> ~21.5 s/km = 72s)
+    const secPerKm = clamp(12.2 + avgCurv * 620, 14.3, 21.8);
+    const baseEstLapSec = opts.track.data.lengthKm * secPerKm;
     if (opts.sessionMode === 'RACE') {
       // Authentic 2x2 standing starting grid safely behind the start gantry
       const spacingM = 8.2;
@@ -492,9 +503,10 @@ export class RaceControl2026 {
       this.physicsCtx.rewardPitBonusSec = r.isPlayer ? this.engineer.rewards.pitStopBonusSec : 0;
       this.track.sampleAt(r.state.t, this.tmpSample);
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
+      // 2026 FIA Active Aero Straight Mode (SM): available to EVERY car on EVERY lap inside any SM activation zone!
       const drsZone = this.track.getDrsZoneAt(r.state.t);
-      const canUseDrs = this.weather === 'DRY' && this.flag === 'GREEN' && (r.state.pitState === 'ON_TRACK' || r.state.pitState === 'REQUESTED');
-      if (drsZone && canUseDrs && r.state.drsArmedZoneIdx === drsZone.index) {
+      const canUseSm = this.weather !== 'WET' && this.flag === 'GREEN' && (r.state.pitState === 'ON_TRACK' || r.state.pitState === 'REQUESTED');
+      if (drsZone && canUseSm) {
         r.state.drsAvailable = true;
       } else {
         r.state.drsAvailable = false;
@@ -502,11 +514,12 @@ export class RaceControl2026 {
         if (!drsZone && r.isPlayer) this.playerManualDrsClosedZone = -1;
       }
       this.physicsCtx.drsZoneActive = r.state.drsAvailable;
+      this.physicsCtx.overtakeEligible = r.state.overtakeEligible;
 
       if (r.isPlayer && !autopilotActive) {
         this.physicsCtx.assistMode = this.assistMode;
         this.physicsCtx.steerSensMult = steerSensMult;
-        // Track manual close via F so auto-DRS in BALANCED/EASY never fights the driver
+        // Track manual close via F so auto-SM in BALANCED/EASY never fights the driver
         if (playerInput.toggleDrs && r.state.drsActive && drsZone) {
           this.playerManualDrsClosedZone = drsZone.index;
         } else if (
@@ -534,25 +547,21 @@ export class RaceControl2026 {
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
       }
 
-      // FIA DRS Detection Line Check (arms DRS for upcoming zone if gap <= 1.00s in Race from Lap 2+, or always in Practice/Quali)
+      // 2026 FIA Overtake Mode Detection Line Check (arms extra electrical boost for next sector if <= 1.00s in Race Lap 2+)
       for (let zi = 0; zi < drsZones.length; zi++) {
         const z = drsZones[zi];
         if (this.crossedT(prevT, r.state.t, z.detectionT)) {
-          if (this.weather === 'DRY' && this.flag === 'GREEN') {
-            if (this.sessionMode !== 'RACE') {
-              r.state.drsArmedZoneIdx = zi;
-            } else if (r.state.lap >= 2 && this.getGapToAheadSec(r) <= 1.0) {
-              r.state.drsArmedZoneIdx = zi;
+          if (this.weather !== 'WET' && this.flag === 'GREEN') {
+            if (this.sessionMode === 'RACE' && r.state.lap >= 2 && this.getGapToAheadSec(r) <= 1.0) {
+              r.state.overtakeEligible = true;
+            } else if (this.sessionMode !== 'RACE') {
+              r.state.overtakeEligible = false;
             } else {
-              r.state.drsArmedZoneIdx = -1;
+              r.state.overtakeEligible = false;
             }
           } else {
-            r.state.drsArmedZoneIdx = -1;
+            r.state.overtakeEligible = false;
           }
-        }
-        if (this.crossedT(prevT, r.state.t, z.endT) && r.state.drsArmedZoneIdx === zi) {
-          r.state.drsArmedZoneIdx = -1;
-          r.state.drsActive = false;
         }
       }
 
@@ -638,14 +647,57 @@ export class RaceControl2026 {
       // FIA Track Limits Detection (all 4 wheels outside white line)
       this.checkTrackLimits(r);
 
-      // Organic AI Mechanical Reliability Check
-      if (!r.isPlayer && !r.state.retired && r.state.lap >= 2 && Math.random() < (r.reliabilityPu + r.reliabilityChassis) * 0.0005 * stepDt) {
+      // Organic Mechanical Reliability Check (AI weighted by real 2026 reliability; capped at 3 per race)
+      if (
+        !r.isPlayer &&
+        !r.state.retired &&
+        this.sessionMode === 'RACE' &&
+        r.state.lap >= 2 &&
+        this.aiRetirementCount < 3 &&
+        Math.random() < (r.reliabilityPu + r.reliabilityChassis) * 0.0038 * stepDt
+      ) {
+        this.aiRetirementCount += 1;
         r.state.retired = true;
         r.state.retiredTimerSec = 0;
         r.state.retiredCleared = false;
-        r.state.breakdownLabel = Math.random() < 0.65 ? 'POWER UNIT FAILURE' : 'HYDRAULIC FAILURE';
-        this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
-        if (Math.random() < 0.35 && this.scTimerSec <= 0) this.vscTimerSec = 14;
+        const roll = Math.random();
+        r.state.breakdownLabel = roll < 0.55 ? 'POWER UNIT FAILURE' : roll < 0.82 ? 'HYDRAULIC FAILURE' : 'GEARBOX FAILURE';
+        this.yellowTimerSec = Math.max(this.yellowTimerSec, 11);
+        if (Math.random() < 0.25 && this.scTimerSec <= 0) this.vscTimerSec = 14;
+        this.engineer.reportCarStopped?.(r.driverCode, r.state.breakdownLabel, nowMs);
+      }
+
+      // Player Mechanical Breakdowns in RACE (overheat failure in all modes; rare reliability failure in BALANCED/SIM)
+      if (r.isPlayer && this.sessionMode === 'RACE') {
+        if (!r.state.retired) {
+          if (r.state.overheatLevel >= 0.98) {
+            this.playerOverheatSec += stepDt;
+            if (this.playerOverheatSec >= 3.0) {
+              r.state.retired = true;
+              r.state.breakdownLabel = 'POWER UNIT FAILURE';
+              this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
+            }
+          } else {
+            this.playerOverheatSec = Math.max(0, this.playerOverheatSec - stepDt * 0.5);
+          }
+
+          if (
+            !r.state.retired &&
+            this.assistMode !== 'EASY' &&
+            r.state.lap >= 2 &&
+            Math.random() < (r.reliabilityPu + r.reliabilityChassis) * 0.0008 * stepDt
+          ) {
+            r.state.retired = true;
+            r.state.breakdownLabel = Math.random() < 0.6 ? 'POWER UNIT FAILURE' : 'HYDRAULIC FAILURE';
+            this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
+          }
+        } else if (!this.raceFinished) {
+          this.playerRetiredTimerSec += stepDt;
+          if (this.playerRetiredTimerSec >= 3.5) {
+            this.raceFinished = true;
+            this.flag = 'CHEQUERED';
+          }
+        }
       }
     }
 
@@ -711,10 +763,15 @@ export class RaceControl2026 {
       this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * baseLat;
       this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * baseLat;
       this.recoveryTruckPose.yaw = this.tmpSample.yaw;
-    } else if (timer < 10.5) {
-      // Phase 2c: Hauling car laterally off-circuit beyond the run-off edge
-      const u = clamp((timer - 7.0) / 3.5, 0, 1);
-      const haulLat = baseLat + sideSign * (14 * u);
+    } else if (timer < 12.5) {
+      // Phase 2c: Drive flatbed forward cleanly along the outer verge (never clips sideways through barriers!)
+      const u = clamp((timer - 7.0) / 5.5, 0, 1);
+      const haulT = wrapT(tow.state.t + (42 * u) / lenM);
+      this.track.sampleAt(haulT, this.tmpSample);
+      const hwAt = this.track.getHalfWidthAt(haulT);
+      const maxVerge = this.track.getBarrierHalfWidthAt ? this.track.getBarrierHalfWidthAt(haulT, sideSign) - 1.6 : hwAt + 4.2;
+      const haulLat = sideSign * Math.min(Math.abs(baseLat), Math.max(hwAt + 2.4, maxVerge));
+      tow.state.t = haulT;
       tow.state.lateralOffset = haulLat;
       syncWorldFromTrack(tow.state, this.physicsCtx);
       this.recoveryTruckPose.visible = true;
@@ -874,7 +931,7 @@ export class RaceControl2026 {
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.72 * r.wetSkill : this.weather === 'DAMP' ? 0.86 * r.wetSkill : 1.0;
-    const basePace = r.isPlayer ? 0.99 : (0.955 + (r.paceMult - 0.95) * 0.85) * weatherPace;
+    const basePace = r.isPlayer ? 0.99 : (0.905 + (r.paceMult - 0.95) * 0.55) * weatherPace;
     const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
 
     // Sample current curvature + look-ahead + behind for authentic out-in-out racing line!
@@ -888,14 +945,14 @@ export class RaceControl2026 {
     const curvBack24 = this.tmpSample.curv;
     const curvLook = curvNow * 0.58 + curv14 * 0.42;
 
-    // Multi-horizon braking look-ahead calibrated to real F1 grip curve (baseMech=18.4, V_AERO_REF=75.0, aeroG=3.32*9.81)
+    // Multi-horizon braking look-ahead calibrated to real 2026 F1 grip curve
     let targetSpeed = Math.min(104 * basePace, this.physicsCtx.speedCapMs ?? 105);
     const gripScale =
       (r.state.tyreWear > 0.65 ? 0.86 : 1.0) *
       weatherPace *
       (Math.abs(r.state.lateralOffset) > halfW + 0.6 ? 0.68 : 1.0);
     const aeroCoeff = (3.32 * 9.81 * 0.94 * gripScale) / (75.0 * 75.0);
-    const driverCornerScale = clamp(basePace, 0.93, 1.03);
+    const driverCornerScale = clamp(basePace, 0.90, 0.99);
     const horizDist = [6, 16, 26, 38, 50, 64, 78, 92, 108, 124, 140, 156, 172, 188, 206, 224, 244, 264, 284];
     for (let h = 0; h < horizDist.length; h++) {
       const dm = horizDist[h];
@@ -906,9 +963,9 @@ export class RaceControl2026 {
       if (denom <= 0.0006) continue;
       const marginMult = (absC > 0.055 ? 0.82 : absC > 0.028 ? 0.88 : 0.94) * driverCornerScale;
       const safeCornerMs = clamp(Math.sqrt((18.4 * gripScale) / denom) * marginMult, 14, 102);
-      // Authentic late-braking F1 deceleration envelope (31.0 m/s^2 with 11m buffer; slightly earlier for heavy hairpins)
-      const decel = absC > 0.055 ? 28.5 : 31.0;
-      const bufferM = absC > 0.055 ? 12 : 11;
+      // Balanced human-beatable braking envelope (rewards player late-braking!)
+      const decel = absC > 0.055 ? 25.5 : 27.8;
+      const bufferM = 13.5;
       const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * decel * Math.max(0, dm - bufferM));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
@@ -1104,26 +1161,26 @@ export class RaceControl2026 {
     steerTargetLat = clamp(steerTargetLat, -(halfW - 1.5), halfW - 1.5);
 
     // Competitive Dynamic Pack Envelope (RACE mode only — Practice/Quali stay 100% pure pace!):
-    // Keeps the best AI within ~1.0s ahead of an actively racing player (inside slipstream & DRS range!)
-    // while chasing rivals press hard from behind.
+    // Keeps the best AI within ~0.95s ahead of an actively racing player (inside slipstream & Overtake Mode range!)
+    // without unfairly rocket-boosting rivals behind.
     if (
       !r.isPlayer &&
       this.sessionMode === 'RACE' &&
       this.raceStarted &&
       !this.player.state.retired &&
       !isInsidePitLane(this.player.state.pitState) &&
-      this.player.state.speedMs > 16
+      this.player.state.speedMs > 8
     ) {
-      const playerRefSpeed = Math.max(40, this.player.state.speedMs);
+      const playerRefSpeed = Math.max(32, this.player.state.speedMs);
       const gapAheadSec = ((r.state.totalProgress - this.player.state.totalProgress) * lenM) / playerRefSpeed;
-      if (gapAheadSec > 0.25 && gapAheadSec < 0.85) {
-        const ease = 1.0 - ((gapAheadSec - 0.25) / 0.60) * 0.14;
+      if (gapAheadSec > 0.20 && gapAheadSec < 0.78) {
+        const ease = 1.0 - ((gapAheadSec - 0.20) / 0.58) * 0.14;
         targetSpeed *= ease;
-      } else if (gapAheadSec >= 0.85) {
-        const capMult = clamp(0.95 - (gapAheadSec - 0.85) * 0.35, 0.68, 0.95);
-        targetSpeed = Math.min(targetSpeed, Math.max(18, this.player.state.speedMs * capMult));
-      } else if (gapAheadSec < -0.25 && gapAheadSec > -3.5) {
-        targetSpeed *= 1.0 + clamp((-gapAheadSec - 0.25) * 0.03, 0, 0.06);
+      } else if (gapAheadSec >= 0.78) {
+        const capMult = clamp(0.94 - (gapAheadSec - 0.78) * 0.35, 0.65, 0.94);
+        targetSpeed = Math.min(targetSpeed, Math.max(14, this.player.state.speedMs * capMult));
+      } else if (gapAheadSec < -1.0 && gapAheadSec > -4.5) {
+        targetSpeed *= 1.0 + clamp((-gapAheadSec - 1.0) * 0.008, 0, 0.02);
       }
     }
 
@@ -1218,13 +1275,13 @@ export class RaceControl2026 {
     inp.deploy =
       !r.isPlayer &&
       !noOvertakeFlag &&
-      r.state.ersCharge > 25 &&
-      inp.throttle > 0.85 &&
-      Math.abs(curvNow) < 0.008 &&
-      (this.track.isInOvertakeZone(r.state.t) ||
-        Boolean(closestAhead && closestDist < 36) ||
-        (r.state.speedMs > 42 && r.state.speedMs < 80));
-    inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(curvNow) < 0.005;
+      r.state.ersCharge > 40 &&
+      inp.throttle > 0.88 &&
+      Math.abs(curvNow) < 0.007 &&
+      (r.state.overtakeEligible ||
+        (this.track.isInOvertakeZone(r.state.t) && Boolean(closestAhead && closestDist < 32)) ||
+        Boolean(closestAhead && closestDist < 26));
+    inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(curvNow) < 0.006;
   }
 
   private resolveCollisions(): void {
@@ -1303,6 +1360,21 @@ export class RaceControl2026 {
             }
             if (relLat > 11.5) {
               a.state.puncture = true;
+            }
+          }
+        }
+        // Keep cars strictly on their own side of the pit dividing wall after separation!
+        const pit = this.track.data.pitLane;
+        const pitDir = pit.side === 'right' ? 1 : -1;
+        const wallTStart = wrapT(pit.entryLineT + 0.0022);
+        const wallTEnd = wrapT(pit.exitLineT + 0.0005);
+        for (const car of [a, b]) {
+          if (isInRangeT(car.state.t, wallTStart, wallTEnd)) {
+            const hw = this.track.getHalfWidthAt(car.state.t);
+            const wallCenter = hw + 1.85;
+            const maxTrackLat = wallCenter - 0.28 - 0.95;
+            if ((car.state.pitState === 'ON_TRACK' || car.state.pitState === 'REQUESTED') && car.state.lateralOffset * pitDir > maxTrackLat) {
+              car.state.lateralOffset = pitDir * maxTrackLat;
             }
           }
         }

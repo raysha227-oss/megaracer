@@ -96,6 +96,7 @@ export interface FastHudFrame {
   ersCharge: number; // 0..100
   ersActiveState: 'CHARGING' | 'BALANCED' | 'DEPLOYING';
   overtakeActive: boolean;
+  overtakeEligible?: boolean;
   drsAvailable?: boolean;
   drsActive?: boolean;
   offTrack?: boolean;
@@ -130,6 +131,7 @@ export interface CalmHudSnapshot {
   autopilotActive: boolean;
   lapInvalidated: boolean;
   offTrack?: boolean;
+  overtakeEligible?: boolean;
   drsAvailable?: boolean;
   drsActive?: boolean;
   timePenaltySec: number;
