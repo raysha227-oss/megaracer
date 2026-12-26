@@ -44,6 +44,22 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onCycleCamera,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
+  const [towerOpen, setTowerOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' && e.code !== 'Tab') return;
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
+      setTowerOpen((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   const speedRef = useRef<HTMLSpanElement | null>(null);
   const gearRef = useRef<HTMLSpanElement | null>(null);
@@ -379,30 +395,72 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
           </div>
 
-          {snap.timingTower && snap.timingTower.length > 0 && (
-            <div className="f1-timing-tower" aria-label="Live timing tower">
-              {snap.timingTower.map((row) => (
-                <div key={row.code} className={`f1-tt-row ${row.isPlayer ? 'is-player' : ''}`}>
-                  <span className="f1-tt-pos">{row.pos}</span>
-                  <i className="f1-tt-bar" style={{ background: row.teamHex }} />
-                  <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
-                  <span className="f1-tt-time">
-                    {row.retired
-                      ? 'DNF'
-                      : row.inPit
-                        ? 'PIT'
-                        : row.outLap
-                          ? 'OUT'
-                          : row.pos === 1 && row.bestLapSec !== null
-                            ? formatLapTime(row.bestLapSec)
-                            : row.gapSec !== null
-                              ? `+${row.gapSec.toFixed(3)}`
-                              : '--'}
-                  </span>
+          {snap.timingTower && snap.timingTower.length > 0 && (() => {
+            const rows = snap.timingTower;
+            const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
+            const winStart = Math.max(0, Math.min(rows.length - 3, pIdx - 1));
+            const battleRows = rows.slice(winStart, winStart + 3);
+            const fmtRowVal = (row: typeof rows[number]) =>
+              row.retired
+                ? 'DNF'
+                : row.inPit
+                  ? 'PIT'
+                  : row.outLap
+                    ? 'OUT'
+                    : row.pos === 1 && row.bestLapSec !== null
+                      ? formatLapTime(row.bestLapSec)
+                      : row.gapSec !== null
+                        ? `+${row.gapSec.toFixed(3)}`
+                        : '--';
+            return (
+              <>
+                <div className="f1-card f1-battle-bar" aria-label="Battle bar">
+                  {battleRows.map((row) => (
+                    <span
+                      key={row.code}
+                      className={`f1-battle-item ${row.isPlayer ? 'is-player' : ''}`}
+                    >
+                      <span className="f1-battle-pos">P{row.pos}</span>
+                      <i className="f1-battle-dot" style={{ background: row.teamHex }} />
+                      <span className="f1-battle-code">{row.code}</span>
+                      {row.retired || row.inPit || row.outLap ? (
+                        <span className="f1-battle-gap">{fmtRowVal(row)}</span>
+                      ) : row.gapSec !== null && row.pos > 1 ? (
+                        <span className="f1-battle-gap">+{row.gapSec.toFixed(1)}</span>
+                      ) : row.pos === 1 && row.bestLapSec !== null ? (
+                        <span className="f1-battle-gap">{formatLapTime(row.bestLapSec)}</span>
+                      ) : null}
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    className="f1-battle-toggle"
+                    onClick={() => setTowerOpen((v) => !v)}
+                    aria-expanded={towerOpen}
+                    title="Toggle standings (Tab)"
+                  >
+                    {towerOpen ? 'HIDE' : 'GRID'} <kbd>TAB</kbd>
+                  </button>
                 </div>
-              ))}
-            </div>
-          )}
+
+                {towerOpen && (
+                  <div className="f1-card f1-timing-drawer" aria-label="Live timing standings">
+                    {rows.map((row, i) => (
+                      <React.Fragment key={row.code}>
+                        {i > 0 && row.pos - rows[i - 1].pos > 1 && <div className="f1-tt-sep" />}
+                        <div className={`f1-tt-row ${row.isPlayer ? 'is-player' : ''}`}>
+                          <span className="f1-tt-pos">{row.pos}</span>
+                          <i className="f1-tt-bar" style={{ background: row.teamHex }} />
+                          <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
+                          <span className="f1-tt-time">{fmtRowVal(row)}</span>
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* TOP CENTER: ACC-Style Proximity Radar + Corner Turn-In Visual Cue + Start Lights + Flag */}

@@ -15,6 +15,25 @@ function isInsidePitLane(pitState: PitState): boolean {
   );
 }
 
+function pickTeamBadgeHex(livery: { primary: string; secondary: string; accent: string }): string {
+  const candidates = [livery.primary, livery.secondary, livery.accent];
+  for (const hex of candidates) {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) continue;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const satRange = max - min;
+    if (lum <= 0.84 && lum >= 0.12 && satRange >= 0.15) {
+      return hex;
+    }
+  }
+  return livery.primary;
+}
+
 export type AiBrainState =
   | 'START_AVOID'
   | 'RACE_AND_DEFEND'
@@ -55,6 +74,7 @@ export interface GridRacer {
   colorHex: number;
   secondaryHex: number;
   accentHex: number;
+  badgeHex: string;
   paceMult: number;
   wetSkill: number;
   errorRate: number;
@@ -183,6 +203,7 @@ export class RaceControl2026 {
       const colorHex = parseInt(team.livery.primary.replace('#', ''), 16);
       const secondaryHex = parseInt(team.livery.secondary.replace('#', ''), 16);
       const accentHex = parseInt(team.livery.accent.replace('#', ''), 16);
+      const badgeHex = pickTeamBadgeHex(team.livery);
       for (const drv of team.drivers) {
         const isPlayer = team.id === opts.playerTeamId && drv.id === opts.playerDriverId;
         const r: GridRacer = {
@@ -196,6 +217,7 @@ export class RaceControl2026 {
           colorHex,
           secondaryHex,
           accentHex,
+          badgeHex,
           paceMult: drv.paceMult,
           wetSkill: drv.wetSkill,
           errorRate: drv.errorRate,
@@ -1201,13 +1223,15 @@ export class RaceControl2026 {
     const standings = this.getStandings();
     const pIdx = standings.indexOf(this.player);
     const keepIdx = new Set<number>();
-    for (let i = 0; i < Math.min(8, standings.length); i++) keepIdx.add(i);
-    if (pIdx >= 8) {
-      for (let i = Math.max(0, pIdx - 1); i <= Math.min(standings.length - 1, pIdx + 2); i++) {
+    if (pIdx < 5) {
+      for (let i = 0; i < Math.min(8, standings.length); i++) keepIdx.add(i);
+    } else {
+      for (let i = 0; i < Math.min(5, standings.length); i++) keepIdx.add(i);
+      for (let i = Math.max(0, pIdx - 1); i <= Math.min(standings.length - 1, pIdx + 1); i++) {
         keepIdx.add(i);
       }
     }
-    const sortedIndices = Array.from(keepIdx).sort((a, b) => a - b);
+    const sortedIndices = Array.from(keepIdx).sort((a, b) => a - b).slice(0, 8);
     const leaderBest = standings[0]?.state.bestLapSec ?? null;
     const leaderProg = standings[0]?.state.totalProgress ?? 0;
     const lenM = this.track.lengthMeters;
@@ -1228,7 +1252,7 @@ export class RaceControl2026 {
       return {
         pos: idx + 1,
         code: r.driverCode,
-        teamHex: `#${r.secondaryHex.toString(16).padStart(6, '0')}`,
+        teamHex: r.badgeHex,
         isPlayer: r.isPlayer,
         bestLapSec: r.state.bestLapSec,
         gapSec,
