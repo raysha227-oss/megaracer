@@ -253,7 +253,7 @@ export class RaceControl2026 {
           defendCooldownSec: 0,
           errorTimerSec: 0,
           wheelSpin: 0,
-          startReactionSec: 0.16 + Math.random() * 0.34,
+          startReactionSec: 0.10 + Math.random() * 0.18,
           fakePitAnnounced: false,
           bestQualiLapSec: null,
         };
@@ -313,7 +313,7 @@ export class RaceControl2026 {
         if (r.isPlayer) {
           r.state.tcAbsLevel = this.assistMode === 'SIM' ? 'OFF' : this.assistMode === 'EASY' ? 'HIGH' : 'LOW';
         } else {
-          r.state.tcAbsLevel = 'HIGH';
+          r.state.tcAbsLevel = 'LOW';
         }
         r.state.vLong = r.state.speedMs;
         syncWorldFromTrack(r.state, this.physicsCtx);
@@ -342,7 +342,7 @@ export class RaceControl2026 {
         r.state.speedMs = startSpeedMs;
         r.state.vLong = startSpeedMs;
         r.state.lapTimeSec = 0;
-        r.state.tcAbsLevel = 'HIGH';
+        r.state.tcAbsLevel = 'LOW';
 
         // Seed ~12 AI drivers with realistic provisional banker times for authentic live tower
         if (aiIdx % 7 !== 0 && aiIdx % 5 !== 0) {
@@ -932,7 +932,7 @@ export class RaceControl2026 {
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.72 * r.wetSkill : this.weather === 'DAMP' ? 0.86 * r.wetSkill : 1.0;
-    const basePace = r.isPlayer ? 0.99 : (0.905 + (r.paceMult - 0.95) * 0.55) * weatherPace;
+    const basePace = r.isPlayer ? 1.0 : (0.96 + (r.paceMult - 0.95) * 0.70) * weatherPace;
     const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
 
     // Sample current curvature + look-ahead + behind for authentic out-in-out racing line!
@@ -947,14 +947,16 @@ export class RaceControl2026 {
     const curvLook = curvNow * 0.58 + curv14 * 0.42;
 
     // Multi-horizon braking look-ahead calibrated to real 2026 F1 grip curve
-    let targetSpeed = Math.min(104 * basePace, this.physicsCtx.speedCapMs ?? 105);
+    let targetSpeed = Math.min(106, this.physicsCtx.speedCapMs ?? 106);
     const gripScale =
       (r.state.tyreWear > 0.65 ? 0.86 : 1.0) *
       weatherPace *
       (Math.abs(r.state.lateralOffset) > halfW + 0.6 ? 0.68 : 1.0);
-    const aeroCoeff = (3.32 * 9.81 * 0.94 * gripScale) / (75.0 * 75.0);
-    const driverCornerScale = clamp(basePace, 0.90, 0.99);
-    const horizDist = [6, 16, 26, 38, 50, 64, 78, 92, 108, 124, 140, 156, 172, 188, 206, 224, 244, 264, 284];
+    const tyreAeroScale = gripScale * r.state.compoundGrip * (0.55 + 0.45 * r.state.teamPerf.highSpeedCorner);
+    const aeroCoeff = (3.32 * 9.81 * 0.96 * tyreAeroScale) / (75.0 * 75.0);
+    const mechBase = 18.6 * tyreAeroScale;
+    const driverCornerScale = clamp(basePace, 0.955, 1.025);
+    const horizDist = [0, 5, 11, 18, 26, 36, 48, 62, 76, 92, 108, 126, 144, 164, 186, 210, 236, 264, 294];
     for (let h = 0; h < horizDist.length; h++) {
       const dm = horizDist[h];
       this.track.sampleAt(wrapT(r.state.t + dm / lenM), this.tmpSample);
@@ -962,11 +964,11 @@ export class RaceControl2026 {
       if (absC < 0.0022) continue;
       const denom = absC - aeroCoeff;
       if (denom <= 0.0006) continue;
-      const marginMult = (absC > 0.055 ? 0.82 : absC > 0.028 ? 0.88 : 0.94) * driverCornerScale;
-      const safeCornerMs = clamp(Math.sqrt((18.4 * gripScale) / denom) * marginMult, 14, 102);
-      // Balanced human-beatable braking envelope (rewards player late-braking!)
-      const decel = absC > 0.055 ? 25.5 : 27.8;
-      const bufferM = 13.5;
+      const marginMult = (absC > 0.045 ? 0.81 : absC > 0.022 ? 0.91 : 0.97) * driverCornerScale;
+      const safeCornerMs = clamp(Math.sqrt(mechBase / denom) * marginMult, 14, 104);
+      // Speed-matched F1 braking envelope (accurate for both 330->65 hairpins & high-speed sweepers)
+      const decel = absC > 0.045 ? 23.0 : absC > 0.022 ? 27.5 : 31.0;
+      const bufferM = absC > 0.045 ? 12.5 : 10.0;
       const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * decel * Math.max(0, dm - bufferM));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
@@ -1189,14 +1191,14 @@ export class RaceControl2026 {
     ) {
       const playerRefSpeed = Math.max(32, this.player.state.speedMs);
       const gapAheadSec = ((r.state.totalProgress - this.player.state.totalProgress) * lenM) / playerRefSpeed;
-      if (gapAheadSec > 0.20 && gapAheadSec < 0.78) {
-        const ease = 1.0 - ((gapAheadSec - 0.20) / 0.58) * 0.14;
+      if (gapAheadSec > 0.65 && gapAheadSec < 0.92) {
+        const ease = 1.0 - ((gapAheadSec - 0.65) / 0.27) * 0.09;
         targetSpeed *= ease;
-      } else if (gapAheadSec >= 0.78) {
-        const capMult = clamp(0.94 - (gapAheadSec - 0.78) * 0.35, 0.65, 0.94);
-        targetSpeed = Math.min(targetSpeed, Math.max(14, this.player.state.speedMs * capMult));
-      } else if (gapAheadSec < -1.0 && gapAheadSec > -4.5) {
-        targetSpeed *= 1.0 + clamp((-gapAheadSec - 1.0) * 0.008, 0, 0.02);
+      } else if (gapAheadSec >= 0.92) {
+        const capMult = clamp(0.95 - (gapAheadSec - 0.92) * 0.42, 0.68, 0.95);
+        targetSpeed = Math.min(targetSpeed, Math.max(40, this.player.state.speedMs * capMult));
+      } else if (gapAheadSec < -0.45 && gapAheadSec > -5.5) {
+        targetSpeed *= 1.0 + clamp((-gapAheadSec - 0.45) * 0.012, 0, 0.035);
       }
     }
 
@@ -1274,30 +1276,32 @@ export class RaceControl2026 {
     if (Math.abs(r.state.slipAngle) > 0.12 && r.state.speedMs > 12) {
       inp.throttle = 0;
       inp.brake = 0;
-    } else if (r.state.speedMs > targetSpeed + 1.0) {
+    } else if (r.state.speedMs > targetSpeed + 0.8) {
       inp.throttle = 0;
-      const steerBrakeFade = 1.0 - 0.55 * clamp(Math.abs(inp.steer) - 0.15, 0, 0.85);
-      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.24, 0.18, 1) * steerBrakeFade;
-    } else if (r.state.speedMs > targetSpeed - 0.4) {
-      inp.throttle = 0.42;
+      const excess = r.state.speedMs - targetSpeed;
+      const steerBrakeFade = excess > 4.5 ? 1.0 : 1.0 - 0.35 * clamp(Math.abs(inp.steer) - 0.35, 0, 0.65);
+      inp.brake = clamp(excess * 0.32, 0.24, 1) * steerBrakeFade;
+    } else if (r.state.speedMs > targetSpeed - 0.5) {
+      inp.throttle = clamp(0.68 + (targetSpeed - r.state.speedMs) * 0.40, 0.40, 0.96);
       inp.brake = 0;
     } else {
-      const steerMod = Math.max(0, Math.abs(inp.steer) - 0.45) * 0.18;
-      const slipMod = Math.max(0, Math.abs(r.state.slipAngle) - 0.06) * 2.0;
-      const tractionMod = clamp(1.0 - steerMod - slipMod, 0.45, 1.0);
-      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.22 + 0.65, 0.45, 1) * tractionMod;
+      const slipMod = Math.max(0, Math.abs(r.state.slipAngle) - 0.085) * 1.8;
+      const lockMod = r.state.speedMs > 16 ? Math.max(0, Math.abs(inp.steer) - 0.72) * 1.15 : 0;
+      inp.throttle = clamp(1.0 - slipMod - lockMod, 0.58, 1.0);
       inp.brake = 0;
     }
     inp.deploy =
       !r.isPlayer &&
       !noOvertakeFlag &&
-      r.state.ersCharge > 40 &&
-      inp.throttle > 0.88 &&
-      Math.abs(curvNow) < 0.007 &&
+      r.state.ersCharge > 25 &&
+      inp.throttle > 0.85 &&
+      Math.abs(curvNow) < 0.009 &&
       (r.state.overtakeEligible ||
-        (this.track.isInOvertakeZone(r.state.t) && Boolean(closestAhead && closestDist < 32)) ||
-        Boolean(closestAhead && closestDist < 26));
-    inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(curvNow) < 0.006;
+        r.defendHoldSec > 0 ||
+        (this.track.isInOvertakeZone(r.state.t) && Boolean(closestAhead && closestDist < 38)) ||
+        Boolean(closestAhead && closestDist < 34) ||
+        (r.state.speedMs > 28 && r.state.speedMs < 76 && r.state.ersCharge > 52));
+    inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(curvNow) < 0.007;
   }
 
   private resolveCollisions(): void {
