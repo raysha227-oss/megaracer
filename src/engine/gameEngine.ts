@@ -531,7 +531,7 @@ export class F1GameEngine {
       this.aiPose.wheelSpin = r.wheelSpin;
       this.aiPose.steerAngle = -r.state.steerApplied * 0.38;
       this.aiPose.compoundColorHex = COMPOUND_COLOR_HEX[r.state.compound] ?? 0xef4444;
-      this.aiPose.ersColorHex = r.state.retired || r.state.pitState !== 'ON_TRACK'
+      this.aiPose.ersColorHex = r.state.retired || (r.state.pitState !== 'ON_TRACK' && r.state.pitState !== 'REQUESTED')
         ? 0xef4444
         : r.state.overtakeActive
           ? 0x22d3ee

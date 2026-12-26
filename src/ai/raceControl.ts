@@ -1,10 +1,19 @@
 import type { AssistMode, RaceFlag, SectorStatus, SessionMode, TimingTowerEntry, WeatherState } from '../hud/hudTypes';
-import type { CarState, DriverInput, TeamPerfTraits } from '../physics/types';
+import type { CarState, DriverInput, PitState, TeamPerfTraits } from '../physics/types';
 import { createInitialCarState } from '../physics/types';
 import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, type TrackPhysicsContext } from '../physics/f1Physics';
 import { deltaT, forwardDeltaT, isInRangeT, wrapT, type FrenetSample, type TrackData2026, type TrackRuntime2026 } from '../track/trackRuntime2026';
 import type { RaceEngineer } from '../radio/raceEngineer';
 import type { QualifyingGridSlot } from '../hub/SessionHub';
+
+function isInsidePitLane(pitState: PitState): boolean {
+  return (
+    pitState === 'FAST_LANE' ||
+    pitState === 'BOX_TURN_IN' ||
+    pitState === 'SERVICING' ||
+    pitState === 'BOX_RELEASE'
+  );
+}
 
 export type AiBrainState =
   | 'START_AVOID'
@@ -450,7 +459,7 @@ export class RaceControl2026 {
       this.track.sampleAt(r.state.t, this.tmpSample);
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
       const drsZone = this.track.getDrsZoneAt(r.state.t);
-      const canUseDrs = this.weather === 'DRY' && this.flag === 'GREEN' && r.state.pitState === 'ON_TRACK';
+      const canUseDrs = this.weather === 'DRY' && this.flag === 'GREEN' && (r.state.pitState === 'ON_TRACK' || r.state.pitState === 'REQUESTED');
       if (drsZone && canUseDrs && r.state.drsArmedZoneIdx === drsZone.index) {
         r.state.drsAvailable = true;
       } else {
@@ -711,7 +720,7 @@ export class RaceControl2026 {
     const refSpeed = Math.max(18, car.state.speedMs);
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
-      if (o === car || o.state.retired || o.state.pitState !== 'ON_TRACK') continue;
+      if (o === car || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
       const distM = forwardDeltaT(car.state.t, o.state.t) * lenM;
       if (distM > 1.5 && distM < 130) {
         const g = distM / refSpeed;
@@ -748,7 +757,7 @@ export class RaceControl2026 {
   }
 
   private checkTrackLimits(r: GridRacer): void {
-    if (r.state.pitState !== 'ON_TRACK' || r.state.retired) {
+    if (isInsidePitLane(r.state.pitState) || r.state.retired) {
       r.state.offTrack = false;
       return;
     }
@@ -779,11 +788,11 @@ export class RaceControl2026 {
   }
 
   private computeSlipstream(car: GridRacer): number {
-    if (car.state.pitState !== 'ON_TRACK' || car.state.speedMs < 35) return 0;
+    if (isInsidePitLane(car.state.pitState) || car.state.speedMs < 35) return 0;
     let best = 0;
     for (let i = 0; i < this.racers.length; i++) {
       const other = this.racers[i];
-      if (other === car || other.state.retired || other.state.pitState !== 'ON_TRACK') continue;
+      if (other === car || other.state.retired || isInsidePitLane(other.state.pitState)) continue;
       const distM = forwardDeltaT(car.state.t, other.state.t) * this.track.lengthMeters;
       if (distM > 4 && distM < 34 && Math.abs(other.state.lateralOffset - car.state.lateralOffset) < 2.6) {
         best = Math.max(best, (1 - distM / 34) * 0.11);
@@ -797,7 +806,7 @@ export class RaceControl2026 {
     if (Math.abs(candLat) > halfW - 1.25) return false;
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
-      if (o === self || o.state.pitState !== 'ON_TRACK') continue;
+      if (o === self || isInsidePitLane(o.state.pitState)) continue;
       const dLong = deltaT(self.state.t, o.state.t) * this.track.lengthMeters;
       if (dLong >= minBackM && dLong <= maxFrontM && Math.abs(o.state.lateralOffset - candLat) < latPad) {
         return false;
@@ -905,7 +914,7 @@ export class RaceControl2026 {
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
       if (o.state.totalProgress > leaderProgress) leaderProgress = o.state.totalProgress;
-      if (o === r || o.state.pitState !== 'ON_TRACK') continue;
+      if (o === r || isInsidePitLane(o.state.pitState)) continue;
       const distM = forwardDeltaT(r.state.t, o.state.t) * lenM;
       const latDiff = Math.abs(o.state.lateralOffset - r.state.lateralOffset);
       if (distM > 1.5 && distM < 42 && latDiff < 2.55) {
@@ -920,7 +929,7 @@ export class RaceControl2026 {
     if (!r.isPlayer && leaderProgress - r.state.totalProgress > 0.85 && this.sessionMode === 'RACE') {
       for (let i = 0; i < this.racers.length; i++) {
         const o = this.racers[i];
-        if (o === r || o.state.pitState !== 'ON_TRACK') continue;
+        if (o === r || isInsidePitLane(o.state.pitState)) continue;
         const behindM = forwardDeltaT(o.state.t, r.state.t) * lenM;
         if (behindM > 2 && behindM < 24 && o.state.totalProgress > r.state.totalProgress + 0.5) {
           const yieldLat = r.state.lateralOffset >= 0 ? halfW - 2.1 : -(halfW - 2.1);
@@ -1062,10 +1071,10 @@ export class RaceControl2026 {
     const lenM = this.track.lengthMeters;
     for (let i = 0; i < n; i++) {
       const a = this.racers[i];
-      if (a.state.pitState !== 'ON_TRACK' || a.state.ghostTimerSec > 0 || a.state.retired) continue;
+      if (isInsidePitLane(a.state.pitState) || a.state.ghostTimerSec > 0 || a.state.retired) continue;
       for (let j = i + 1; j < n; j++) {
         const b = this.racers[j];
-        if (b.state.pitState !== 'ON_TRACK' || b.state.ghostTimerSec > 0 || b.state.retired) continue;
+        if (isInsidePitLane(b.state.pitState) || b.state.ghostTimerSec > 0 || b.state.retired) continue;
         const dLong = deltaT(a.state.t, b.state.t) * lenM;
         const absLong = Math.abs(dLong);
         if (absLong > 4.9) continue;
