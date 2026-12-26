@@ -126,7 +126,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         const otState = f.overtakeActive ? 'active' : f.overtakeEligible ? 'avail' : 'off';
         overtakeBadgeRef.current.dataset.active = f.overtakeActive ? 'true' : 'false';
         overtakeBadgeRef.current.dataset.state = otState;
-        overtakeBadgeRef.current.textContent = f.overtakeActive ? 'OT ON' : f.overtakeEligible ? 'OT RDY' : 'OT';
+        overtakeBadgeRef.current.textContent = f.overtakeActive ? 'OT ON' : f.overtakeEligible ? 'OT +0.5' : 'OT';
       }
       if (drsBadgeRef.current) {
         const state = f.drsActive ? 'open' : f.drsAvailable ? 'avail' : 'off';
@@ -291,135 +291,121 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       <canvas ref={tagsCanvasRef} className="f1-tags-canvas" aria-hidden="true" />
 
       <div className="f1-hud-root" aria-live="polite">
-        {/* TOP LEFT: MR Emblem, Session, Position, Lap & Calm 2 Hz Timing */}
+        {/* TOP LEFT: Compact Dark F1 Tower + Left-Side Flags & Inline Penalty Pill */}
         <div className="f1-hud-top-left">
-          <div className="f1-card f1-timing-strip">
-            <span className="mr-brand-pill" title="MR Mega Racer">MR</span>
-            <div className="f1-divider" />
-            <div className="f1-stat">
-              <span className="f1-label">
-                {snap.sessionMode === 'RACE' ? 'RACE' : `PROV ${snap.sessionMode === 'QUALIFYING' ? 'QUALI' : 'PRAC'}`}
-              </span>
-              <span className="f1-value f1-pos">
-                P{snap.position}
-                <small>/{snap.totalCars}</small>
-              </span>
+          <div className="f1-left-row">
+            <div className="f1-tower-shell">
+              <div className="f1-tower-hdr">
+                <span className="mr-brand-pill-sm" title="MR Mega Racer">MR</span>
+                <span className="f1-tower-mode">
+                  {snap.sessionMode === 'RACE' ? 'RACE' : snap.sessionMode === 'QUALIFYING' ? 'QUALI' : 'PRAC'}
+                </span>
+                <span className="f1-tower-lap">
+                  L{snap.lap}/{snap.totalLaps}
+                </span>
+              </div>
+
+              {snap.timingTower && snap.timingTower.length > 0 && (() => {
+                const rows = snap.timingTower;
+                const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
+                const winStart = Math.max(0, Math.min(rows.length - 3, pIdx - 1));
+                const miniRows = rows.slice(winStart, winStart + 3);
+                const fmtRowVal = (row: typeof rows[number]) =>
+                  row.retired
+                    ? 'DNF'
+                    : row.inPit
+                      ? 'PIT'
+                      : row.outLap && snap.sessionMode !== 'RACE'
+                        ? 'OUT'
+                        : row.pos === 1 && row.bestLapSec !== null
+                          ? formatLapTime(row.bestLapSec)
+                          : row.gapSec !== null
+                            ? `+${row.gapSec.toFixed(1)}`
+                            : '--';
+                return (
+                  <div className="f1-mini-tower" aria-label="Position tower">
+                    {miniRows.map((row) => (
+                      <div key={row.code} className={`f1-mt-row ${row.isPlayer ? 'is-player' : ''}`}>
+                        <span className="f1-mt-pos">{row.pos}</span>
+                        <i className="f1-mt-bar" style={{ background: row.teamHex }} />
+                        <span className="f1-mt-code">{row.code}</span>
+                        <span className="f1-mt-gap">{fmtRowVal(row)}</span>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className="f1-mt-toggle"
+                      onClick={() => setTowerOpen((v) => !v)}
+                      aria-expanded={towerOpen}
+                      title="Toggle full standings (Tab)"
+                    >
+                      {towerOpen ? 'HIDE' : 'GRID'} <kbd>TAB</kbd>
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
-            <div className="f1-divider" />
-            <div className="f1-stat">
-              <span className="f1-label">LAP</span>
-              <span className="f1-value">
-                {snap.lap}
-                <small>/{snap.totalLaps}</small>
+
+            {/* Compact Flag & Inline Penalty Badges tucked neatly beside the tower (zero top-center clutter!) */}
+            <div className="f1-left-alerts">
+              {showFlag && <FlagBadge flag={snap.flag} />}
+              {snap.timePenaltySec > 0 && (
+                <span className="f1-pen-pill">+{snap.timePenaltySec}s</span>
+              )}
+              {snap.weather !== 'DRY' && (
+                <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+              )}
+              <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
+                OFF TRACK
               </span>
-            </div>
-            <div className="f1-divider" />
-            <div className="f1-stat">
-              <span className="f1-label">CURRENT</span>
-              <span ref={currLapRef} className="f1-value">0:00.000</span>
-            </div>
-            <div className="f1-divider" />
-            <div className="f1-stat">
-              <span className="f1-label">{snap.sessionMode === 'RACE' ? 'INTERVAL' : 'GAP P1'}</span>
-              <span className="f1-value">
-                {snap.intervalAheadSec === null
-                  ? snap.position === 1 ? 'LEADER' : '--'
-                  : `+${snap.intervalAheadSec.toFixed(2)}s`}
-              </span>
-            </div>
-            <div className="f1-divider" />
-            <div className="f1-stat">
-              <span className="f1-label">DELTA</span>
-              <span
-                className={`f1-value ${
-                  snap.lapDeltaSec === null
-                    ? ''
-                    : snap.lapDeltaSec <= 0
-                      ? 'text-good'
-                      : 'text-warn'
-                }`}
-              >
-                {formatSignedDelta(snap.lapDeltaSec)}
-              </span>
+              {snap.vscDeltaSec !== null && (
+                <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
+                  VSC {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(1)}s
+                </span>
+              )}
+              {snap.autopilotActive && <span className="f1-chip chip-autopilot">AUTO</span>}
+              {snap.lapInvalidated && !snap.autopilotActive && <span className="f1-chip chip-invalid">DEL</span>}
+              {snap.trackLimitWarnings > 0 && (
+                <span className="f1-chip chip-limits">TL {snap.trackLimitWarnings}/3</span>
+              )}
             </div>
           </div>
 
-          {snap.timingTower && snap.timingTower.length > 0 && (() => {
-            const rows = snap.timingTower;
-            const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
-            const winStart = Math.max(0, Math.min(rows.length - 3, pIdx - 1));
-            const battleRows = rows.slice(winStart, winStart + 3);
-            const fmtRowVal = (row: typeof rows[number]) =>
-              row.retired
-                ? 'DNF'
-                : row.inPit
-                  ? 'PIT'
-                  : row.outLap && snap.sessionMode !== 'RACE'
-                    ? 'OUT'
-                    : row.pos === 1 && row.bestLapSec !== null
-                      ? formatLapTime(row.bestLapSec)
-                      : row.gapSec !== null
-                        ? `+${row.gapSec.toFixed(1)}`
-                        : '--';
-            return (
-              <>
-                <div className="f1-card f1-battle-bar" aria-label="Battle bar">
-                  {battleRows.map((row) => (
-                    <span
-                      key={row.code}
-                      className={`f1-battle-item ${row.isPlayer ? 'is-player' : ''}`}
-                    >
-                      <span className="f1-battle-pos">P{row.pos}</span>
-                      <i className="f1-battle-dot" style={{ background: row.teamHex }} />
-                      <span className="f1-battle-code">{row.code}</span>
-                      {row.retired || row.inPit || (row.outLap && snap.sessionMode !== 'RACE') ? (
-                        <span className="f1-battle-gap">{fmtRowVal(row)}</span>
-                      ) : row.gapSec !== null && row.pos > 1 ? (
-                        <span className="f1-battle-gap">+{row.gapSec.toFixed(1)}</span>
-                      ) : row.pos === 1 && row.bestLapSec !== null ? (
-                        <span className="f1-battle-gap">{formatLapTime(row.bestLapSec)}</span>
-                      ) : null}
+          {towerOpen && snap.timingTower && snap.timingTower.length > 0 && (
+            <div className="f1-timing-drawer-dark" aria-label="Live timing standings">
+              <div className="f1-tt-header-dark">
+                <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
+                <span>
+                  {snap.sessionMode === 'QUALIFYING' ? 'P1' : 'FL'}{' '}
+                  {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
+                </span>
+              </div>
+              {snap.timingTower.map((row, i, arr) => (
+                <React.Fragment key={row.code}>
+                  {i > 0 && row.pos - arr[i - 1].pos > 1 && <div className="f1-tt-sep-dark" />}
+                  <div className={`f1-tt-row-dark ${row.isPlayer ? 'is-player' : ''}`}>
+                    <span className="f1-tt-pos">{row.pos}</span>
+                    <i className="f1-tt-bar" style={{ background: row.teamHex }} />
+                    <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
+                    <span className="f1-tt-time">
+                      {row.retired
+                        ? 'DNF'
+                        : row.inPit
+                          ? 'PIT'
+                          : row.pos === 1 && row.bestLapSec !== null
+                            ? formatLapTime(row.bestLapSec)
+                            : row.gapSec !== null
+                              ? `+${row.gapSec.toFixed(1)}`
+                              : '--'}
                     </span>
-                  ))}
-                  <button
-                    type="button"
-                    className="f1-battle-toggle"
-                    onClick={() => setTowerOpen((v) => !v)}
-                    aria-expanded={towerOpen}
-                    title="Toggle standings (Tab)"
-                  >
-                    {towerOpen ? 'HIDE' : 'GRID'} <kbd>TAB</kbd>
-                  </button>
-                </div>
-
-                {towerOpen && (
-                  <div className="f1-card f1-timing-drawer" aria-label="Live timing standings">
-                    <div className="f1-tt-header">
-                      <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
-                      <span>
-                        {snap.sessionMode === 'QUALIFYING' ? 'P1' : 'FL'}{' '}
-                        {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
-                      </span>
-                    </div>
-                    {rows.map((row, i) => (
-                      <React.Fragment key={row.code}>
-                        {i > 0 && row.pos - rows[i - 1].pos > 1 && <div className="f1-tt-sep" />}
-                        <div className={`f1-tt-row ${row.isPlayer ? 'is-player' : ''}`}>
-                          <span className="f1-tt-pos">{row.pos}</span>
-                          <i className="f1-tt-bar" style={{ background: row.teamHex }} />
-                          <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
-                          <span className="f1-tt-time">{fmtRowVal(row)}</span>
-                        </div>
-                      </React.Fragment>
-                    ))}
                   </div>
-                )}
-              </>
-            );
-          })()}
+                </React.Fragment>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* TOP CENTER: Start Lights + Actionable Flags/Alerts + Pit Pod (zero 136px phantom spacer!) */}
+        {/* TOP CENTER: Completely Open Sky during normal driving (Start Lights / Pit Pod / Pit Banner only!) */}
         <div className="f1-hud-top-center">
           {snap.startLightsState.phase !== 'HIDDEN' && (
             <div className={`f1-start-lights-pod ${snap.startLightsState.phase === 'GO' ? 'go' : ''}`}>
@@ -443,33 +429,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               </span>
             </div>
           )}
-
-          <div className="f1-badges-row">
-            {showFlag && <FlagBadge flag={snap.flag} />}
-            {snap.weather !== 'DRY' && (
-              <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
-            )}
-            <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
-              OFF TRACK
-            </span>
-            {snap.vscDeltaSec !== null && (
-              <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
-                VSC {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(2)}s
-              </span>
-            )}
-            {snap.autopilotActive && (
-              <span className="f1-chip chip-autopilot">AUTOPILOT</span>
-            )}
-            {snap.lapInvalidated && !snap.autopilotActive && (
-              <span className="f1-chip chip-invalid">LAP DELETED</span>
-            )}
-            {snap.timePenaltySec > 0 && (
-              <span className="f1-chip chip-penalty">+{snap.timePenaltySec}s</span>
-            )}
-            {snap.trackLimitWarnings > 0 && (
-              <span className="f1-chip chip-limits">LIMITS {snap.trackLimitWarnings}/3</span>
-            )}
-          </div>
 
           <div ref={pitPodRef} className="f1-pit-pod" data-active="false" data-tone="cyan" role="status">
             <div className="f1-pit-pod-header">
@@ -498,17 +457,46 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <canvas ref={rearCanvasRef} width={132} height={132} />
         </div>
 
-        {/* TOP RIGHT: Minimal Camera Switcher + Damage Diagram (only when damaged!) */}
+        {/* TOP RIGHT: Minimal F1-Style Dark Timing Box (3 thin sector bars + Pos/Current + Best/Int + Delta) */}
         <div className="f1-hud-top-right">
+          <div className="f1-timing-box-dark">
+            <div className="f1-sector-bars-thin" aria-hidden="true">
+              {([0, 1, 2] as const).map((idx) => (
+                <i key={idx} className={`f1-sb-seg sb-${snap.sectorStatuses[idx].toLowerCase()}`} />
+              ))}
+            </div>
+            <div className="f1-tb-row">
+              <span className="f1-tb-pos">
+                {snap.position}<small>/{snap.totalCars}</small>
+              </span>
+              <span ref={currLapRef} className="f1-tb-time">0:00.000</span>
+            </div>
+            <div className="f1-tb-row f1-tb-sub">
+              <span>{snap.sessionMode === 'RACE' && !snap.playerBestLapSec ? 'INT' : 'BEST'}</span>
+              <span>
+                {snap.sessionMode === 'RACE' && !snap.playerBestLapSec
+                  ? snap.intervalAheadSec === null
+                    ? snap.position === 1 ? 'LEAD' : '--'
+                    : `+${snap.intervalAheadSec.toFixed(2)}s`
+                  : formatLapTime(snap.playerBestLapSec ?? null)}
+              </span>
+            </div>
+            {snap.sessionMode !== 'RACE' && snap.lapDeltaSec !== null && (
+              <div className={`f1-tb-row f1-tb-delta ${snap.lapDeltaSec <= 0 ? 'good' : 'warn'}`}>
+                <span>DELTA</span>
+                <span>{formatSignedDelta(snap.lapDeltaSec)}</span>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            className="f1-card f1-perf-chip"
+            className="f1-perf-chip-dark"
             onClick={(e) => {
               e.currentTarget.blur();
               onCycleCamera?.();
             }}
-            title="Click or press C to cycle camera (Follow / T-Cam / Cockpit)"
-            style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+            title="Click or press C to cycle camera"
           >
             {snap.cameraLabel} <kbd>C</kbd>
           </button>

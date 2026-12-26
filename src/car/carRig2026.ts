@@ -1674,8 +1674,8 @@ export class CarRig2026 {
     const fwDmgL = telemetry.frontWingDamageL ?? 0;
     const fwDmgR = telemetry.frontWingDamageR ?? 0;
     const rwDmg = telemetry.rearWingDamage ?? 0;
-    const targetFwRot = telemetry.drsActive ? 0.30 : telemetry.corneringAero ? -0.35 : 0.0;
-    const targetRwRot = telemetry.drsActive ? 0.42 : telemetry.corneringAero ? -0.44 : 0.0;
+    const targetFwRot = telemetry.drsActive ? 0.36 : telemetry.corneringAero ? -0.35 : 0.0;
+    const targetRwRot = telemetry.drsActive ? 0.58 : telemetry.corneringAero ? -0.44 : 0.0;
     const aeroLerp = Math.min(1, 12 * stepDt);
     this.activeFrontWingPivot.rotation.x += (targetFwRot - this.activeFrontWingPivot.rotation.x) * aeroLerp;
     this.activeFrontWingPivot.rotation.z = (fwDmgR - fwDmgL) * 0.14;

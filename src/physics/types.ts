@@ -112,9 +112,11 @@ export interface CarState {
   tyreWear: number;      // 0 (fresh) .. 1 (dead)
   compoundGrip: number;
   ersCharge: number;     // 0..100 (%)
+  lapHarvestedMj: number; // MJ harvested this lap (8.5 MJ standard | 9.0 MJ chasing <= 1.0s)
   ersSetting: ErsSetting;
   ersMode: 'HARVEST' | 'BALANCED' | 'DEPLOY';
   overtakeActive: boolean;
+  collisionPenaltyCooldownSec?: number;
   brakeBiasPct: number;
   tcAbsLevel: TcAbsLevel;
   gear: number;
@@ -219,9 +221,11 @@ export function createInitialCarState(opts: {
     tyreWear: 0,
     compoundGrip: COMPOUND_GRIP[opts.compound],
     ersCharge: 90,
+    lapHarvestedMj: 0,
     ersSetting: 'BALANCED',
     ersMode: 'BALANCED',
     overtakeActive: false,
+    collisionPenaltyCooldownSec: 0,
     brakeBiasPct: 56,
     tcAbsLevel: 'LOW',
     gear: 1,

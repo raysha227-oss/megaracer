@@ -503,15 +503,20 @@ export class RaceControl2026 {
       this.physicsCtx.rewardPitBonusSec = r.isPlayer ? this.engineer.rewards.pitStopBonusSec : 0;
       this.track.sampleAt(r.state.t, this.tmpSample);
       this.physicsCtx.roadCurvature = this.tmpSample.curv;
-      // 2026 FIA Active Aero Straight Mode (SM): available to EVERY car on EVERY lap inside any SM activation zone!
+      // Decrement FIA stewards collision penalty cooldown
+      r.state.collisionPenaltyCooldownSec = Math.max(0, (r.state.collisionPenaltyCooldownSec ?? 0) - stepDt);
+
+      // 2026 FIA Active Aero Straight Mode (SM): active on ALL designated zones AND open straights for every car, every lap!
       const drsZone = this.track.getDrsZoneAt(r.state.t);
+      const onOpenStraight = Math.abs(this.tmpSample.curv) < 0.0042 && r.state.speedMs > 38;
+      const smZone = Boolean(drsZone || onOpenStraight);
       const canUseSm = this.weather !== 'WET' && this.flag === 'GREEN' && (r.state.pitState === 'ON_TRACK' || r.state.pitState === 'REQUESTED');
-      if (drsZone && canUseSm) {
+      if (smZone && canUseSm) {
         r.state.drsAvailable = true;
       } else {
         r.state.drsAvailable = false;
         r.state.drsActive = false;
-        if (!drsZone && r.isPlayer) this.playerManualDrsClosedZone = -1;
+        if (!smZone && r.isPlayer) this.playerManualDrsClosedZone = -1;
       }
       this.physicsCtx.drsZoneActive = r.state.drsAvailable;
       this.physicsCtx.overtakeEligible = r.state.overtakeEligible;
@@ -520,17 +525,18 @@ export class RaceControl2026 {
         this.physicsCtx.assistMode = this.assistMode;
         this.physicsCtx.steerSensMult = steerSensMult;
         // Track manual close via F so auto-SM in BALANCED/EASY never fights the driver
-        if (playerInput.toggleDrs && r.state.drsActive && drsZone) {
-          this.playerManualDrsClosedZone = drsZone.index;
+        const zoneKey = drsZone ? drsZone.index : 99;
+        if (playerInput.toggleDrs && r.state.drsActive && smZone) {
+          this.playerManualDrsClosedZone = zoneKey;
         } else if (
           this.assistMode !== 'SIM' &&
           r.state.drsAvailable &&
           !r.state.drsActive &&
-          drsZone &&
-          this.playerManualDrsClosedZone !== drsZone.index &&
-          playerInput.throttle > 0.80 &&
+          smZone &&
+          this.playerManualDrsClosedZone !== zoneKey &&
+          playerInput.throttle > 0.72 &&
           playerInput.brake < 0.05 &&
-          Math.abs(playerInput.steer) < 0.14
+          Math.abs(playerInput.steer) < 0.32
         ) {
           r.state.drsActive = true;
         }
@@ -547,18 +553,12 @@ export class RaceControl2026 {
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
       }
 
-      // 2026 FIA Overtake Mode Detection Line Check (arms extra electrical boost for next sector if <= 1.00s in Race Lap 2+)
+      // 2026 FIA Overtake Mode Detection Line Check (<= 1.0s chasing car gets +0.5 MJ/lap & 350 kW up to 337 km/h)
       for (let zi = 0; zi < drsZones.length; zi++) {
         const z = drsZones[zi];
         if (this.crossedT(prevT, r.state.t, z.detectionT)) {
-          if (this.weather !== 'WET' && this.flag === 'GREEN') {
-            if (this.sessionMode === 'RACE' && r.state.lap >= 2 && this.getGapToAheadSec(r) <= 1.0) {
-              r.state.overtakeEligible = true;
-            } else if (this.sessionMode !== 'RACE') {
-              r.state.overtakeEligible = false;
-            } else {
-              r.state.overtakeEligible = false;
-            }
+          if (this.weather !== 'WET' && this.flag === 'GREEN' && this.sessionMode === 'RACE' && r.state.lap >= 1 && r.state.totalRaceTimeSec > 10) {
+            r.state.overtakeEligible = this.getGapToAheadSec(r) <= 1.0;
           } else {
             r.state.overtakeEligible = false;
           }
@@ -637,6 +637,7 @@ export class RaceControl2026 {
         }
 
         r.state.lapTimeSec = 0;
+        r.state.lapHarvestedMj = 0;
         r.state.sectorStartSec = 0;
         r.state.currentSectorIdx = 0;
         r.state.lapInvalidated = false;
@@ -1110,6 +1111,8 @@ export class RaceControl2026 {
       const aheadSpeed = closestAhead.state.speedMs;
       const isStalled = closestAhead.state.retired || aheadSpeed < 10;
       const gapM = r.brain === 'START_AVOID' ? 11.0 : 8.0 + Math.min(9, r.state.speedMs * 0.12);
+      const closing = r.state.speedMs - aheadSpeed;
+      const ttc = closing > 0.8 ? closestDist / closing : 99;
 
       if (isStalled && closestDist < 38) {
         r.brain = 'HAZARD_REACT';
@@ -1123,6 +1126,17 @@ export class RaceControl2026 {
           steerTargetLat = rightCand;
         } else {
           targetSpeed = Math.min(targetSpeed, aheadSpeed * 0.5);
+        }
+      } else if (ttc < 1.35 && closestDist < 26 && !closestAhead.state.retired) {
+        // Predictive collision avoidance: dive cleanly into clearest adjacent lane or brake early!
+        const leftEv = closestAhead.state.lateralOffset - 3.1;
+        const rightEv = closestAhead.state.lateralOffset + 3.1;
+        if (leftEv > -(halfW - 1.6) && this.isLaneClear(r, leftEv, -7.0, 20, 2.5)) {
+          steerTargetLat = leftEv;
+        } else if (rightEv < halfW - 1.6 && this.isLaneClear(r, rightEv, -7.0, 20, 2.5)) {
+          steerTargetLat = rightEv;
+        } else {
+          targetSpeed = Math.min(targetSpeed, aheadSpeed * 0.88);
         }
       } else if (!noOvertakeFlag && r.brain !== 'START_AVOID' && closestDist < 34 && targetSpeed > aheadSpeed + 0.6 && !closestAhead.state.retired) {
         // Prefer attacking the inside of the upcoming corner, scaled by driver aggression
@@ -1151,12 +1165,14 @@ export class RaceControl2026 {
       }
     }
 
-    // Side-by-side corner respect: always leave a car's width when racing wheel-to-wheel!
+    // Side-by-side corner respect: always leave 2.65m racing room & trim entry speed in corners!
     if (alongsideLeft) {
-      steerTargetLat = Math.max(steerTargetLat, alongsideLeft.state.lateralOffset + 2.45);
+      steerTargetLat = Math.max(steerTargetLat, alongsideLeft.state.lateralOffset + 2.65);
+      if (Math.abs(curvNow) > 0.012) targetSpeed *= 0.96;
     }
     if (alongsideRight) {
-      steerTargetLat = Math.min(steerTargetLat, alongsideRight.state.lateralOffset - 2.45);
+      steerTargetLat = Math.min(steerTargetLat, alongsideRight.state.lateralOffset - 2.65);
+      if (Math.abs(curvNow) > 0.012) targetSpeed *= 0.96;
     }
     steerTargetLat = clamp(steerTargetLat, -(halfW - 1.5), halfW - 1.5);
 
@@ -1329,6 +1345,22 @@ export class RaceControl2026 {
             leader.state.rearWingDamage = Math.min(1, leader.state.rearWingDamage + dmg * 0.72);
             leader.state.floorDamage = Math.min(1, leader.state.floorDamage + dmg * 0.28);
             if (closing > 18) this.yellowTimerSec = Math.max(this.yellowTimerSec, 6);
+
+            // FIA Stewards Penalty: rear-end contact (>9 m/s closing = +5s, >18 m/s = +10s)
+            if (
+              this.sessionMode === 'RACE' &&
+              this.raceStarted &&
+              chaser.state.lap >= 1 &&
+              closing > 9.0 &&
+              (chaser.state.collisionPenaltyCooldownSec ?? 0) <= 0
+            ) {
+              const pen = closing > 18.0 ? 10 : 5;
+              chaser.state.timePenaltySec += pen;
+              chaser.state.collisionPenaltyCooldownSec = 6.0;
+              if (chaser.isPlayer) {
+                this.engineer.reportPenalty?.(pen, 'CAUSING A COLLISION');
+              }
+            }
           }
         } else {
           // Lateral wheel-to-wheel rub -> sidepod + suspension + puncture damage on impacted flank!
@@ -1360,6 +1392,17 @@ export class RaceControl2026 {
             }
             if (relLat > 11.5) {
               a.state.puncture = true;
+            }
+            // FIA Stewards Penalty: hard lateral ram (>6.5 m/s)
+            if (this.sessionMode === 'RACE' && this.raceStarted && a.state.lap >= 1 && relLat > 6.5) {
+              const aggressor = Math.abs(a.state.vLat) >= Math.abs(b.state.vLat) ? a : b;
+              if ((aggressor.state.collisionPenaltyCooldownSec ?? 0) <= 0) {
+                aggressor.state.timePenaltySec += 5;
+                aggressor.state.collisionPenaltyCooldownSec = 6.0;
+                if (aggressor.isPlayer) {
+                  this.engineer.reportPenalty?.(5, 'CAUSING A COLLISION');
+                }
+              }
             }
           }
         }

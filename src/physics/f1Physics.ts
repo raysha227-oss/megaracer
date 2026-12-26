@@ -380,27 +380,43 @@ function stepCarPhysicsSingle(
     }
   }
 
-  // 2. 2026 Power Unit: MGU-K Harvest, Boost & Overtake Mode (electrical override up to 337 km/h when <= 1.0s!)
+  // 2. 2026 Power Unit: Exact Position-Based Recharge & 350 kW High-Speed Deployment Rules
+  // Chasing (<= 1.0s): +0.5 MJ/lap extra harvest (9.0 MJ vs 8.5 MJ) & full 350 kW power up to 337 km/h!
+  // Leading / Clean Air (> 1.0s): standard 8.5 MJ/lap cap & electrical power tapers off after 290 km/h!
   const otEligible = Boolean(track.overtakeEligible || car.overtakeEligible);
-  // Standard cars taper electrical power gently above 290 km/h (80.5 m/s); Overtake Mode holds full boost to 337 km/h (93.6 m/s)
-  const stdErsTaper = otEligible ? 1.25 : 1.0 - 0.35 * smoothstep((speedMs - 80.5) / 14.0);
+  const elecPowerRatio = otEligible
+    ? clamp(1.0 - Math.max(0, speedKmh - 337) / 18, 0.15, 1.0)
+    : clamp(1.0 - Math.max(0, speedKmh - 290) / 55, 0.0, 1.0);
+  const lapHarvestCapMj = otEligible ? 9.0 : 8.5;
   let ersPowerBoost = 0;
   car.overtakeActive = false;
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
-    ersPowerBoost = 1.0 * ersEfficiency * stdErsTaper;
+    ersPowerBoost = 1.0 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
     car.overtakeActive = true;
     const drainRate = otEligible ? 14.5 : 18.5;
     car.ersCharge = Math.max(0, car.ersCharge - (drainRate / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.55 && car.ersCharge > 4 && !car.inReverse) {
-    ersPowerBoost = 0.55 * ersEfficiency * stdErsTaper;
+    ersPowerBoost = 0.55 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
     car.ersCharge = Math.max(0, car.ersCharge - (7.5 / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (input.brake > 0.12 && speedMs > 12 && car.ersCharge < 99.5) {
-    car.ersCharge = Math.min(100, car.ersCharge + (15.5 * input.brake + 2.5) * ersEfficiency * stepDt);
+    const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
+    if (remainingMj > 0) {
+      const harvestRateMj = (0.35 * input.brake + 0.08) * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const actualMj = Math.min(remainingMj, harvestRateMj);
+      car.lapHarvestedMj += actualMj;
+      car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
+    }
     car.ersMode = 'HARVEST';
   } else if (car.ersSetting === 'HARVEST' && input.throttle < 0.75 && speedMs > 16 && car.ersCharge < 99.5) {
-    car.ersCharge = Math.min(100, car.ersCharge + 8.0 * ersEfficiency * stepDt);
+    const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
+    if (remainingMj > 0) {
+      const harvestRateMj = 0.18 * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const actualMj = Math.min(remainingMj, harvestRateMj);
+      car.lapHarvestedMj += actualMj;
+      car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
+    }
     car.ersMode = 'HARVEST';
   } else {
     car.ersMode = 'BALANCED';

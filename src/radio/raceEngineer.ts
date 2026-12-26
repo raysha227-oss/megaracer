@@ -403,6 +403,13 @@ export class RaceEngineer {
     this.enqueue('FLAG', 2, `Yellow ahead — ${driverCode} ${shortReason}, off the line.`, `ret_${driverCode}`, nowMs, 20_000);
   }
 
+  public reportPenalty(sec: number, reason: string, nowMs = performance.now()): void {
+    const msg = sec >= 10
+      ? `Stewards gave us ten seconds for ${reason.toLowerCase()}.`
+      : `Five-second penalty — ${reason.toLowerCase()}. Keep it clean.`;
+    this.enqueue('FLAG', 3, msg, `pen_${sec}`, nowMs, 6_000);
+  }
+
   public reportRivalPit(
     rivalCode: string,
     event: 'BOXING' | 'FAKE_PIT' | 'EXITED',
