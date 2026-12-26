@@ -74,9 +74,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const drsBadgeRef = useRef<HTMLSpanElement | null>(null);
   const offTrackBadgeRef = useRef<HTMLSpanElement | null>(null);
   const currLapRef = useRef<HTMLSpanElement | null>(null);
-  const cornerCueRef = useRef<HTMLDivElement | null>(null);
-  const cornerCueArrowRef = useRef<HTMLSpanElement | null>(null);
-  const cornerCueTextRef = useRef<HTMLSpanElement | null>(null);
   const pitPodRef = useRef<HTMLDivElement | null>(null);
   const pitPodPhaseRef = useRef<HTMLSpanElement | null>(null);
   const pitPodTimerRef = useRef<HTMLSpanElement | null>(null);
@@ -145,28 +142,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       }
       if (currLapRef.current && f.currentLapSec !== undefined) {
         currLapRef.current.textContent = formatLapTime(f.currentLapSec);
-      }
-
-      // Live 60Hz Corner Turn-In Visual Cue (hidden inside pit lane!)
-      const cue = f.upcomingCorner;
-      const inPit = f.pitState === 'FAST_LANE' || f.pitState === 'BOX_TURN_IN' || f.pitState === 'SERVICING' || f.pitState === 'BOX_RELEASE';
-      if (cornerCueRef.current) {
-        const active = Boolean(cue && cue.active && !inPit);
-        cornerCueRef.current.dataset.active = active ? 'true' : 'false';
-        if (active && cue) {
-          cornerCueRef.current.dataset.stage = cue.stage;
-          if (cornerCueArrowRef.current) {
-            cornerCueArrowRef.current.textContent = cue.direction === 'LEFT' ? '◀' : '▶';
-          }
-          if (cornerCueTextRef.current) {
-            cornerCueTextRef.current.textContent =
-              cue.stage === 'TURN_IN'
-                ? `TURN ${cue.direction} NOW`
-                : cue.stage === 'BRAKE'
-                  ? `BRAKE · ${cue.direction} ${cue.distanceM}m`
-                  : `${cue.direction} IN ${cue.distanceM}m`;
-          }
-        }
       }
 
       // Live 60Hz F1 25 PIT LANE Broadcast Pod (zero React re-renders!)
@@ -469,11 +444,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             <canvas ref={rearCanvasRef} width={136} height={136} />
           </div>
 
-          <div ref={cornerCueRef} className="f1-corner-cue" data-active="false" data-stage="APPROACH" role="status">
-            <span ref={cornerCueArrowRef} className="f1-corner-cue-arrow">▶</span>
-            <span ref={cornerCueTextRef} className="f1-corner-cue-text">RIGHT IN 120m</span>
-          </div>
-
           {snap.startLightsState.phase !== 'HIDDEN' && (
             <div className={`f1-start-lights-pod ${snap.startLightsState.phase === 'GO' ? 'go' : ''}`}>
               <span className="f1-start-bulbs" aria-hidden="true">
@@ -624,11 +594,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <span className="f1-key">B</span>
               <span className="f1-ctrl-label">BIAS</span>
               <span className="f1-ctrl-value">{snap.brakeBiasPct}%</span>
-            </div>
-            <div className="f1-ctrl-item">
-              <span className="f1-key">T</span>
-              <span className="f1-ctrl-label">TC/ABS</span>
-              <span className="f1-ctrl-value">{snap.tcAbsLevel}</span>
             </div>
             <div className="f1-ctrl-item">
               <span className="f1-key">F</span>

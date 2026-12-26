@@ -287,13 +287,13 @@ const GameViewport: React.FC<{
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
               <div>
                 <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
-                  FIA TRACTION MODE (ZERO STEERING ASSIST)
+                  DRIVING FEEL (ZERO STEERING ASSIST)
                 </span>
                 <div className="hub-segmented">
                   {([
-                    ['EASY', 'Assisted TC'],
+                    ['EASY', 'Smooth Grip'],
                     ['BALANCED', 'FIA Standard'],
-                    ['SIM', 'Pure FIA'],
+                    ['SIM', 'Pro Sim'],
                   ] as const).map(([am, label]) => (
                     <button
                       key={am}
@@ -333,7 +333,8 @@ const GameViewport: React.FC<{
               <span><strong>F:</strong> FIA DRS Flap (in DRS zone)</span>
               <span><strong>Space / E:</strong> ERS Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
-              <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>
+              <span><strong>N / B:</strong> Next Tyre / Brake Bias</span>
+              <span><strong>Tab:</strong> Toggle Standings</span>
               <span><strong>P:</strong> Request / Cancel Box</span>
               <span><strong>C:</strong> Cycle Camera (Follow / T-Cam / Cockpit)</span>
               <span><strong>H:</strong> Halo Pillar Mode</span>

@@ -230,9 +230,6 @@ export class F1InputController {
       case 'KeyB':
         this.brakeBiasIndex = (this.brakeBiasIndex + 1) % BRAKE_BIAS_OPTIONS.length;
         break;
-      case 'KeyT':
-        this.tcLevelIndex = (this.tcLevelIndex + 1) % TC_ABS_OPTIONS.length;
-        break;
       case 'KeyP':
         this.pendingPitToggle = true;
         break;

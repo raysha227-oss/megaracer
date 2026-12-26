@@ -2126,71 +2126,7 @@ export class TrackRuntime2026 {
       this.group.add(postMesh);
     }
 
-    // 3D Corner Turn-In Visual Cues: outside fluorescent TURN boards + inside FIA orange apex bollards (NO painted racing line!)
-    if (this.data.brakingZones && this.data.brakingZones.length > 0) {
-      const turnLeftList: Array<{ x: number; y: number; z: number; yaw: number }> = [];
-      const turnRightList: Array<{ x: number; y: number; z: number; yaw: number }> = [];
-      const bollardList: Array<{ x: number; y: number; z: number }> = [];
-
-      for (const bz of this.data.brakingZones) {
-        const outDir = bz.boardsSide === 'right' ? 1 : -1;
-        const turnT = wrapT(bz.apexT - 26 / this.lengthMeters);
-        this.sampleAt(turnT, s);
-        const edgeOff = this.getHalfWidthAt(turnT) + (isMonaco ? 1.3 : 2.35);
-        const entry = {
-          x: s.px + s.rx * outDir * edgeOff,
-          y: s.py + Math.sin(s.bankRad) * outDir * edgeOff + 1.45,
-          z: s.pz + s.rz * outDir * edgeOff,
-          yaw: s.yaw + outDir * -0.18,
-        };
-        if (outDir > 0) turnLeftList.push(entry);
-        else turnRightList.push(entry);
-
-        this.sampleAt(bz.apexT, s);
-        const apexOff = -outDir * (this.getHalfWidthAt(bz.apexT) + 0.55);
-        bollardList.push({
-          x: s.px + s.rx * apexOff,
-          y: s.py + Math.sin(s.bankRad) * apexOff + 0.44,
-          z: s.pz + s.rz * apexOff,
-        });
-      }
-
-      const turnGeo = this.trackGeo(new THREE.BoxGeometry(1.75, 0.92, 0.14));
-      for (const [label, list] of [['◀ TURN', turnLeftList], ['TURN ▶', turnRightList]] as const) {
-        if (list.length === 0) continue;
-        const tTex = this.trackTex(createSignTexture(label, '#facc15', '#111827', '#111827', this.maxAniso));
-        const tMat = this.trackMat(new THREE.MeshBasicMaterial({ map: tTex }));
-        const tMesh = new THREE.InstancedMesh(turnGeo, tMat, list.length);
-        for (let i = 0; i < list.length; i++) {
-          dummy.position.set(list[i].x, list[i].y, list[i].z);
-          dummy.rotation.set(0, list[i].yaw, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          tMesh.setMatrixAt(i, dummy.matrix);
-        }
-        tMesh.instanceMatrix.needsUpdate = true;
-        tMesh.frustumCulled = false;
-        this.freezeStatic(tMesh);
-        this.group.add(tMesh);
-      }
-
-      if (bollardList.length > 0) {
-        const bolGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 0.88, 8));
-        const bolMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff5a1f }));
-        const bolMesh = new THREE.InstancedMesh(bolGeo, bolMat, bollardList.length);
-        for (let i = 0; i < bollardList.length; i++) {
-          dummy.position.set(bollardList[i].x, bollardList[i].y, bollardList[i].z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          bolMesh.setMatrixAt(i, dummy.matrix);
-        }
-        bolMesh.instanceMatrix.needsUpdate = true;
-        bolMesh.frustumCulled = false;
-        this.freezeStatic(bolMesh);
-        this.group.add(bolMesh);
-      }
-    }
+    // Keep authentic FIA 150/100/50m distance boards above + corner chevrons below (no noisy per-corner turn guides!)
 
     // Outside corner continuation chevrons (`>>>` / `<<<` high-contrast sightlines!)
     const chevGeo = this.trackGeo(new THREE.PlaneGeometry(2.4, 0.95));

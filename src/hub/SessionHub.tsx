@@ -262,13 +262,13 @@ export const SessionHub: React.FC<SessionHubProps> = ({
           <div
             className="hub-segmented"
             role="group"
-            aria-label="Driving physics & traction (zero steering assist in all modes)"
-            title="True world-space 2-DOF tire physics with ZERO steering assist in all modes. FIA Standard has mild TC/ABS; Pure FIA turns all TC/ABS off."
+            aria-label="Driving feel (zero steering assist in all modes)"
+            title="True world-space 2-DOF tire physics with ZERO steering assist in all modes. Smooth Grip is extra planted; Pro Sim unlocks raw tire slip."
           >
             {([
-              ['EASY', 'Assisted TC'],
+              ['EASY', 'Smooth Grip'],
               ['BALANCED', 'FIA Standard'],
-              ['SIM', 'Pure FIA'],
+              ['SIM', 'Pro Sim'],
             ] as const).map(([val, label]) => (
               <button
                 key={val}
