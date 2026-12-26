@@ -40,9 +40,9 @@ const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
 const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
 const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
 // Crisp two-stage keyboard steering rates per live sensitivity level [1..5] (GoRaceF1 immediacy)
-const STEER_INITIAL_RATE = [14.0, 18.0, 22.5, 27.5, 34.0];
-const STEER_SUSTAINED_RATE = [9.5, 12.5, 16.0, 20.0, 25.0];
-const STEER_COUNTER_RATE = [24.0, 28.0, 34.0, 40.0, 46.0];
+const STEER_INITIAL_RATE = [9.5, 12.5, 15.5, 20.0, 26.0];
+const STEER_SUSTAINED_RATE = [6.5, 8.5, 11.0, 14.5, 19.0];
+const STEER_COUNTER_RATE = [18.0, 22.0, 26.0, 32.0, 38.0];
 
 export class F1InputController {
   private readonly targetEl: HTMLElement;

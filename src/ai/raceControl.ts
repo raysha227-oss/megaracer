@@ -275,7 +275,7 @@ export class RaceControl2026 {
     }
 
     const lenM = opts.track.lengthMeters;
-    const baseEstLapSec = opts.track.data.lengthKm * 17.5;
+    const baseEstLapSec = opts.track.data.lengthKm * 14.5;
     if (opts.sessionMode === 'RACE') {
       // Authentic 2x2 standing starting grid safely behind the start gantry
       const spacingM = 8.2;
@@ -512,7 +512,7 @@ export class RaceControl2026 {
         stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
         if (autopilotInvalidated) r.state.lapInvalidated = true;
       } else {
-        this.physicsCtx.assistMode = 'SIM';
+        this.physicsCtx.assistMode = 'BALANCED';
         this.physicsCtx.steerSensMult = 1.0;
         this.computeAiInput(r, stepDt, nowMs);
         if (r.isPlayer && autopilotActive && playerInput.togglePit) {
@@ -816,8 +816,8 @@ export class RaceControl2026 {
       const other = this.racers[i];
       if (other === car || other.state.retired || isInsidePitLane(other.state.pitState)) continue;
       const distM = forwardDeltaT(car.state.t, other.state.t) * this.track.lengthMeters;
-      if (distM > 4 && distM < 34 && Math.abs(other.state.lateralOffset - car.state.lateralOffset) < 2.6) {
-        best = Math.max(best, (1 - distM / 34) * 0.11);
+      if (distM > 4 && distM < 48 && Math.abs(other.state.lateralOffset - car.state.lateralOffset) < 2.8) {
+        best = Math.max(best, (1 - distM / 48) * 0.22);
       }
     }
     return best;
@@ -862,7 +862,7 @@ export class RaceControl2026 {
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.72 * r.wetSkill : this.weather === 'DAMP' ? 0.86 * r.wetSkill : 1.0;
-    const basePace = r.isPlayer ? 0.96 : (0.90 + (r.paceMult - 0.95) * 0.75) * weatherPace;
+    const basePace = r.isPlayer ? 0.99 : (0.955 + (r.paceMult - 0.95) * 0.85) * weatherPace;
     const noOvertakeFlag = this.flag === 'YELLOW' || this.flag === 'SC' || this.flag === 'VSC';
 
     // Sample current curvature + look-ahead + behind for authentic out-in-out racing line!
@@ -876,13 +876,14 @@ export class RaceControl2026 {
     const curvBack24 = this.tmpSample.curv;
     const curvLook = curvNow * 0.58 + curv14 * 0.42;
 
-    // Multi-horizon braking look-ahead calibrated to F1 25 grip curve (baseMech=17.8, V_AERO_REF=75.0, aeroG=3.25*9.81)
-    let targetSpeed = Math.min(95 * basePace, this.physicsCtx.speedCapMs ?? 99);
+    // Multi-horizon braking look-ahead calibrated to real F1 grip curve (baseMech=18.4, V_AERO_REF=75.0, aeroG=3.32*9.81)
+    let targetSpeed = Math.min(104 * basePace, this.physicsCtx.speedCapMs ?? 105);
     const gripScale =
-      (r.state.tyreWear > 0.65 ? 0.84 : 1.0) *
+      (r.state.tyreWear > 0.65 ? 0.86 : 1.0) *
       weatherPace *
-      (Math.abs(r.state.lateralOffset) > halfW + 0.6 ? 0.64 : 1.0);
-    const aeroCoeff = (3.25 * 9.81 * 0.88 * gripScale) / (75.0 * 75.0);
+      (Math.abs(r.state.lateralOffset) > halfW + 0.6 ? 0.68 : 1.0);
+    const aeroCoeff = (3.32 * 9.81 * 0.94 * gripScale) / (75.0 * 75.0);
+    const driverCornerScale = clamp(basePace, 0.93, 1.03);
     const horizDist = [6, 16, 26, 38, 50, 64, 78, 92, 108, 124, 140, 156, 172, 188, 206, 224, 244, 264, 284];
     for (let h = 0; h < horizDist.length; h++) {
       const dm = horizDist[h];
@@ -891,10 +892,12 @@ export class RaceControl2026 {
       if (absC < 0.0022) continue;
       const denom = absC - aeroCoeff;
       if (denom <= 0.0006) continue;
-      const marginMult = absC > 0.055 ? 0.72 : absC > 0.028 ? 0.77 : 0.82;
-      const safeCornerMs = clamp(Math.sqrt((17.8 * gripScale) / denom) * marginMult, 12, 95);
-      // Calibrated F1 25 braking deceleration envelope (20.5 m/s^2 with 18m entry buffer)
-      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 20.5 * Math.max(0, dm - 18));
+      const marginMult = (absC > 0.055 ? 0.82 : absC > 0.028 ? 0.88 : 0.94) * driverCornerScale;
+      const safeCornerMs = clamp(Math.sqrt((18.4 * gripScale) / denom) * marginMult, 14, 102);
+      // Authentic late-braking F1 deceleration envelope (31.0 m/s^2 with 11m buffer; slightly earlier for heavy hairpins)
+      const decel = absC > 0.055 ? 28.5 : 31.0;
+      const bufferM = absC > 0.055 ? 12 : 11;
+      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * decel * Math.max(0, dm - bufferM));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
     if (this.physicsCtx.speedCapMs !== undefined) {
@@ -903,7 +906,7 @@ export class RaceControl2026 {
 
     // Determine AI state
     const distFromStart = r.state.totalProgress * lenM;
-    if (distFromStart < 450 && this.sessionMode === 'RACE') {
+    if (distFromStart < 260 && this.sessionMode === 'RACE') {
       r.brain = 'START_AVOID';
     } else if (r.errorTimerSec > 0) {
       r.brain = 'ERROR_RECOVERY';
@@ -981,7 +984,7 @@ export class RaceControl2026 {
         } else {
           targetSpeed = Math.min(targetSpeed, aheadSpeed * 0.5);
         }
-      } else if (!noOvertakeFlag && r.brain !== 'START_AVOID' && closestDist < 26 && targetSpeed > aheadSpeed + 1.5 && !closestAhead.state.retired) {
+      } else if (!noOvertakeFlag && r.brain !== 'START_AVOID' && closestDist < 34 && targetSpeed > aheadSpeed + 0.8 && !closestAhead.state.retired) {
         const passDir = closestAhead.state.lateralOffset >= 0 ? -1 : 1;
         const candLat = clamp(closestAhead.state.lateralOffset + passDir * 3.1, -(halfW - 1.8), halfW - 1.8);
         if (this.isLaneClear(r, candLat, -8, 26, 2.6)) {
@@ -1050,12 +1053,13 @@ export class RaceControl2026 {
       return;
     }
 
-    // Curvature-feedforward steering + critically damped heading/yaw tracking matched to F1 25 rack
+    // Curvature-feedforward steering + critically damped heading/yaw tracking matched to speed-adaptive rack
     const L = r.state.teamPerf.wheelbaseM ?? 3.38;
     const aeroSq = Math.min(1.52, (r.state.speedMs / 75.0) * (r.state.speedMs / 75.0));
-    const estLat = (17.8 + 3.25 * 9.81 * aeroSq) * 1.04;
+    const estLat = (18.4 + 3.32 * 9.81 * aeroSq) * 1.04;
     const ackAng = Math.atan((L * estLat) / Math.max(32, r.state.speedMs * r.state.speedMs));
-    const maxFrontAngle = clamp(ackAng + 0.092 * 1.18, 0.056, 0.48);
+    const hsTaper = 1.0 - 0.54 * clamp((r.state.speedMs - 36) / 48, 0, 1);
+    const maxFrontAngle = clamp(ackAng + 0.098 * 1.05 * hsTaper, 0.048, 0.48);
     const neededFrontAngle = Math.atan(curvLook * L);
     const ffNorm = clamp(neededFrontAngle / Math.max(0.045, maxFrontAngle), -0.88, 0.88);
     const speedRatio = clamp(r.state.speedMs / 98.5, 0, 1);
@@ -1070,21 +1074,29 @@ export class RaceControl2026 {
     if (Math.abs(r.state.slipAngle) > 0.12 && r.state.speedMs > 12) {
       inp.throttle = 0;
       inp.brake = 0;
-    } else if (r.state.speedMs > targetSpeed + 1.2) {
+    } else if (r.state.speedMs > targetSpeed + 1.0) {
       inp.throttle = 0;
-      const steerBrakeFade = 1.0 - 0.65 * clamp(Math.abs(inp.steer) - 0.15, 0, 0.85);
-      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.20, 0.14, 1) * steerBrakeFade;
-    } else if (r.state.speedMs > targetSpeed - 0.6) {
-      inp.throttle = 0.28;
+      const steerBrakeFade = 1.0 - 0.55 * clamp(Math.abs(inp.steer) - 0.15, 0, 0.85);
+      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.24, 0.18, 1) * steerBrakeFade;
+    } else if (r.state.speedMs > targetSpeed - 0.4) {
+      inp.throttle = 0.42;
       inp.brake = 0;
     } else {
-      const steerMod = Math.max(0, Math.abs(inp.steer) - 0.35) * 0.45;
-      const slipMod = Math.max(0, Math.abs(r.state.slipAngle) - 0.06) * 2.4;
-      const tractionMod = clamp(1.0 - steerMod - slipMod, 0.25, 1.0);
-      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.15 + 0.48, 0.28, 1) * tractionMod;
+      const steerMod = Math.max(0, Math.abs(inp.steer) - 0.45) * 0.18;
+      const slipMod = Math.max(0, Math.abs(r.state.slipAngle) - 0.06) * 2.0;
+      const tractionMod = clamp(1.0 - steerMod - slipMod, 0.45, 1.0);
+      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.22 + 0.65, 0.45, 1) * tractionMod;
       inp.brake = 0;
     }
-    inp.deploy = !r.isPlayer && !noOvertakeFlag && Math.abs(curvNow) < 0.003 && r.state.ersCharge > 45 && this.track.isInOvertakeZone(r.state.t);
+    inp.deploy =
+      !r.isPlayer &&
+      !noOvertakeFlag &&
+      r.state.ersCharge > 25 &&
+      inp.throttle > 0.85 &&
+      Math.abs(curvNow) < 0.008 &&
+      (this.track.isInOvertakeZone(r.state.t) ||
+        Boolean(closestAhead && closestDist < 36) ||
+        (r.state.speedMs > 42 && r.state.speedMs < 80));
     inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(curvNow) < 0.005;
   }
 

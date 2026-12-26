@@ -504,17 +504,21 @@ function stepCarPhysicsSingle(
   const totalPull = clamp(car.steeringPull + wingPull + suspPull, -1, 1);
   const steerSens = track.steerSensMult ?? 1.0;
 
-  // Pure linear 1:1 steering mapping so every WASD tap and hold reflects immediately like GoRaceF1
+  // High-speed progressive steering curve (linear 1:1 below 150 km/h; smooth precision micro-control at 250-330 km/h!)
   const steerWithPull = clamp(input.steer + totalPull * 0.07, -1, 1);
-  const shapedSteer = steerWithPull;
+  const hsBlend = smoothstep((speedMs - 42) / 42); // 0 below 150 km/h -> 1 at 300 km/h
+  const absS = Math.abs(steerWithPull);
+  const shapedSteer =
+    Math.sign(steerWithPull) * (absS * (1 - 0.42 * hsBlend) + absS * absS * (0.42 * hsBlend));
   const surfaceSteerAuth =
-    car.surface === 'gravel' ? 0.58 : car.surface === 'sand' ? 0.62 : car.surface === 'grass' ? 0.72 : 1.0;
+    car.surface === 'gravel' ? 0.68 : car.surface === 'sand' ? 0.72 : car.surface === 'grass' ? 0.78 : 1.0;
 
-  // Generous speed-adaptive Ackermann + optimal-slip steering lock so TYRES (not an artificial clamp!) govern limits
+  // Speed-adaptive Ackermann + optimal-slip steering lock (no violent 7-deg snapping at 300 km/h!)
   const maxLatEstimate = (frontCapRaw + rearCapRaw) * 1.04;
   const ackermannKinAngle = Math.atan((wheelbaseM * maxLatEstimate) / Math.max(32, speedMs * speedMs));
-  const slipEnvelope = ALPHA_PEAK_F * (1.06 + 0.22 * (steerSens - 1.0));
-  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope) * surfaceSteerAuth, 0.056, 0.48);
+  const highSpeedTaper = 1.0 - 0.54 * smoothstep((speedMs - 36) / 48);
+  const slipEnvelope = ALPHA_PEAK_F * (1.05 * highSpeedTaper + 0.18 * (steerSens - 1.0));
+  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope) * surfaceSteerAuth, 0.048, 0.48);
 
   const frontWheelAngle = shapedSteer * maxFrontAngle;
   car.steerApplied = shapedSteer;
@@ -524,8 +528,8 @@ function stepCarPhysicsSingle(
   car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 18 * stepDt);
 
   // Front brake demand & lockup physics:
-  // Straight-line stomp stays planted; holding 100% brake while turning saturates front traction circle -> understeer!
-  const absProtection = car.tcAbsLevel === 'HIGH' ? 0.70 : car.tcAbsLevel === 'LOW' ? 0.88 : 1.0;
+  // Keyboard-friendly ABS in HIGH/LOW allows S+A/D braking into corners; SIM/OFF keeps full lockup physics
+  const absProtection = car.tcAbsLevel === 'HIGH' ? 0.54 : car.tcAbsLevel === 'LOW' ? 0.66 : 1.0;
   const rawBrakeAccel = input.brake * maxBrakeDecel;
   const turnBrakePenalty = 1.0 + 0.36 * smoothstep((Math.abs(shapedSteer) - 0.08) / 0.45);
   const frontBrakeDemand = clamp(
@@ -626,10 +630,10 @@ function stepCarPhysicsSingle(
         ? -Math.sin(SCRATCH_SAMPLE.bankRad) * GRAVITY * Math.cos(car.headingOffset)
         : 0;
 
-    // Physical asymmetric drag/braking yaw torque when 2 wheels touch grass/gravel while 2 stay on tarmac
-    const dragDiff = (pR.drag - pL.drag) * 0.028 * speedMs * speedMs;
-    const brakeDiff = (pR.grip - pL.grip) * rawBrakeAccel * 0.32;
-    const asymYawAccel = ((dragDiff + brakeDiff) * WHEEL_TRACK_HALF) / izOverM;
+    // Physical asymmetric drag/braking yaw torque when 2 wheels touch grass/gravel (realistic catchable edge pull!)
+    const dragDiff = (pR.drag - pL.drag) * 0.004 * speedMs * speedMs;
+    const brakeDiff = (pR.grip - pL.grip) * rawBrakeAccel * 0.14;
+    const asymYawAccel = clamp(((dragDiff + brakeDiff) * WHEEL_TRACK_HALF) / izOverM, -1.1, 1.1);
 
     // Off-throttle differential (subtle straight braking stability, frees rotation on trail-brake turn-in!)
     const offThrottleDiff =
@@ -662,17 +666,19 @@ function stepCarPhysicsSingle(
     car.lateralG = aLatBody / GRAVITY;
     car.cornerLoad = clamp(Math.abs(aLatBody) / Math.max(10, frontCapRaw + rearCapRaw), 0, 1);
 
-    // Tight asphalt lateral-velocity alignment so car tracks cleanly where it points (zero icy tail-slide!)
+    // Planted lateral-velocity alignment across all surfaces (zero icy tail-slide or kerb/grass spinout!)
     const latAlignRate =
       car.surface === 'asphalt'
-        ? (assist === 'SIM' ? 2.6 : 8.5)
+        ? (assist === 'SIM' ? 2.6 : 9.5)
         : car.surface === 'kerb' || car.surface === 'painted'
-          ? 5.2
-          : 1.5;
+          ? (assist === 'SIM' ? 2.8 : 7.5)
+          : (assist === 'SIM' ? 1.8 : 5.0);
     car.vLat *= Math.exp(-latAlignRate * stepDt);
-    if (car.surface === 'asphalt' && assist !== 'SIM') {
-      // Hard planted asphalt sideslip cap (~4.3 deg max) -> zero icy drift or spinout like GoRaceF1!
-      const maxPlantedVLat = vEff * 0.075;
+    if (assist !== 'SIM') {
+      // Planted sideslip cap across all surfaces (4.0 deg tarmac, 5.2 deg kerb, 8.0 deg grass/gravel -> zero spinouts!)
+      const maxSlipFrac =
+        car.surface === 'asphalt' ? 0.070 : car.surface === 'kerb' || car.surface === 'painted' ? 0.090 : 0.140;
+      const maxPlantedVLat = vEff * maxSlipFrac;
       car.vLat = clamp(car.vLat, -maxPlantedVLat, maxPlantedVLat);
     }
 
