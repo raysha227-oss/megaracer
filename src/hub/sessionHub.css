@@ -227,6 +227,76 @@ body {
   border-radius: 999px;
 }
 
+.hub-race-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-segmented button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hub-stepper {
+  display: inline-flex;
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 10px;
+  overflow: hidden;
+  height: 32px;
+}
+
+.hub-stepper-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #475569;
+  padding: 0 7px;
+  background: #f1f5f9;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  border-right: 1px solid rgba(15, 23, 42, 0.10);
+}
+
+.hub-stepper button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 26px;
+  height: 100%;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.hub-stepper button:hover {
+  background: #e2e8f0;
+}
+
+.hub-stepper input[type="number"] {
+  width: 40px;
+  height: 100%;
+  border: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+  background: transparent;
+  outline: none;
+  -moz-appearance: textfield;
+}
+
+.hub-stepper input[type="number"]::-webkit-inner-spin-button,
+.hub-stepper input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 /* 2. Spotlight & 23 Circuit Cards */
 .hub-track-spotlight {
   display: grid;

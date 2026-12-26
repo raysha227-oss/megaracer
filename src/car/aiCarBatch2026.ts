@@ -319,6 +319,8 @@ export class AiCarBatch2026 {
 
   private readonly safetyCarGroup: THREE.Group;
   private readonly scBeaconMat: THREE.MeshBasicMaterial;
+  private readonly recoveryTruckGroup: THREE.Group;
+  private readonly recoveryBeaconMat: THREE.MeshBasicMaterial;
 
   private readonly geos: THREE.BufferGeometry[] = [];
   private readonly mats: THREE.Material[] = [];
@@ -580,6 +582,48 @@ export class AiCarBatch2026 {
       new THREE.Mesh(scBeacon, this.scBeaconMat)
     );
     this.group.add(this.safetyCarGroup);
+
+    // Physical FIA Trackside Recovery Flatbed Tow Truck (hauls retired/broken-down cars away!)
+    this.recoveryTruckGroup = new THREE.Group();
+    this.recoveryTruckGroup.visible = false;
+    const rtCabMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const rtBedMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const rtGlassMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const rtWheelMat = new THREE.MeshLambertMaterial({ color: 0x18181b });
+    this.recoveryBeaconMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+    const rtCab = new THREE.BoxGeometry(2.25, 1.55, 1.95);
+    rtCab.translate(0, 1.32, -2.55);
+    const rtWindshield = new THREE.BoxGeometry(2.02, 0.72, 0.08);
+    rtWindshield.translate(0, 1.56, -3.53);
+    const rtChassis = new THREE.BoxGeometry(2.30, 0.38, 7.6);
+    rtChassis.translate(0, 0.56, 0.15);
+    const rtRamp = new THREE.BoxGeometry(2.22, 0.16, 1.55);
+    rtRamp.rotateX(0.32);
+    rtRamp.translate(0, 0.48, 4.35);
+    const rtMast = new THREE.BoxGeometry(0.18, 1.25, 0.18);
+    rtMast.translate(0, 1.38, -1.42);
+    const rtBeacon = new THREE.BoxGeometry(1.45, 0.16, 0.28);
+    rtBeacon.translate(0, 2.20, -2.55);
+    const rtWheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.36, 10);
+    rtWheelGeo.rotateZ(Math.PI / 2);
+
+    this.geos.push(rtCab, rtWindshield, rtChassis, rtRamp, rtMast, rtBeacon, rtWheelGeo);
+    this.mats.push(rtCabMat, rtGlassMat, rtBedMat, rtWheelMat, this.recoveryBeaconMat);
+    this.recoveryTruckGroup.add(
+      new THREE.Mesh(rtCab, rtCabMat),
+      new THREE.Mesh(rtWindshield, rtGlassMat),
+      new THREE.Mesh(rtChassis, rtBedMat),
+      new THREE.Mesh(rtRamp, rtBedMat),
+      new THREE.Mesh(rtMast, rtCabMat),
+      new THREE.Mesh(rtBeacon, this.recoveryBeaconMat)
+    );
+    for (const [wx, wz] of [[-1.08, -2.4], [1.08, -2.4], [-1.08, 2.1], [1.08, 2.1]] as const) {
+      const wMesh = new THREE.Mesh(rtWheelGeo, rtWheelMat);
+      wMesh.position.set(wx, 0.46, wz);
+      this.recoveryTruckGroup.add(wMesh);
+    }
+    this.group.add(this.recoveryTruckGroup);
   }
 
   public updateCar(index: number, pose: AiCarPose): void {
@@ -673,6 +717,14 @@ export class AiCarBatch2026 {
     this.safetyCarGroup.position.set(x, y, z);
     this.safetyCarGroup.rotation.set(0, yaw, 0);
     this.scBeaconMat.color.setHex((Math.floor(nowMs / 250) % 2) === 0 ? 0xf59e0b : 0x78350f);
+  }
+
+  public updateRecoveryTruck(visible: boolean, x: number, y: number, z: number, yaw: number, nowMs: number): void {
+    this.recoveryTruckGroup.visible = visible;
+    if (!visible) return;
+    this.recoveryTruckGroup.position.set(x, y, z);
+    this.recoveryTruckGroup.rotation.set(0, yaw, 0);
+    this.recoveryBeaconMat.color.setHex((Math.floor(nowMs / 180) % 2) === 0 ? 0xfbbf24 : 0xd97706);
   }
 
   public dispose(): void {

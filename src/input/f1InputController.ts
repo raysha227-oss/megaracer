@@ -39,10 +39,10 @@ const TYRES: TyreCompound[] = ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'];
 const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
 const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
 const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
-// Crisp two-stage keyboard steering rates per live sensitivity level [1..5]
-const STEER_INITIAL_RATE = [8.8, 11.2, 13.8, 16.8, 20.2];
-const STEER_SUSTAINED_RATE = [5.2, 6.8, 8.6, 10.8, 13.4];
-const STEER_COUNTER_RATE = [17.0, 20.0, 23.5, 27.0, 31.0];
+// Crisp two-stage keyboard steering rates per live sensitivity level [1..5] (GoRaceF1 immediacy)
+const STEER_INITIAL_RATE = [14.0, 18.0, 22.5, 27.5, 34.0];
+const STEER_SUSTAINED_RATE = [9.5, 12.5, 16.0, 20.0, 25.0];
+const STEER_COUNTER_RATE = [24.0, 28.0, 34.0, 40.0, 46.0];
 
 export class F1InputController {
   private readonly targetEl: HTMLElement;
@@ -363,7 +363,7 @@ export class F1InputController {
       this.steer += (this.mouseSteerTarget - this.steer) * Math.min(1, 16.0 * stepDt);
     } else {
       // Crisp self-aligning return to center when keys are released (worldYaw holds dead straight!)
-      this.steer += (0 - this.steer) * Math.min(1, 15.5 * stepDt);
+      this.steer += (0 - this.steer) * Math.min(1, 22.0 * stepDt);
     }
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 
@@ -409,7 +409,7 @@ export class F1InputController {
     return this.steerSensitivity;
   }
   public getSteerSensMult(): number {
-    return [0.72, 0.86, 1.00, 1.18, 1.38][this.steerSensitivity - 1] ?? 1.0;
+    return [0.78, 0.90, 1.04, 1.20, 1.38][this.steerSensitivity - 1] ?? 1.0;
   }
   public isAutopilotActive(): boolean {
     return this.autopilotActive;

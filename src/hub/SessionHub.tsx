@@ -43,6 +43,8 @@ export interface SessionLaunchConfig {
   driver: DriverIdentity;
   raceLength: RaceLengthMode;
   lapsToRun: number;
+  startingGridMode: 'CUSTOM' | 'QUALI';
+  customGridPosition: number;
   unit: 'KM/H' | 'MPH';
   haloMode: HaloMode;
   powerMode: PowerMode;
@@ -58,6 +60,9 @@ export interface SessionHubProps {
   defaultTrackId?: string;
   defaultTeamId?: string;
   defaultDriverId?: string;
+  defaultLaps?: number;
+  defaultStartingGridMode?: 'CUSTOM' | 'QUALI';
+  defaultCustomGridPos?: number;
   defaultUnit?: 'KM/H' | 'MPH';
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
@@ -78,19 +83,19 @@ const SESSION_CARDS: Array<{
     mode: 'PRACTICE',
     step: '1',
     title: 'Practice',
-    subtitle: 'Free track running, tyre feel, and pit turn-in timing.',
+    subtitle: 'Staggered field running, tyre feel, and pit turn-in timing.',
   },
   {
     mode: 'QUALIFYING',
     step: '2',
     title: 'Qualifying',
-    subtitle: 'Clean single-lap pace sets the Race starting grid.',
+    subtitle: 'Staggered flying laps set the provisional Race starting grid.',
   },
   {
     mode: 'RACE',
     step: '3',
     title: 'Race',
-    subtitle: '22-car grid, strategy, weather shifts, VSC & Safety Car.',
+    subtitle: '22-car grid, custom laps & position, weather, VSC & Safety Car.',
   },
 ];
 
@@ -115,6 +120,9 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultTrackId = 'suzuka',
   defaultTeamId,
   defaultDriverId,
+  defaultLaps,
+  defaultStartingGridMode,
+  defaultCustomGridPos = 10,
   defaultUnit = 'KM/H',
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
@@ -137,7 +145,15 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       ''
   );
 
+  const hasQualiGrid = Boolean(qualifyingGrid && qualifyingGrid.length > 0);
   const [raceLength, setRaceLength] = useState<RaceLengthMode>('QUICK');
+  const [customLaps, setCustomLaps] = useState<number>(defaultLaps ?? 5);
+  const [startingGridMode, setStartingGridMode] = useState<'CUSTOM' | 'QUALI'>(
+    defaultStartingGridMode ?? (hasQualiGrid ? 'QUALI' : 'CUSTOM')
+  );
+  const [customGridPosition, setCustomGridPosition] = useState<number>(
+    Math.max(1, Math.min(22, Math.round(defaultCustomGridPos)))
+  );
   const [unit, setUnit] = useState<'KM/H' | 'MPH'>(defaultUnit);
   const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
@@ -169,15 +185,21 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   const lapsToRun = useMemo(() => {
     if (sessionMode === 'PRACTICE') return 99;
     if (sessionMode === 'QUALIFYING') return 3;
-    if (raceLength === 'QUICK') return 5;
-    if (raceLength === 'HALF') return Math.max(8, Math.round(selectedTrack.laps * 0.5));
-    return selectedTrack.laps;
-  }, [sessionMode, raceLength, selectedTrack]);
+    return Math.max(1, Math.min(selectedTrack.laps, Math.round(customLaps || 5)));
+  }, [sessionMode, customLaps, selectedTrack]);
 
   const playerGridSlot = useMemo(
     () => qualifyingGrid?.find((slot) => slot.driverId === selectedDriver?.id) ?? null,
     [qualifyingGrid, selectedDriver]
   );
+
+  const effectiveGridMode: 'CUSTOM' | 'QUALI' =
+    startingGridMode === 'QUALI' && hasQualiGrid ? 'QUALI' : 'CUSTOM';
+
+  const handleSelectPresetLaps = (preset: RaceLengthMode, count: number) => {
+    setRaceLength(preset);
+    setCustomLaps(Math.max(1, Math.min(selectedTrack.laps, count)));
+  };
 
   const handleSelectDriver = (team: TeamIdentity, driver: DriverIdentity) => {
     setTeamId(team.id);
@@ -193,6 +215,8 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       driver: selectedDriver,
       raceLength,
       lapsToRun,
+      startingGridMode: effectiveGridMode,
+      customGridPosition,
       unit,
       haloMode,
       powerMode,
@@ -328,23 +352,112 @@ export const SessionHub: React.FC<SessionHubProps> = ({
           <div className="hub-section-head">
             <h2 id="session-heading">Session Stage</h2>
             {sessionMode === 'RACE' && (
-              <div className="hub-segmented" role="group" aria-label="Race distance">
-                {(
-                  [
-                    ['QUICK', '5 Laps'],
-                    ['HALF', `${Math.max(8, Math.round(selectedTrack.laps * 0.5))} Laps`],
-                    ['FULL', `${selectedTrack.laps} Laps`],
-                  ] as const
-                ).map(([len, label]) => (
+              <div className="hub-race-controls">
+                <div className="hub-segmented" role="group" aria-label="Race distance presets">
+                  {(
+                    [
+                      ['QUICK', 3, '3L'],
+                      ['QUICK', 5, '5L'],
+                      ['QUICK', 10, '10L'],
+                      ['HALF', Math.max(8, Math.round(selectedTrack.laps * 0.5)), `Half (${Math.max(8, Math.round(selectedTrack.laps * 0.5))})`],
+                      ['FULL', selectedTrack.laps, `Full (${selectedTrack.laps})`],
+                    ] as const
+                  ).map(([preset, count, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={lapsToRun === count ? 'active' : ''}
+                      onClick={() => handleSelectPresetLaps(preset, count)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="hub-stepper" aria-label="Custom race laps">
+                  <span className="hub-stepper-label">LAPS</span>
                   <button
-                    key={len}
                     type="button"
-                    className={raceLength === len ? 'active' : ''}
-                    onClick={() => setRaceLength(len)}
+                    aria-label="Decrease laps"
+                    onClick={() => setCustomLaps((v) => Math.max(1, v - 1))}
                   >
-                    {label}
+                    −
                   </button>
-                ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={selectedTrack.laps}
+                    value={lapsToRun}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(val)) {
+                        setCustomLaps(Math.max(1, Math.min(selectedTrack.laps, val)));
+                      }
+                    }}
+                    aria-label="Race lap count"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase laps"
+                    onClick={() => setCustomLaps((v) => Math.min(selectedTrack.laps, v + 1))}
+                  >
+                    +
+                  </button>
+                </div>
+
+                <div className="hub-segmented" role="group" aria-label="Starting grid source">
+                  <button
+                    type="button"
+                    className={effectiveGridMode === 'CUSTOM' ? 'active' : ''}
+                    onClick={() => setStartingGridMode('CUSTOM')}
+                  >
+                    Custom Grid
+                  </button>
+                  <button
+                    type="button"
+                    className={effectiveGridMode === 'QUALI' ? 'active' : ''}
+                    disabled={!hasQualiGrid}
+                    title={hasQualiGrid ? 'Start from your Qualifying classification' : 'Run Qualifying first to set grid'}
+                    onClick={() => setStartingGridMode('QUALI')}
+                  >
+                    {playerGridSlot
+                      ? `From Quali (P${playerGridSlot.position} · ${formatLap(playerGridSlot.bestLapSec)})`
+                      : 'From Quali'}
+                  </button>
+                </div>
+
+                {effectiveGridMode === 'CUSTOM' && (
+                  <div className="hub-stepper" aria-label="Custom starting grid position">
+                    <span className="hub-stepper-label">GRID P</span>
+                    <button
+                      type="button"
+                      aria-label="Move forward on grid"
+                      onClick={() => setCustomGridPosition((p) => Math.max(1, p - 1))}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={22}
+                      value={customGridPosition}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10);
+                        if (!Number.isNaN(val)) {
+                          setCustomGridPosition(Math.max(1, Math.min(22, val)));
+                        }
+                      }}
+                      aria-label="Starting grid position"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Move back on grid"
+                      onClick={() => setCustomGridPosition((p) => Math.min(22, p + 1))}
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -583,7 +696,11 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                 ? '1. Practice'
                 : sessionMode === 'QUALIFYING'
                   ? '2. Qualifying'
-                  : `3. Race · ${lapsToRun} Laps`}
+                  : `3. Race · ${lapsToRun} Laps · ${
+                      effectiveGridMode === 'QUALI' && playerGridSlot
+                        ? `Quali P${playerGridSlot.position}`
+                        : `Grid P${customGridPosition}`
+                    }`}
             </strong>
           </div>
           <div className="hub-summary-divider" />

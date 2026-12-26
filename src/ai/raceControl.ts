@@ -1,4 +1,4 @@
-import type { AssistMode, RaceFlag, SectorStatus, SessionMode, WeatherState } from '../hud/hudTypes';
+import type { AssistMode, RaceFlag, SectorStatus, SessionMode, TimingTowerEntry, WeatherState } from '../hud/hudTypes';
 import type { CarState, DriverInput, TeamPerfTraits } from '../physics/types';
 import { createInitialCarState } from '../physics/types';
 import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, type TrackPhysicsContext } from '../physics/f1Physics';
@@ -86,6 +86,9 @@ export class RaceControl2026 {
   public vscDeltaSec: number | null = null;
   public yellowTimerSec = 0;
 
+  private activeRecoveryRacer: GridRacer | null = null;
+  private readonly recoveryTruckPose = { visible: false, x: 0, y: 0, z: 0, yaw: 0 };
+
   public fastestLapSec: number | null = null;
   public fastestQualiSec: number | null = null;
   public overallBestSectors: [number | null, number | null, number | null] = [null, null, null];
@@ -114,6 +117,8 @@ export class RaceControl2026 {
     playerTeamId: string;
     playerDriverId: string;
     qualifyingGrid?: QualifyingGridSlot[];
+    startingGridMode?: 'CUSTOM' | 'QUALI';
+    customGridPosition?: number;
     engineer: RaceEngineer;
     assistMode?: AssistMode;
   }) {
@@ -218,42 +223,100 @@ export class RaceControl2026 {
     }
     this.player = playerRef;
 
-    // Order grid: carry over Qualifying results when launching Race!
-    if (opts.sessionMode === 'RACE' && opts.qualifyingGrid && opts.qualifyingGrid.length > 0) {
-      const orderMap = new Map(opts.qualifyingGrid.map((s) => [s.driverId, s.position]));
+    // Order grid: carry over Qualifying results when requested, or apply custom Race starting position!
+    const useQualiGrid =
+      opts.sessionMode === 'RACE' &&
+      opts.startingGridMode === 'QUALI' &&
+      opts.qualifyingGrid &&
+      opts.qualifyingGrid.length > 0;
+    if (useQualiGrid) {
+      const orderMap = new Map(opts.qualifyingGrid!.map((s) => [s.driverId, s.position]));
       flat.sort((a, b) => (orderMap.get(a.driverId) ?? 99) - (orderMap.get(b.driverId) ?? 99));
     } else {
-      // Natural team-pace stagger with player starting P10 in quick Race
+      // Natural team-pace order with player inserted at exact custom grid position (1..22)
       flat.sort((a, b) => b.paceMult * b.state.teamPerf.highSpeedCorner - a.paceMult * a.state.teamPerf.highSpeedCorner);
       const pIdx = flat.indexOf(this.player);
       if (opts.sessionMode === 'RACE' && pIdx >= 0) {
+        const targetSlot = Math.max(0, Math.min(flat.length - 1, (opts.customGridPosition ?? 10) - 1));
         flat.splice(pIdx, 1);
-        flat.splice(Math.min(9, flat.length), 0, this.player);
+        flat.splice(targetSlot, 0, this.player);
       }
     }
 
-    // Place grid slots safely behind start gantry without overlapping pit entry!
-    const spacingM = 8.2;
-    for (let i = 0; i < flat.length; i++) {
-      const r = flat[i];
-      const backM = (i + 1) * spacingM + 4;
-      const startT = wrapT(1.0 - backM / opts.track.lengthMeters);
-      r.state.t = opts.sessionMode === 'RACE' ? startT : wrapT(1.0 - ((i === 0 ? 12 : backM + 40) / opts.track.lengthMeters));
-      r.state.lateralOffset = i % 2 === 0 ? -2.8 : 2.8;
-      r.preferredLane = r.state.lateralOffset;
-      r.state.lap = 1;
-      // Ensure starting behind line counts totalProgress negative until crossing t=0
-      r.state.totalProgress = -backM / opts.track.lengthMeters;
-      if (opts.sessionMode !== 'RACE' && r.isPlayer) {
-        r.state.speedMs = 28; // rolling start into hotlap/practice
+    const lenM = opts.track.lengthMeters;
+    const baseEstLapSec = opts.track.data.lengthKm * 17.5;
+    if (opts.sessionMode === 'RACE') {
+      // Authentic 2x2 standing starting grid safely behind the start gantry
+      const spacingM = 8.2;
+      for (let i = 0; i < flat.length; i++) {
+        const r = flat[i];
+        const backM = (i + 1) * spacingM + 4;
+        r.state.t = wrapT(1.0 - backM / lenM);
+        r.state.lateralOffset = i % 2 === 0 ? -2.8 : 2.8;
+        r.preferredLane = r.state.lateralOffset;
+        r.state.lap = 1;
+        r.state.totalProgress = -backM / lenM;
+        if (r.isPlayer) {
+          r.state.tcAbsLevel = this.assistMode === 'SIM' ? 'OFF' : this.assistMode === 'EASY' ? 'HIGH' : 'LOW';
+        } else {
+          r.state.tcAbsLevel = 'HIGH';
+        }
+        r.state.vLong = r.state.speedMs;
+        syncWorldFromTrack(r.state, this.physicsCtx);
+        this.racers.push(r);
+      }
+    } else {
+      // PRACTICE & QUALIFYING: Stagger all 22 cars evenly around the circuit so everyone runs clear laps!
+      const aiList = flat.filter((r) => !r.isPlayer);
+      const numAi = Math.max(1, aiList.length);
+      for (let aiIdx = 0; aiIdx < aiList.length; aiIdx++) {
+        const r = aiList[aiIdx];
+        const startT = wrapT(0.055 + (aiIdx / numAi) * 0.865);
+        let maxAbsC = 0;
+        for (const dm of [0, 25, 50, 75]) {
+          opts.track.sampleAt(wrapT(startT + dm / lenM), this.tmpSample);
+          maxAbsC = Math.max(maxAbsC, Math.abs(this.tmpSample.curv));
+        }
+        const safeCorner =
+          maxAbsC > 0.0022 ? Math.sqrt((17.8 * 0.85) / Math.max(0.001, maxAbsC)) * 0.65 : 54;
+        const startSpeedMs = clamp(safeCorner, 18, 54);
+        r.state.t = startT;
         r.state.lateralOffset = 0;
+        r.preferredLane = (aiIdx % 3 - 1) * 1.1;
+        r.state.lap = 1;
+        r.state.totalProgress = startT;
+        r.state.speedMs = startSpeedMs;
+        r.state.vLong = startSpeedMs;
+        r.state.lapTimeSec = 0;
+        r.state.tcAbsLevel = 'HIGH';
+
+        // Seed ~12 AI drivers with realistic provisional banker times for authentic live tower
+        if (aiIdx % 7 !== 0 && aiIdx % 5 !== 0) {
+          const paceFactor = r.paceMult * (0.55 * r.state.teamPerf.highSpeedCorner + 0.45 * r.state.teamPerf.straightLine);
+          const banker = baseEstLapSec * (1.03 - (paceFactor - 0.90) * 0.14) + Math.random() * 0.35;
+          r.state.bestLapSec = banker;
+          if (opts.sessionMode === 'QUALIFYING') r.bestQualiLapSec = banker;
+          if (this.fastestLapSec === null || banker < this.fastestLapSec) this.fastestLapSec = banker;
+          if (opts.sessionMode === 'QUALIFYING' && (this.fastestQualiSec === null || banker < this.fastestQualiSec)) {
+            this.fastestQualiSec = banker;
+          }
+        }
+        syncWorldFromTrack(r.state, this.physicsCtx);
+        this.racers.push(r);
       }
-      if (r.isPlayer) {
-        r.state.tcAbsLevel = this.assistMode === 'SIM' ? 'OFF' : this.assistMode === 'EASY' ? 'HIGH' : 'LOW';
-      }
-      r.state.vLong = r.state.speedMs;
-      syncWorldFromTrack(r.state, this.physicsCtx);
-      this.racers.push(r);
+
+      // Player rolls onto an open 145m run-up before Start/Finish to begin their flying lap cleanly!
+      const pBackM = 145;
+      this.player.state.t = wrapT(1.0 - pBackM / lenM);
+      this.player.state.lateralOffset = 0;
+      this.player.preferredLane = 0;
+      this.player.state.lap = 1;
+      this.player.state.totalProgress = -pBackM / lenM;
+      this.player.state.speedMs = 38;
+      this.player.state.vLong = 38;
+      this.player.state.tcAbsLevel = this.assistMode === 'SIM' ? 'OFF' : this.assistMode === 'EASY' ? 'HIGH' : 'LOW';
+      syncWorldFromTrack(this.player.state, this.physicsCtx);
+      this.racers.push(this.player);
     }
 
     // Put Race into clean 5-red-light start sequence with randomized F1 hold; Practice/Quali go green immediately
@@ -478,27 +541,43 @@ export class RaceControl2026 {
         }
       }
 
-      // Lap Completion
-      if (r.state.lap > prevLap && r.state.lapTimeSec > 20) {
-        this.recordSector(r, 2, r.state.lapTimeSec - r.state.sectorStartSec);
+      // Lap Completion (guard staggered Practice/Quali AI out-laps against bogus partial-lap times)
+      if (r.state.lap > prevLap) {
         const lapTime = r.state.lapTimeSec;
-        const valid = !r.state.lapInvalidated && !(r.isPlayer && autopilotInvalidated);
+        const isAiStaggeredOutLap = !r.isPlayer && this.sessionMode !== 'RACE' && prevLap === 1;
+        const minFullLapSec = Math.max(30, this.track.data.lengthKm * 11.5);
+        const countsAsFullLap = !isAiStaggeredOutLap && lapTime >= minFullLapSec;
 
-        if (valid) {
-          if (r.state.bestLapSec === null || lapTime < r.state.bestLapSec) r.state.bestLapSec = lapTime;
-          if (this.fastestLapSec === null || lapTime < this.fastestLapSec) this.fastestLapSec = lapTime;
-          if (this.sessionMode === 'QUALIFYING') {
-            if (r.bestQualiLapSec === null || lapTime < r.bestQualiLapSec) r.bestQualiLapSec = lapTime;
-            if (this.fastestQualiSec === null || lapTime < this.fastestQualiSec) this.fastestQualiSec = lapTime;
+        if (countsAsFullLap) {
+          this.recordSector(r, 2, lapTime - r.state.sectorStartSec);
+          const valid = !r.state.lapInvalidated && !(r.isPlayer && autopilotInvalidated);
+
+          if (valid) {
+            if (r.state.bestLapSec === null || lapTime < r.state.bestLapSec) r.state.bestLapSec = lapTime;
+            if (this.fastestLapSec === null || lapTime < this.fastestLapSec) this.fastestLapSec = lapTime;
+            if (this.sessionMode === 'QUALIFYING') {
+              if (r.bestQualiLapSec === null || lapTime < r.bestQualiLapSec) r.bestQualiLapSec = lapTime;
+              if (this.fastestQualiSec === null || lapTime < this.fastestQualiSec) this.fastestQualiSec = lapTime;
+            }
           }
-        }
 
-        if (r.isPlayer) {
+          if (r.isPlayer) {
+            const finished = this.sessionMode !== 'PRACTICE' && r.state.lap > this.totalLaps;
+            if (finished) this.raceFinished = true;
+            this.engineer.onLapCompleted({
+              lapTimeSec: lapTime,
+              lapInvalidated: !valid,
+              position: this.getPlayerPosition(),
+              isRaceFinish: finished,
+              nowMs,
+            });
+          }
+        } else if (r.isPlayer && lapTime > 20) {
           const finished = this.sessionMode !== 'PRACTICE' && r.state.lap > this.totalLaps;
           if (finished) this.raceFinished = true;
           this.engineer.onLapCompleted({
             lapTimeSec: lapTime,
-            lapInvalidated: !valid,
+            lapInvalidated: true,
             position: this.getPlayerPosition(),
             isRaceFinish: finished,
             nowMs,
@@ -519,14 +598,104 @@ export class RaceControl2026 {
       // Organic AI Mechanical Reliability Check
       if (!r.isPlayer && !r.state.retired && r.state.lap >= 2 && Math.random() < (r.reliabilityPu + r.reliabilityChassis) * 0.0005 * stepDt) {
         r.state.retired = true;
+        r.state.retiredTimerSec = 0;
+        r.state.retiredCleared = false;
         r.state.breakdownLabel = Math.random() < 0.65 ? 'POWER UNIT FAILURE' : 'HYDRAULIC FAILURE';
         this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
         if (Math.random() < 0.35 && this.scTimerSec <= 0) this.vscTimerSec = 14;
       }
     }
 
-    // 5. Car-to-Car Solid Collisions (skip ghosted/pit cars)
+    // 4b. Trackside Recovery Flatbed Tow Truck hauling retired cars off-circuit
+    this.updateRecoverySequence(stepDt);
+
+    // 5. Car-to-Car Solid Collisions (skip ghosted/pit/cleared retired cars)
     this.resolveCollisions();
+  }
+
+  private updateRecoverySequence(stepDt: number): void {
+    const lenM = this.track.lengthMeters;
+    // Advance timers on all retired AI cars and pick the oldest active car for towing
+    for (let i = 0; i < this.racers.length; i++) {
+      const r = this.racers[i];
+      if (r.isPlayer || !r.state.retired || r.state.retiredCleared) continue;
+      r.state.retiredTimerSec += stepDt;
+
+      // Phase 1 (0..3.5s): coast & pull safely off the racing line toward the outer verge
+      if (r.state.retiredTimerSec < 3.5) {
+        const hw = this.track.getHalfWidthAt(r.state.t);
+        const sideSign = r.state.lateralOffset >= 0 ? 1 : -1;
+        const targetLat = sideSign * (hw + 3.4);
+        r.state.lateralOffset += (targetLat - r.state.lateralOffset) * Math.min(1, 0.9 * stepDt);
+        r.state.speedMs = Math.max(0, r.state.speedMs - 14 * stepDt);
+        r.state.vLong = r.state.speedMs;
+        syncWorldFromTrack(r.state, this.physicsCtx);
+      }
+
+      if (!this.activeRecoveryRacer && r.state.retiredTimerSec >= 3.5) {
+        this.activeRecoveryRacer = r;
+      }
+    }
+
+    const tow = this.activeRecoveryRacer;
+    if (!tow || tow.state.retiredCleared) {
+      this.activeRecoveryRacer = null;
+      this.recoveryTruckPose.visible = false;
+      return;
+    }
+
+    const timer = tow.state.retiredTimerSec;
+    this.track.sampleAt(tow.state.t, this.tmpSample);
+    const sideSign = tow.state.lateralOffset >= 0 ? 1 : -1;
+    const baseLat = tow.state.lateralOffset;
+
+    if (timer < 6.0) {
+      // Phase 2a: Truck approaches from 30m behind the stranded car
+      const u = clamp((timer - 3.5) / 2.5, 0, 1);
+      const ease = u * u * (3 - 2 * u);
+      const distBehind = 30 * (1 - ease);
+      const truckT = wrapT(tow.state.t - distBehind / lenM);
+      this.track.sampleAt(truckT, this.tmpSample);
+      this.recoveryTruckPose.visible = true;
+      this.recoveryTruckPose.x = this.tmpSample.px + this.tmpSample.rx * baseLat;
+      this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * baseLat;
+      this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * baseLat;
+      this.recoveryTruckPose.yaw = this.tmpSample.yaw;
+    } else if (timer < 7.0) {
+      // Phase 2b: Loading retired car onto the flatbed
+      this.recoveryTruckPose.visible = true;
+      this.recoveryTruckPose.x = this.tmpSample.px + this.tmpSample.rx * baseLat;
+      this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * baseLat;
+      this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * baseLat;
+      this.recoveryTruckPose.yaw = this.tmpSample.yaw;
+    } else if (timer < 10.5) {
+      // Phase 2c: Hauling car laterally off-circuit beyond the run-off edge
+      const u = clamp((timer - 7.0) / 3.5, 0, 1);
+      const haulLat = baseLat + sideSign * (14 * u);
+      tow.state.lateralOffset = haulLat;
+      syncWorldFromTrack(tow.state, this.physicsCtx);
+      this.recoveryTruckPose.visible = true;
+      this.recoveryTruckPose.x = this.tmpSample.px + this.tmpSample.rx * haulLat;
+      this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * haulLat;
+      this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * haulLat;
+      this.recoveryTruckPose.yaw = this.tmpSample.yaw;
+    } else {
+      // Phase 3: Cleared from circuit!
+      tow.state.retiredCleared = true;
+      this.activeRecoveryRacer = null;
+      this.recoveryTruckPose.visible = false;
+      if (this.flag === 'YELLOW' && this.yellowTimerSec <= 1.0) {
+        this.flag = 'GREEN';
+      }
+    }
+  }
+
+  public getRecoveryTruckPose(): { visible: boolean; x: number; y: number; z: number; yaw: number } {
+    return this.recoveryTruckPose;
+  }
+
+  public isCarBeingTowed(r: GridRacer): boolean {
+    return this.activeRecoveryRacer === r && r.state.retiredTimerSec >= 6.0 && !r.state.retiredCleared;
   }
 
   private crossedT(prevT: number, currT: number, targetT: number): boolean {
@@ -691,10 +860,10 @@ export class RaceControl2026 {
       if (absC < 0.0022) continue;
       const denom = absC - aeroCoeff;
       if (denom <= 0.0006) continue;
-      const marginMult = absC > 0.055 ? 0.78 : absC > 0.028 ? 0.83 : 0.87;
+      const marginMult = absC > 0.055 ? 0.72 : absC > 0.028 ? 0.77 : 0.82;
       const safeCornerMs = clamp(Math.sqrt((17.8 * gripScale) / denom) * marginMult, 12, 95);
-      // Calibrated F1 25 braking deceleration envelope (21.5 m/s^2 with 16m entry buffer)
-      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 21.5 * Math.max(0, dm - 16));
+      // Calibrated F1 25 braking deceleration envelope (20.5 m/s^2 with 18m entry buffer)
+      const entryAllowance = Math.sqrt(safeCornerMs * safeCornerMs + 2 * 20.5 * Math.max(0, dm - 18));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
     if (this.physicsCtx.speedCapMs !== undefined) {
@@ -855,25 +1024,33 @@ export class RaceControl2026 {
     const aeroSq = Math.min(1.52, (r.state.speedMs / 75.0) * (r.state.speedMs / 75.0));
     const estLat = (17.8 + 3.25 * 9.81 * aeroSq) * 1.04;
     const ackAng = Math.atan((L * estLat) / Math.max(32, r.state.speedMs * r.state.speedMs));
-    const maxFrontAngle = clamp(ackAng + 0.104 * 1.22, 0.052, 0.45);
+    const maxFrontAngle = clamp(ackAng + 0.092 * 1.18, 0.056, 0.48);
     const neededFrontAngle = Math.atan(curvLook * L);
-    const ffNorm = clamp(neededFrontAngle / Math.max(0.045, maxFrontAngle), -0.96, 0.96);
+    const ffNorm = clamp(neededFrontAngle / Math.max(0.045, maxFrontAngle), -0.88, 0.88);
     const speedRatio = clamp(r.state.speedMs / 98.5, 0, 1);
-    const maxTargetHdg = 0.24 - 0.12 * speedRatio;
-    const targetHeading = clamp((steerTargetLat - r.state.lateralOffset) * (0.048 - 0.022 * speedRatio), -maxTargetHdg, maxTargetHdg);
-    const pdCorrection = (targetHeading - r.state.headingOffset) * (2.4 + 1.0 * speedRatio) - r.state.yawRate * 0.24;
-    const desiredLinear = clamp(ffNorm + pdCorrection, -1, 1);
-    inp.steer = Math.sign(desiredLinear) * Math.pow(Math.abs(desiredLinear), 1 / 1.06);
+    const maxTargetHdg = 0.22 - 0.10 * speedRatio;
+    const targetHeading = clamp((steerTargetLat - r.state.lateralOffset) * (0.046 - 0.020 * speedRatio), -maxTargetHdg, maxTargetHdg);
+    // Natural driver counter-steer reflex (positive slipAngle = nose left / vLat right -> steer RIGHT to catch!)
+    const counterSteer = clamp(r.state.slipAngle * 2.4, -0.55, 0.55);
+    const pdCorrection = (targetHeading - r.state.headingOffset) * (2.6 + 1.1 * speedRatio) - r.state.yawRate * 0.30 + counterSteer;
+    inp.steer = clamp(ffNorm + pdCorrection, -1, 1);
 
-    // Smooth throttle / brake tracking
-    if (r.state.speedMs > targetSpeed + 1.2) {
+    // Real driver catch-slide reflex: lift off both pedals if the rear begins to step out (> ~7 deg)
+    if (Math.abs(r.state.slipAngle) > 0.12 && r.state.speedMs > 12) {
       inp.throttle = 0;
-      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.22, 0.16, 1);
+      inp.brake = 0;
+    } else if (r.state.speedMs > targetSpeed + 1.2) {
+      inp.throttle = 0;
+      const steerBrakeFade = 1.0 - 0.65 * clamp(Math.abs(inp.steer) - 0.15, 0, 0.85);
+      inp.brake = clamp((r.state.speedMs - targetSpeed) * 0.20, 0.14, 1) * steerBrakeFade;
     } else if (r.state.speedMs > targetSpeed - 0.6) {
       inp.throttle = 0.28;
       inp.brake = 0;
     } else {
-      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.15 + 0.48, 0.28, 1);
+      const steerMod = Math.max(0, Math.abs(inp.steer) - 0.35) * 0.45;
+      const slipMod = Math.max(0, Math.abs(r.state.slipAngle) - 0.06) * 2.4;
+      const tractionMod = clamp(1.0 - steerMod - slipMod, 0.25, 1.0);
+      inp.throttle = clamp((targetSpeed - r.state.speedMs) * 0.15 + 0.48, 0.28, 1) * tractionMod;
       inp.brake = 0;
     }
     inp.deploy = !r.isPlayer && !noOvertakeFlag && Math.abs(curvNow) < 0.003 && r.state.ersCharge > 45 && this.track.isInOvertakeZone(r.state.t);
@@ -967,6 +1144,17 @@ export class RaceControl2026 {
   }
 
   public getStandings(): GridRacer[] {
+    if (this.sessionMode === 'PRACTICE' || this.sessionMode === 'QUALIFYING') {
+      return [...this.racers].sort((a, b) => {
+        const ta = a.state.bestLapSec;
+        const tb = b.state.bestLapSec;
+        if (ta !== null && tb !== null) return ta - tb;
+        if (ta !== null) return -1;
+        if (tb !== null) return 1;
+        if (a.state.retired !== b.state.retired) return a.state.retired ? 1 : -1;
+        return b.state.totalProgress - a.state.totalProgress;
+      });
+    }
     const lenM = this.track.lengthMeters;
     const avgRaceSpeedMs = 58;
     return [...this.racers].sort((a, b) => {
@@ -986,10 +1174,60 @@ export class RaceControl2026 {
     const standings = this.getStandings();
     const idx = standings.indexOf(this.player);
     if (idx <= 0) return null;
+    if (this.sessionMode === 'PRACTICE' || this.sessionMode === 'QUALIFYING') {
+      const leaderBest = standings[0].state.bestLapSec;
+      const pBest = this.player.state.bestLapSec;
+      if (leaderBest !== null && pBest !== null) {
+        return Math.max(0, pBest - leaderBest);
+      }
+      return null;
+    }
     const ahead = standings[idx - 1];
     const distM = (ahead.state.totalProgress - this.player.state.totalProgress) * this.track.lengthMeters;
     const refSpeed = Math.max(30, this.player.state.speedMs);
     return Math.max(0, distM / refSpeed);
+  }
+
+  public getTimingTower(): TimingTowerEntry[] {
+    const standings = this.getStandings();
+    const pIdx = standings.indexOf(this.player);
+    const keepIdx = new Set<number>();
+    for (let i = 0; i < Math.min(8, standings.length); i++) keepIdx.add(i);
+    if (pIdx >= 8) {
+      for (let i = Math.max(0, pIdx - 1); i <= Math.min(standings.length - 1, pIdx + 2); i++) {
+        keepIdx.add(i);
+      }
+    }
+    const sortedIndices = Array.from(keepIdx).sort((a, b) => a - b);
+    const leaderBest = standings[0]?.state.bestLapSec ?? null;
+    const leaderProg = standings[0]?.state.totalProgress ?? 0;
+    const lenM = this.track.lengthMeters;
+
+    return sortedIndices.map((idx) => {
+      const r = standings[idx];
+      let gapSec: number | null = null;
+      if (idx > 0) {
+        if (this.sessionMode === 'PRACTICE' || this.sessionMode === 'QUALIFYING') {
+          if (leaderBest !== null && r.state.bestLapSec !== null) {
+            gapSec = Math.max(0, r.state.bestLapSec - leaderBest);
+          }
+        } else {
+          const distM = Math.max(0, (leaderProg - r.state.totalProgress) * lenM);
+          gapSec = distM / Math.max(35, r.state.speedMs || 55);
+        }
+      }
+      return {
+        pos: idx + 1,
+        code: r.driverCode,
+        teamHex: `#${r.secondaryHex.toString(16).padStart(6, '0')}`,
+        isPlayer: r.isPlayer,
+        bestLapSec: r.state.bestLapSec,
+        gapSec,
+        inPit: r.state.pitState !== 'ON_TRACK' && r.state.pitState !== 'REQUESTED',
+        outLap: r.state.bestLapSec === null && !r.state.retired,
+        retired: r.state.retired,
+      };
+    });
   }
 
   public getQualifyingGrid(): QualifyingGridSlot[] {

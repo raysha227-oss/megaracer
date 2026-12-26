@@ -57,6 +57,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const overtakeBadgeRef = useRef<HTMLSpanElement | null>(null);
   const drsBadgeRef = useRef<HTMLSpanElement | null>(null);
   const offTrackBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const currLapRef = useRef<HTMLSpanElement | null>(null);
+  const cornerCueRef = useRef<HTMLDivElement | null>(null);
+  const cornerCueArrowRef = useRef<HTMLSpanElement | null>(null);
+  const cornerCueTextRef = useRef<HTMLSpanElement | null>(null);
   const pitPodRef = useRef<HTMLDivElement | null>(null);
   const pitPodPhaseRef = useRef<HTMLSpanElement | null>(null);
   const pitPodTimerRef = useRef<HTMLSpanElement | null>(null);
@@ -67,6 +71,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const rearMirrorWrapRef = useRef<HTMLDivElement | null>(null);
   const rearCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tagsCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const syncTagsSize = () => {
@@ -121,6 +126,31 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       }
       if (offTrackBadgeRef.current) {
         offTrackBadgeRef.current.dataset.active = f.offTrack ? 'true' : 'false';
+      }
+      if (currLapRef.current && f.currentLapSec !== undefined) {
+        currLapRef.current.textContent = formatLapTime(f.currentLapSec);
+      }
+
+      // Live 60Hz Corner Turn-In Visual Cue (hidden inside pit lane!)
+      const cue = f.upcomingCorner;
+      const inPit = f.pitState === 'FAST_LANE' || f.pitState === 'BOX_TURN_IN' || f.pitState === 'SERVICING' || f.pitState === 'BOX_RELEASE';
+      if (cornerCueRef.current) {
+        const active = Boolean(cue && cue.active && !inPit);
+        cornerCueRef.current.dataset.active = active ? 'true' : 'false';
+        if (active && cue) {
+          cornerCueRef.current.dataset.stage = cue.stage;
+          if (cornerCueArrowRef.current) {
+            cornerCueArrowRef.current.textContent = cue.direction === 'LEFT' ? '◀' : '▶';
+          }
+          if (cornerCueTextRef.current) {
+            cornerCueTextRef.current.textContent =
+              cue.stage === 'TURN_IN'
+                ? `TURN ${cue.direction} NOW`
+                : cue.stage === 'BRAKE'
+                  ? `BRAKE · ${cue.direction} ${cue.distanceM}m`
+                  : `${cue.direction} IN ${cue.distanceM}m`;
+          }
+        }
       }
 
       // Live 60Hz F1 25 PIT LANE Broadcast Pod (zero React re-renders!)
@@ -198,12 +228,54 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       drawDriverTags2D(ctx, c.width, c.height, tags, count);
     });
 
+    const unsubMap = bridge.subscribeMinimap((dots, count) => {
+      const c = minimapCanvasRef.current;
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const w = c.width;
+      const h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      // Clean circular track-progress radar showing exact staggered field distribution!
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const r = Math.min(w, h) * 0.40;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.32)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      // Start/finish tick at top
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r - 5);
+      ctx.lineTo(cx, cy - r + 5);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      for (let i = 0; i < count; i++) {
+        const d = dots[i];
+        const ang = d.t * Math.PI * 2 - Math.PI * 0.5;
+        const dx = cx + Math.cos(ang) * r;
+        const dy = cy + Math.sin(ang) * r;
+        ctx.beginPath();
+        ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
+        ctx.fill();
+        if (d.isPlayer) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+    });
+
     return () => {
       window.removeEventListener('resize', syncTagsSize);
       unsubCalm();
       unsubFast();
       unsubMirror();
       unsubTags();
+      unsubMap();
     };
   }, [bridge, unit]);
 
@@ -238,7 +310,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             <span className="mr-brand-pill" title="MR Mega Racer">MR</span>
             <div className="f1-divider" />
             <div className="f1-stat">
-              <span className="f1-label">{snap.sessionMode}</span>
+              <span className="f1-label">
+                {snap.sessionMode === 'RACE' ? 'RACE' : `PROV ${snap.sessionMode === 'QUALIFYING' ? 'QUALI' : 'PRAC'}`}
+              </span>
               <span className="f1-value f1-pos">
                 P{snap.position}
                 <small>/{snap.totalCars}</small>
@@ -254,9 +328,16 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
             <div className="f1-divider" />
             <div className="f1-stat">
-              <span className="f1-label">INTERVAL</span>
+              <span className="f1-label">CURRENT</span>
+              <span ref={currLapRef} className="f1-value">0:00.000</span>
+            </div>
+            <div className="f1-divider" />
+            <div className="f1-stat">
+              <span className="f1-label">{snap.sessionMode === 'RACE' ? 'INTERVAL' : 'GAP P1'}</span>
               <span className="f1-value">
-                {snap.intervalAheadSec === null ? 'LEADER' : `+${snap.intervalAheadSec.toFixed(2)}s`}
+                {snap.intervalAheadSec === null
+                  ? snap.position === 1 ? 'LEADER' : '--'
+                  : `+${snap.intervalAheadSec.toFixed(2)}s`}
               </span>
             </div>
             <div className="f1-divider" />
@@ -289,19 +370,50 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
             <div className="f1-bests-row">
               <span>
-                <strong>FASTEST LAP</strong> {formatLapTime(snap.fastestLapSec)}
+                <strong>BEST</strong> {formatLapTime(snap.playerBestLapSec ?? null)}
               </span>
               <span>
-                <strong>QUALIFYING BEST</strong> {formatLapTime(snap.fastestQualiSec)}
+                <strong>{snap.sessionMode === 'QUALIFYING' ? 'P1 QUALI' : 'FASTEST'}</strong>{' '}
+                {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
               </span>
             </div>
           </div>
+
+          {snap.timingTower && snap.timingTower.length > 0 && (
+            <div className="f1-timing-tower" aria-label="Live timing tower">
+              {snap.timingTower.map((row) => (
+                <div key={row.code} className={`f1-tt-row ${row.isPlayer ? 'is-player' : ''}`}>
+                  <span className="f1-tt-pos">{row.pos}</span>
+                  <i className="f1-tt-bar" style={{ background: row.teamHex }} />
+                  <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
+                  <span className="f1-tt-time">
+                    {row.retired
+                      ? 'DNF'
+                      : row.inPit
+                        ? 'PIT'
+                        : row.outLap
+                          ? 'OUT'
+                          : row.pos === 1 && row.bestLapSec !== null
+                            ? formatLapTime(row.bestLapSec)
+                            : row.gapSec !== null
+                              ? `+${row.gapSec.toFixed(3)}`
+                              : '--'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* TOP CENTER: ACC-Style Proximity Radar (auto-hides when clear) + Start Lights Pod + Flag Badge */}
+        {/* TOP CENTER: ACC-Style Proximity Radar + Corner Turn-In Visual Cue + Start Lights + Flag */}
         <div className="f1-hud-top-center">
           <div ref={rearMirrorWrapRef} className="f1-rear-mirror-wrap" data-active="false" aria-label="Proximity radar">
             <canvas ref={rearCanvasRef} width={136} height={136} />
+          </div>
+
+          <div ref={cornerCueRef} className="f1-corner-cue" data-active="false" data-stage="APPROACH" role="status">
+            <span ref={cornerCueArrowRef} className="f1-corner-cue-arrow">▶</span>
+            <span ref={cornerCueTextRef} className="f1-corner-cue-text">RIGHT IN 120m</span>
           </div>
 
           {snap.startLightsState.phase !== 'HIDDEN' && (
@@ -412,8 +524,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
         </div>
 
-        {/* BOTTOM LEFT: Race Engineer Radio + Tight Single-Key Control Card */}
+        {/* BOTTOM LEFT: Compact Field Map + Race Engineer Radio + Tight Single-Key Control Card */}
         <div className="f1-hud-bottom-left">
+          <div className="f1-field-map" title="Live field distribution around circuit">
+            <canvas ref={minimapCanvasRef} width={86} height={86} />
+          </div>
           {snap.radioMessage && (
             <div className={`f1-card f1-radio-card priority-${snap.radioMessage.priority}`}>
               <div className="f1-radio-header">

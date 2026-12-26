@@ -577,12 +577,12 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 115 / this.lengthMeters);
+    const exitMergeT = wrapT(pit.exitLineT + 165 / this.lengthMeters);
     if (side === pitDir && isInRangeT(wt, entryStartT, exitMergeT)) {
       if (isInRangeT(wt, pit.entryLineT, pit.exitLineT)) {
         return halfW + 12.2; // Full Two-Lane FIA Pit Complex (Fast Lane + Working Apron)
       }
-      return halfW + 6.8; // Pit Entry deceleration spur & Pit Exit merge road
+      return halfW + 6.8; // Pit Entry deceleration spur & smooth 165m Pit Exit merge road
     }
     const seg = this.getSegmentAt(wt);
     const spec = parseSideDescriptor(side < 0 ? seg.left : seg.right);
@@ -607,10 +607,21 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 115 / this.lengthMeters);
+    const exitMergeT = wrapT(pit.exitLineT + 165 / this.lengthMeters);
+    const exitGravelEndT = wrapT(pit.exitLineT + 205 / this.lengthMeters);
     if (isInRangeT(wt, entryStartT, exitMergeT)) {
       const signedLat = lateralOffset * pitDir;
-      if (signedLat >= halfW - 0.25 && signedLat <= halfW + 11.8) return 'asphalt';
+      if (isInRangeT(wt, pit.exitLineT, exitMergeT)) {
+        const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));
+        const exitAsphaltOuter = u < 0.45 ? 5.8 : 5.8 * (1 - (u - 0.45) / 0.55) + 0.55;
+        if (signedLat >= halfW - 0.25 && signedLat <= halfW + exitAsphaltOuter) return 'asphalt';
+        if (signedLat > halfW + exitAsphaltOuter) return 'gravel';
+      } else if (signedLat >= halfW - 0.25 && signedLat <= halfW + 11.8) {
+        return 'asphalt';
+      }
+    }
+    if (isInRangeT(wt, pit.exitLineT, exitGravelEndT) && lateralOffset * pitDir > halfW + 0.55) {
+      return 'gravel';
     }
 
     if (absD <= halfW) return 'asphalt';
@@ -675,6 +686,39 @@ export class TrackRuntime2026 {
   public isInTunnel(t: number): boolean {
     if (!this.data.hasTunnel || !this.data.tunnelRangeT) return false;
     return isInRangeT(t, this.data.tunnelRangeT[0], this.data.tunnelRangeT[1]);
+  }
+
+  private readonly cornerCueScratch: { active: boolean; direction: 'LEFT' | 'RIGHT'; distanceM: number; stage: 'APPROACH' | 'BRAKE' | 'TURN_IN' } = {
+    active: false,
+    direction: 'RIGHT',
+    distanceM: 0,
+    stage: 'APPROACH',
+  };
+
+  /** Zero-allocation upcoming corner turn-in cue derived purely from real FIA braking zones. */
+  public getUpcomingCornerCue(
+    t: number,
+    speedMs: number
+  ): { active: boolean; direction: 'LEFT' | 'RIGHT'; distanceM: number; stage: 'APPROACH' | 'BRAKE' | 'TURN_IN' } | null {
+    const zones = this.data.brakingZones;
+    if (!zones || zones.length === 0 || speedMs < 14) return null;
+    const wt = wrapT(t);
+    let bestDist = Infinity;
+    let bestDir: 'LEFT' | 'RIGHT' = 'RIGHT';
+    for (let i = 0; i < zones.length; i++) {
+      const bz = zones[i];
+      const distM = forwardDeltaT(wt, bz.apexT) * this.lengthMeters;
+      if (distM > 6 && distM < 195 && distM < bestDist) {
+        bestDist = distM;
+        bestDir = bz.boardsSide === 'left' ? 'RIGHT' : 'LEFT';
+      }
+    }
+    if (!Number.isFinite(bestDist)) return null;
+    this.cornerCueScratch.active = true;
+    this.cornerCueScratch.direction = bestDir;
+    this.cornerCueScratch.distanceM = Math.round(bestDist);
+    this.cornerCueScratch.stage = bestDist <= 38 ? 'TURN_IN' : bestDist <= 105 ? 'BRAKE' : 'APPROACH';
+    return this.cornerCueScratch;
   }
 
   public updateStartLights(redLitCount: number, isGreen = false): void {
@@ -836,11 +880,11 @@ export class TrackRuntime2026 {
   }
 
   private buildVisualScene(scene: THREE.Scene): void {
-    // 1. Calm atmospheric sky gradient matched seamlessly to horizon fog (GoRaceF1-inspired anti-strobe clarity!)
+    // 1. Crisp GoRaceF1-inspired daylight sky with light clear horizon fog so corners pop sharply
     const isSunset = this.data.id === 'abudhabi';
-    const topHex = this.isNightTrack ? '#0b101d' : isSunset ? (this.data.sky?.[0] || '#3b4f8c') : '#8fbde0';
-    const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c86a8') : '#c6deec';
-    const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f6d2a4') : '#e2eae8';
+    const topHex = this.isNightTrack ? '#0b101d' : isSunset ? (this.data.sky?.[0] || '#3b4f8c') : '#4b8fd6';
+    const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c86a8') : '#9ac4ea';
+    const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f6d2a4') : '#dce8f3';
     const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, !this.isNightTrack));
     const skyGeo = this.trackGeo(new THREE.SphereGeometry(2500, 20, 12));
     const skyMesh = new THREE.Mesh(
@@ -852,9 +896,9 @@ export class TrackRuntime2026 {
 
     const fogColor = new THREE.Color(horHex);
     scene.background = fogColor;
-    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00105 : 0.00095);
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), this.isNightTrack ? 0.00085 : 0.00055);
 
-    // 2. Calm matte circuit-authentic ground plane (zero noisy stripes or Moiré shimmer!)
+    // 2. Clean matte circuit-authentic ground plane
     const isMonaco = this.data.id === 'monaco';
     const isDesert = this.data.region === 'MIDDLE_EAST' || this.data.id === 'lasvegas';
     const groundTex = this.trackTex(
@@ -866,7 +910,7 @@ export class TrackRuntime2026 {
             ? createGrassTexture('#d4c39e', '#cfc09b', this.maxAniso)
             : this.isStreetCircuit
               ? createGrassTexture('#8a929e', '#858d99', this.maxAniso)
-              : createGrassTexture('#7ca75c', '#76a157', this.maxAniso)
+              : createGrassTexture('#5e9348', '#598d44', this.maxAniso)
     );
     groundTex.repeat.set(110, 110);
     let minSpineY = 0;
@@ -883,12 +927,13 @@ export class TrackRuntime2026 {
     this.freezeStatic(ground);
     this.group.add(ground);
 
-    // 3. Daylight Mid-Dark Grey Asphalt (#525863) w/ rubbered line, aggregate grain & banked curved white edges
-    const asphaltTex = this.trackTex(createAsphaltTexture(this.isNightTrack ? '#3c424c' : '#4e545e', this.maxAniso));
+    // 3. Crisp Deep Charcoal Asphalt (#3c424c) w/ rubbered groove & pure white edges
+    const asphaltTex = this.trackTex(createAsphaltTexture(this.isNightTrack ? '#2e343e' : '#3c424c', this.maxAniso));
     const baseHalfW = this.widthMeters * 0.5;
     const adaptiveT = this.computeAdaptiveSamples();
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
+    const exitGravelEndT = wrapT(pit.exitLineT + 205 / this.lengthMeters);
     const skirtFloorY = minSpineY - 8.0;
 
     const roadPos: number[] = [];
@@ -936,8 +981,7 @@ export class TrackRuntime2026 {
       const ry = bankSin;
       const rz = s.rz;
 
-      // Natural organic rubbering & marbles (NO neon painted racing line!):
-      // Approach braking darkens outside lane; apex darkens inside lane; exit sweeps rubber to outside!
+      // Natural organic rubbering & marbles (NO neon painted racing line!)
       const cNow = s.curv;
       const cNext = sAhead.curv;
       const cPrev = sBack.curv;
@@ -948,16 +992,13 @@ export class TrackRuntime2026 {
       let grooveStrength = 0.04;
       let brakingDark = 0;
       if (absNow > 0.008) {
-        // Inside apex rubber groove
         idealU = Math.sign(cNow) * Math.min(0.68, absNow * 38);
         grooveStrength = Math.min(0.15, 0.06 + absNow * 2.4);
       } else if (absNext > 0.014) {
-        // Heavy braking approach on outside edge before corner
         idealU = -Math.sign(cNext) * Math.min(0.58, absNext * 28);
         grooveStrength = 0.11;
         brakingDark = Math.min(0.10, absNext * 2.2);
       } else if (absPrev > 0.012) {
-        // Exit acceleration rubber sweeping toward outside exit kerb
         idealU = -Math.sign(cPrev) * Math.min(0.62, absPrev * 30);
         grooveStrength = 0.10;
       }
@@ -970,7 +1011,6 @@ export class TrackRuntime2026 {
         roadUv.push((u + 1) * 0.5, vCoord);
         const distFromGroove = Math.abs(u - idealU);
         const rubber = Math.exp(-((distFromGroove / 0.42) ** 2));
-        // Far off-line outside edge gets subtly lighter dusty marbles
         const offLineMarbles = absNow > 0.010 && u * Math.sign(cNow) < -0.45 ? 0.06 : 0;
         const shade = Math.max(0.76, Math.min(1.07, 1.0 - rubber * (grooveStrength + brakingDark) + offLineMarbles));
         roadCol.push(shade, shade, shade);
@@ -986,6 +1026,7 @@ export class TrackRuntime2026 {
       const lSpec = parseSideDescriptor(seg.left);
       const rSpec = parseSideDescriptor(seg.right);
       const inPitZone = isInRangeT(t, pit.entryT, pit.exitLineT);
+      const inPitExitGravel = isInRangeT(t, pit.exitLineT, exitGravelEndT);
       const tightW = isMonaco ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
       let lVergeW = lSpec.verge === 'none' ? tightW : 7.5;
       let rVergeW = rSpec.verge === 'none' ? tightW : 7.5;
@@ -996,29 +1037,31 @@ export class TrackRuntime2026 {
       const clearR = this.minDistToOtherTrackLeg(s.px + rx * (halfW + rVergeW), s.pz + rz * (halfW + rVergeW), t);
       if (clearR < 1.5) rVergeW = Math.max(0.5, Math.min(rVergeW, this.minDistToOtherTrackLeg(s.px + rx * (halfW + 0.5), s.pz + rz * (halfW + 0.5), t) - 0.8));
 
-      const vergeHex = (v: ParsedSide['verge'], isPitApron: boolean) =>
+      const vergeHex = (v: ParsedSide['verge'], isPitApron: boolean, isExitGravel: boolean) =>
         isPitApron
           ? 0x565c66
-          : isMonaco
-            ? 0x676b73
-            : v === 'gravel'
-              ? 0xc4b99e
-              : v === 'sand'
-                ? 0xd2bf94
-                : v === 'painted'
-                  ? (this.data.id === 'abudhabi' ? 0x2c89af : 0x546474)
-                  : v === 'grass'
-                    ? (this.isNightTrack ? 0x1e382b : 0x456b3a)
-                    : 0x5c626d;
+          : isExitGravel
+            ? 0xc9bd9f
+            : isMonaco
+              ? 0x676b73
+              : v === 'gravel'
+                ? 0xc9bd9f
+                : v === 'sand'
+                  ? 0xd2bf94
+                  : v === 'painted'
+                    ? (this.data.id === 'abudhabi' ? 0x2c89af : 0x546474)
+                    : v === 'grass'
+                      ? (this.isNightTrack ? 0x1e382b : 0x4b7d39)
+                      : 0x5c626d;
 
-      cTmp.setHex(vergeHex(lSpec.verge, inPitZone && pitDir < 0));
+      cTmp.setHex(vergeHex(lSpec.verge, inPitZone && pitDir < 0, inPitExitGravel && pitDir < 0));
       vergePos.push(
         s.px - rx * (halfW + lVergeW), s.py - ry * (halfW + lVergeW) - 0.03, s.pz - rz * (halfW + lVergeW),
         s.px - rx * (halfW - 0.08), s.py - ry * (halfW - 0.08) - 0.02, s.pz - rz * (halfW - 0.08)
       );
       vergeCol.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
 
-      cTmp.setHex(vergeHex(rSpec.verge, inPitZone && pitDir > 0));
+      cTmp.setHex(vergeHex(rSpec.verge, inPitZone && pitDir > 0, inPitExitGravel && pitDir > 0));
       vergePos.push(
         s.px + rx * (halfW - 0.08), s.py + ry * (halfW - 0.08) - 0.02, s.pz + rz * (halfW - 0.08),
         s.px + rx * (halfW + rVergeW), s.py + ry * (halfW + rVergeW) - 0.03, s.pz + rz * (halfW + rVergeW)
@@ -1245,11 +1288,11 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 115 / this.lengthMeters);
+    const exitMergeT = wrapT(pit.exitLineT + 165 / this.lengthMeters);
     const totalSpanT = forwardDeltaT(entryStartT, exitMergeT);
     const entryLineFrac = clampFrac(forwardDeltaT(entryStartT, pit.entryLineT) / Math.max(0.01, totalSpanT), 0.08, 0.34);
-    const exitLineFrac = clampFrac(forwardDeltaT(entryStartT, pit.exitLineT) / Math.max(0.01, totalSpanT), 0.62, 0.92);
-    const steps = 84;
+    const exitLineFrac = clampFrac(forwardDeltaT(entryStartT, pit.exitLineT) / Math.max(0.01, totalSpanT), 0.56, 0.88);
+    const steps = 96;
     const smoothstep = (x: number) => {
       const c = Math.max(0, Math.min(1, x));
       return c * c * (3 - 2 * c);
@@ -1275,7 +1318,7 @@ export class TrackRuntime2026 {
       const halfW = this.getHalfWidthAt(t);
       const bankSin = Math.sin(s.bankRad);
 
-      // Compute authentic inner & outer asphalt edges across Entry Spur -> Two-Lane Complex -> 115m Exit Merge Road
+      // Compute authentic inner & outer asphalt edges across Entry Spur -> Two-Lane Complex -> 165m Exit Merge Road
       let innerExtra: number;
       let outerExtra: number;
       if (frac < entryLineFrac) {
@@ -1286,11 +1329,13 @@ export class TrackRuntime2026 {
         innerExtra = 1.85;                 // Dividing pit wall edge
         outerExtra = 11.45;                // Full Fast Lane + Painted Transition + Working Apron width!
       } else {
-        const u = smoothstep((frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac));
-        // 115m Pit Exit acceleration merge road: narrows cleanly from fast-lane apron back into main track edge!
-        const apronFade = smoothstep(Math.min(1, (frac - exitLineFrac) / Math.max(0.01, (1 - exitLineFrac) * 0.25)));
+        const exitU = (frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac);
+        const u = smoothstep(exitU);
+        // 165m Pit Exit acceleration lane: holds 5.8m lane for first 45%, then sweeps cleanly onto main circuit edge!
+        const taperU = exitU < 0.45 ? 0 : smoothstep((exitU - 0.45) / 0.55);
+        const apronFade = smoothstep(Math.min(1, exitU / 0.22));
         innerExtra = 1.85 * (1 - u) - 0.25 * u;
-        outerExtra = (11.45 - 5.15 * apronFade) * (1 - u) + 0.55 * u;
+        outerExtra = (11.45 - 5.65 * apronFade) * (1 - taperU) + 0.55 * taperU;
       }
 
       const edgeA = pitDir * (halfW + innerExtra);
@@ -1653,6 +1698,19 @@ export class TrackRuntime2026 {
     const diagArrow = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.6, 5.4)), holoWallMat);
     diagArrow.rotation.set(-Math.PI / 2, 0, pitDir * -0.45);
     diagArrow.position.set(pitDir * 2.2, 0.035, -gateD * 0.65);
+
+    // 4 high-visibility glowing corner light-pillars anchoring the holographic box
+    const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.14, gateH + 0.35, 0.14));
+    for (const [px, pz] of [
+      [-gateW * 0.5, -gateD * 0.5],
+      [gateW * 0.5, -gateD * 0.5],
+      [-gateW * 0.5, gateD * 0.5],
+      [gateW * 0.5, gateD * 0.5],
+    ] as const) {
+      const pil = new THREE.Mesh(pillarGeo, holoChevMat);
+      pil.position.set(px, (gateH + 0.35) * 0.5, pz);
+      holoGroup.add(pil);
+    }
 
     holoGroup.add(leftWall, rightWall, topVisor, floorPad, frontChevrons, diagArrow);
     this.pitTurnInGroup = holoGroup;
@@ -2063,6 +2121,72 @@ export class TrackRuntime2026 {
       postMesh.frustumCulled = false;
       this.freezeStatic(postMesh);
       this.group.add(postMesh);
+    }
+
+    // 3D Corner Turn-In Visual Cues: outside fluorescent TURN boards + inside FIA orange apex bollards (NO painted racing line!)
+    if (this.data.brakingZones && this.data.brakingZones.length > 0) {
+      const turnLeftList: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+      const turnRightList: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+      const bollardList: Array<{ x: number; y: number; z: number }> = [];
+
+      for (const bz of this.data.brakingZones) {
+        const outDir = bz.boardsSide === 'right' ? 1 : -1;
+        const turnT = wrapT(bz.apexT - 26 / this.lengthMeters);
+        this.sampleAt(turnT, s);
+        const edgeOff = this.getHalfWidthAt(turnT) + (isMonaco ? 1.3 : 2.35);
+        const entry = {
+          x: s.px + s.rx * outDir * edgeOff,
+          y: s.py + Math.sin(s.bankRad) * outDir * edgeOff + 1.45,
+          z: s.pz + s.rz * outDir * edgeOff,
+          yaw: s.yaw + outDir * -0.18,
+        };
+        if (outDir > 0) turnLeftList.push(entry);
+        else turnRightList.push(entry);
+
+        this.sampleAt(bz.apexT, s);
+        const apexOff = -outDir * (this.getHalfWidthAt(bz.apexT) + 0.55);
+        bollardList.push({
+          x: s.px + s.rx * apexOff,
+          y: s.py + Math.sin(s.bankRad) * apexOff + 0.44,
+          z: s.pz + s.rz * apexOff,
+        });
+      }
+
+      const turnGeo = this.trackGeo(new THREE.BoxGeometry(1.75, 0.92, 0.14));
+      for (const [label, list] of [['◀ TURN', turnLeftList], ['TURN ▶', turnRightList]] as const) {
+        if (list.length === 0) continue;
+        const tTex = this.trackTex(createSignTexture(label, '#facc15', '#111827', '#111827', this.maxAniso));
+        const tMat = this.trackMat(new THREE.MeshBasicMaterial({ map: tTex }));
+        const tMesh = new THREE.InstancedMesh(turnGeo, tMat, list.length);
+        for (let i = 0; i < list.length; i++) {
+          dummy.position.set(list[i].x, list[i].y, list[i].z);
+          dummy.rotation.set(0, list[i].yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          tMesh.setMatrixAt(i, dummy.matrix);
+        }
+        tMesh.instanceMatrix.needsUpdate = true;
+        tMesh.frustumCulled = false;
+        this.freezeStatic(tMesh);
+        this.group.add(tMesh);
+      }
+
+      if (bollardList.length > 0) {
+        const bolGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 0.88, 8));
+        const bolMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xff5a1f }));
+        const bolMesh = new THREE.InstancedMesh(bolGeo, bolMat, bollardList.length);
+        for (let i = 0; i < bollardList.length; i++) {
+          dummy.position.set(bollardList[i].x, bollardList[i].y, bollardList[i].z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          bolMesh.setMatrixAt(i, dummy.matrix);
+        }
+        bolMesh.instanceMatrix.needsUpdate = true;
+        bolMesh.frustumCulled = false;
+        this.freezeStatic(bolMesh);
+        this.group.add(bolMesh);
+      }
     }
 
     // Outside corner continuation chevrons (`>>>` / `<<<` high-contrast sightlines!)

@@ -49,6 +49,8 @@ export function App() {
       driver: (TEAM_IDENTITIES[1] ?? TEAM_IDENTITIES[0]).drivers[0],
       raceLength: 'QUICK',
       lapsToRun: 99,
+      startingGridMode: 'CUSTOM',
+      customGridPosition: 10,
       unit: 'KM/H',
       haloMode: 'solid',
       powerMode: 'BALANCED',
@@ -59,7 +61,7 @@ export function App() {
   });
 
   const [sessionNonce, setSessionNonce] = useState(0);
-  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -71,6 +73,9 @@ export function App() {
         defaultTrackId={lastPrefs?.track.id}
         defaultTeamId={lastPrefs?.team.id}
         defaultDriverId={lastPrefs?.driver.id}
+        defaultLaps={lastPrefs?.sessionMode === 'RACE' ? lastPrefs.lapsToRun : undefined}
+        defaultStartingGridMode={lastPrefs?.startingGridMode}
+        defaultCustomGridPos={lastPrefs?.customGridPosition}
         defaultUnit={lastPrefs?.unit}
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
@@ -84,6 +89,9 @@ export function App() {
             track: cfg.track,
             team: cfg.team,
             driver: cfg.driver,
+            lapsToRun: cfg.lapsToRun,
+            startingGridMode: cfg.startingGridMode,
+            customGridPosition: cfg.customGridPosition,
             unit: cfg.unit,
             haloMode: cfg.haloMode,
             powerMode: cfg.powerMode,
@@ -121,7 +129,8 @@ export function App() {
           ...activeSession,
           sessionMode: 'RACE',
           raceLength: 'QUICK',
-          lapsToRun: 5,
+          lapsToRun: lastPrefs?.sessionMode === 'RACE' ? lastPrefs.lapsToRun : 5,
+          startingGridMode: 'QUALI',
         });
       }}
       onExitToHub={() => {

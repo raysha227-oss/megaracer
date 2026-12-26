@@ -7,7 +7,7 @@ import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
 import { RaceControl2026, type FullTeamEntry } from '../ai/raceControl';
 import { resetCarToTrack } from '../physics/f1Physics';
-import type { CalmHudSnapshot, FastHudFrame, HudBridge, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
+import type { CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
 import type { ProjectedDriverTag } from '../hud/driverTags2D';
 import type { QualifyingGridSlot, SessionLaunchConfig } from '../hub/SessionHub';
 
@@ -132,6 +132,8 @@ export class F1GameEngine {
   private readonly fastFrame: FastHudFrame = { speedKmh: 0, gear: 1, inReverse: false, rpmNorm: 0.2, throttle: 0, brake: 0, ersCharge: 90, ersActiveState: 'BALANCED', overtakeActive: false, drsAvailable: false, drsActive: false, offTrack: false };
   private readonly mirrorBlips: RearMirrorBlip[] = Array.from({ length: 8 }, () => ({ relDistM: 0, relLatM: 0, colorHex: '#64748b', closingMs: 0 }));
   private readonly driverTags: ProjectedDriverTag[] = Array.from({ length: 12 }, () => ({ code: '', teamHex: '#94a3b8', x: 0, y: 0, distM: 0 }));
+  private readonly minimapDots: MinimapDot[] = Array.from({ length: 24 }, () => ({ t: 0, colorHex: '#ffffff', isPlayer: false, retired: false }));
+  private lastMinimapMs = 0;
 
   constructor(opts: {
     container: HTMLElement;
@@ -162,7 +164,7 @@ export class F1GameEngine {
     this.applyPowerMode(this.powerMode);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.04;
     this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight, false);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -175,10 +177,10 @@ export class F1GameEngine {
     this.gpuRendererName = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
     console.info(`[F1_PERF] WebGL Renderer: ${this.gpuRendererName} | DPR: ${this.currentDpr} | AA: true | ToneMap: ACES`);
 
-    // 2. Crisp daylight broadcast 2-light rig (zero shadows, zero Point/Spot lights)
+    // 2. Crisp GoRaceF1-inspired daylight broadcast 2-light rig (zero shadows, zero Point/Spot lights)
     this.scene = new THREE.Scene();
-    this.hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x64748b, 1.22);
-    this.sunLight = new THREE.DirectionalLight(0xfffaf0, 1.55);
+    this.hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x64748b, 1.28);
+    this.sunLight = new THREE.DirectionalLight(0xfffaf0, 1.75);
     this.sunLight.position.set(160, 290, -140);
     this.scene.add(this.hemiLight, this.sunLight);
 
@@ -202,6 +204,8 @@ export class F1GameEngine {
       playerTeamId: opts.config.team.id,
       playerDriverId: opts.config.driver.id,
       qualifyingGrid: opts.qualifyingGrid,
+      startingGridMode: opts.config.startingGridMode,
+      customGridPosition: opts.config.customGridPosition,
       engineer: this.engineer,
       assistMode: opts.config.assistMode ?? 'BALANCED',
     });
@@ -519,7 +523,7 @@ export class F1GameEngine {
       const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * r.state.lateralOffset;
 
       this.aiPose.x = wx;
-      this.aiPose.y = wy;
+      this.aiPose.y = wy + (this.raceCtrl.isCarBeingTowed(r) ? 0.62 : 0);
       this.aiPose.z = wz;
       this.aiPose.yaw = r.state.worldInitialized ? r.state.worldYaw : this.tmpSample.yaw - r.state.headingOffset;
       this.aiPose.pitch = this.tmpSample.pitch;
@@ -534,28 +538,30 @@ export class F1GameEngine {
           : r.state.ersMode === 'HARVEST'
             ? 0x22c55e
             : 0xef4444;
-      this.aiPose.visible = true;
+      this.aiPose.visible = !r.state.retiredCleared;
       this.aiBatch.updateCar(aiIdx++, this.aiPose);
 
       // Project crisp floating driver tag only for visible rivals along the road ahead (no tags shining through buildings!)
-      const dLong = deltaT(pState.t, r.state.t) * this.track.lengthMeters;
-      const fwdAlign = this.playerSample.tx * this.tmpSample.tx + this.playerSample.tz * this.tmpSample.tz;
-      const inSightline =
-        dLong > 2.5 &&
-        dLong < 140 &&
-        (dLong < 38 || (fwdAlign > 0.62 && Math.abs(r.state.lateralOffset - pState.lateralOffset) < 7.5));
-      if (tagCount < 10 && inSightline) {
-        this.projVec.set(wx, wy + 1.38, wz);
-        this.projVec.project(this.camera);
-        if (this.projVec.z >= -1 && this.projVec.z <= 1) {
-          const sx = (this.projVec.x * 0.5 + 0.5) * cw;
-          const sy = (-this.projVec.y * 0.5 + 0.5) * ch;
-          const tg = this.driverTags[tagCount++];
-          tg.code = r.driverCode;
-          tg.teamHex = `#${r.secondaryHex.toString(16).padStart(6, '0')}`;
-          tg.x = sx;
-          tg.y = sy;
-          tg.distM = dLong;
+      if (!r.state.retiredCleared) {
+        const dLong = deltaT(pState.t, r.state.t) * this.track.lengthMeters;
+        const fwdAlign = this.playerSample.tx * this.tmpSample.tx + this.playerSample.tz * this.tmpSample.tz;
+        const inSightline =
+          dLong > 2.5 &&
+          dLong < 140 &&
+          (dLong < 38 || (fwdAlign > 0.62 && Math.abs(r.state.lateralOffset - pState.lateralOffset) < 7.5));
+        if (tagCount < 10 && inSightline) {
+          this.projVec.set(wx, wy + 1.38, wz);
+          this.projVec.project(this.camera);
+          if (this.projVec.z >= -1 && this.projVec.z <= 1) {
+            const sx = (this.projVec.x * 0.5 + 0.5) * cw;
+            const sy = (-this.projVec.y * 0.5 + 0.5) * ch;
+            const tg = this.driverTags[tagCount++];
+            tg.code = r.driverCode;
+            tg.teamHex = `#${r.secondaryHex.toString(16).padStart(6, '0')}`;
+            tg.x = sx;
+            tg.y = sy;
+            tg.distM = dLong;
+          }
         }
       }
     }
@@ -567,6 +573,9 @@ export class F1GameEngine {
     } else {
       this.aiBatch.updateSafetyCar(false, 0, -50, 0, 0, nowMs);
     }
+
+    const rtPose = this.raceCtrl.getRecoveryTruckPose();
+    this.aiBatch.updateRecoveryTruck(rtPose.visible, rtPose.x, rtPose.y, rtPose.z, rtPose.yaw, nowMs);
 
     this.track.updateMarshalPanels(this.raceCtrl.flag, nowMs);
     this.track.updatePitTurnInBox(pState.pitState, pState.pitTurnInCountdownSec, pState.pitTurnInQuality, nowMs);
@@ -648,6 +657,12 @@ export class F1GameEngine {
     this.fastFrame.drsAvailable = pState.drsAvailable;
     this.fastFrame.drsActive = pState.drsActive;
     this.fastFrame.offTrack = pState.offTrack;
+    this.fastFrame.offTrack = pState.offTrack;
+    this.fastFrame.currentLapSec = pState.lapTimeSec;
+    this.fastFrame.upcomingCorner =
+      pState.pitState === 'ON_TRACK' || pState.pitState === 'REQUESTED'
+        ? this.track.getUpcomingCornerCue(pState.t, pState.speedMs)
+        : null;
     this.fastFrame.pitState = pState.pitState;
     this.fastFrame.pitSide = pit.side;
     this.fastFrame.pitSpeedLimitKmh = pit.speedLimitKmh;
@@ -657,6 +672,21 @@ export class F1GameEngine {
     this.fastFrame.pitTimerSec = pState.pitTimerSec;
     this.fastFrame.pitSpeedingPenalty = pState.pitSpeedingPenalty;
     this.bridge.publishFast(this.fastFrame);
+
+    if (nowMs - this.lastMinimapMs >= 90) {
+      this.lastMinimapMs = nowMs;
+      let mCount = 0;
+      for (let i = 0; i < this.raceCtrl.racers.length && mCount < 24; i++) {
+        const rr = this.raceCtrl.racers[i];
+        if (rr.state.retiredCleared) continue;
+        const d = this.minimapDots[mCount++];
+        d.t = rr.state.t;
+        d.colorHex = `#${rr.secondaryHex.toString(16).padStart(6, '0')}`;
+        d.isPlayer = rr.isPlayer;
+        d.retired = rr.state.retired;
+      }
+      this.bridge.publishMinimap(this.minimapDots, mCount);
+    }
 
     if (nowMs - this.lastMirrorMs >= 80) {
       this.lastMirrorMs = nowMs;
@@ -826,10 +856,12 @@ export class F1GameEngine {
       totalLaps: this.raceCtrl.totalLaps,
       intervalAheadSec: this.raceCtrl.getIntervalAheadSec(),
       lapDeltaSec: this.computeLapDelta(),
+      playerBestLapSec: p.bestLapSec,
       sectorTimesSec: [...p.sectorTimesSec] as [number | null, number | null, number | null],
       sectorStatuses: [...this.raceCtrl.playerSectorStatuses] as CalmHudSnapshot['sectorStatuses'],
       fastestLapSec: this.raceCtrl.fastestLapSec,
       fastestQualiSec: this.raceCtrl.fastestQualiSec,
+      timingTower: this.raceCtrl.getTimingTower(),
       flag: this.raceCtrl.flag,
       weather: this.raceCtrl.weather,
       autopilotActive: this.inputCtrl.isAutopilotActive(),

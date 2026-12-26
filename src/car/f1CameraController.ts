@@ -144,15 +144,15 @@ export class F1CameraController {
       let yawErr = targetYaw - this.followYaw;
       while (yawErr > Math.PI) yawErr -= Math.PI * 2;
       while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-      this.followYaw += yawErr * (1 - Math.exp(-4.6 * stepDt));
-      this.followPitch += (this.carForward.y - this.followPitch) * (1 - Math.exp(-6.2 * stepDt));
+      this.followYaw += yawErr * (1 - Math.exp(-6.2 * stepDt));
+      this.followPitch += (this.carForward.y - this.followPitch) * (1 - Math.exp(-7.2 * stepDt));
     }
 
     const speedRatio = Math.min(1, (state.speedMs * 3.6) / 335);
     const targetLongPull = THREE.MathUtils.clamp((state.longitudinalG ?? 0) * 0.11, -0.24, 0.24);
     this.followLongPull += (targetLongPull - this.followLongPull) * (1 - Math.exp(-5.5 * stepDt));
-    const followDist = THREE.MathUtils.lerp(4.75, 6.95, speedRatio) + this.followLongPull;
-    const followHeight = THREE.MathUtils.lerp(1.58, 1.92, speedRatio);
+    const followDist = THREE.MathUtils.lerp(4.55, 6.25, speedRatio) + this.followLongPull;
+    const followHeight = THREE.MathUtils.lerp(1.52, 1.82, speedRatio);
 
     const sinY = Math.sin(this.followYaw);
     const cosY = Math.cos(this.followYaw);

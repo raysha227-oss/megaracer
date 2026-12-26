@@ -60,6 +60,32 @@ export interface CarDamageStatus {
   breakdownLabel: string | null;
 }
 
+export interface UpcomingCornerCue {
+  active: boolean;
+  direction: 'LEFT' | 'RIGHT';
+  distanceM: number;
+  stage: 'APPROACH' | 'BRAKE' | 'TURN_IN';
+}
+
+export interface TimingTowerEntry {
+  pos: number;
+  code: string;
+  teamHex: string;
+  isPlayer: boolean;
+  bestLapSec: number | null;
+  gapSec: number | null;
+  inPit: boolean;
+  outLap: boolean;
+  retired: boolean;
+}
+
+export interface MinimapDot {
+  t: number;
+  colorHex: string;
+  isPlayer: boolean;
+  retired: boolean;
+}
+
 export interface FastHudFrame {
   speedKmh: number;
   gear: number;
@@ -73,6 +99,8 @@ export interface FastHudFrame {
   drsAvailable?: boolean;
   drsActive?: boolean;
   offTrack?: boolean;
+  currentLapSec?: number;
+  upcomingCorner?: UpcomingCornerCue | null;
   pitState?: PitState;
   pitSide?: 'left' | 'right';
   pitSpeedLimitKmh?: number;
@@ -91,10 +119,12 @@ export interface CalmHudSnapshot {
   totalLaps: number;
   intervalAheadSec: number | null;
   lapDeltaSec: number | null;
+  playerBestLapSec?: number | null;
   sectorTimesSec: [number | null, number | null, number | null];
   sectorStatuses: [SectorStatus, SectorStatus, SectorStatus];
   fastestLapSec: number | null;
   fastestQualiSec: number | null;
+  timingTower?: TimingTowerEntry[];
   flag: RaceFlag;
   weather: WeatherState;
   autopilotActive: boolean;
@@ -151,10 +181,12 @@ export interface HudBridge {
   publishCalm: (snapshot: CalmHudSnapshot) => void;
   publishRearMirror: (blips: RearMirrorBlip[], count: number) => void;
   publishDriverTags: (tags: ProjectedDriverTag[], count: number) => void;
+  publishMinimap: (dots: MinimapDot[], count: number) => void;
   subscribeFast: (cb: (frame: FastHudFrame) => void) => () => void;
   subscribeCalm: (cb: (snapshot: CalmHudSnapshot) => void) => () => void;
   subscribeRearMirror: (cb: (blips: RearMirrorBlip[], count: number) => void) => () => void;
   subscribeDriverTags: (cb: (tags: ProjectedDriverTag[], count: number) => void) => () => void;
+  subscribeMinimap: (cb: (dots: MinimapDot[], count: number) => void) => () => void;
 }
 
 export function createHudBridge(): HudBridge {
@@ -162,6 +194,7 @@ export function createHudBridge(): HudBridge {
   const calmSubs = new Set<(s: CalmHudSnapshot) => void>();
   const mirrorSubs = new Set<(blips: RearMirrorBlip[], count: number) => void>();
   const tagSubs = new Set<(tags: ProjectedDriverTag[], count: number) => void>();
+  const mapSubs = new Set<(dots: MinimapDot[], count: number) => void>();
 
   return {
     publishFast(frame) {
@@ -175,6 +208,9 @@ export function createHudBridge(): HudBridge {
     },
     publishDriverTags(tags, count) {
       tagSubs.forEach((cb) => cb(tags, count));
+    },
+    publishMinimap(dots, count) {
+      mapSubs.forEach((cb) => cb(dots, count));
     },
     subscribeFast(cb) {
       fastSubs.add(cb);
@@ -191,6 +227,10 @@ export function createHudBridge(): HudBridge {
     subscribeDriverTags(cb) {
       tagSubs.add(cb);
       return () => tagSubs.delete(cb);
+    },
+    subscribeMinimap(cb) {
+      mapSubs.add(cb);
+      return () => mapSubs.delete(cb);
     },
   };
 }

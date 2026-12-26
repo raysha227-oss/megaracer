@@ -138,6 +138,8 @@ export interface CarState {
   overheatLevel: number;   // 0..1
   breakdownLabel: string | null;
   retired: boolean;
+  retiredTimerSec: number;
+  retiredCleared: boolean;
   ghostTimerSec: number;   // > 0 grants brief collision ghosting after reset
 
   // Pit State Machine (F1 25 two-lane pit lane + holographic box turn-in)
@@ -240,6 +242,8 @@ export function createInitialCarState(opts: {
     overheatLevel: 0,
     breakdownLabel: null,
     retired: false,
+    retiredTimerSec: 0,
+    retiredCleared: false,
     ghostTimerSec: 0,
     pitState: 'ON_TRACK',
     pitTimerSec: 0,

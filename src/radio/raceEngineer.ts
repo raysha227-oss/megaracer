@@ -17,6 +17,20 @@ export interface EngineerInitConfig {
   teamPitStopSec: number;
 }
 
+const PREFERRED_VOICE_PATTERNS = [
+  /Google UK English Male/i,
+  /Microsoft Ryan/i,
+  /Microsoft Oliver/i,
+  /Microsoft Guy/i,
+  /Daniel/i,
+  /Arthur/i,
+  /Oliver/i,
+  /George/i,
+  /en[-_]GB/i,
+  /en[-_]AU/i,
+  /en[-_]US/i,
+];
+
 export class RaceEngineer {
   public targets: EngineerTargets = {
     targetLapTimeSec: null,
@@ -51,6 +65,64 @@ export class RaceEngineer {
   private pitWindowAnnounced = false;
   private currentBaseStopSec = 2.5;
 
+  private selectedVoice: SpeechSynthesisVoice | null = null;
+  private voiceListenerAttached = false;
+  private audioCtx: AudioContext | null = null;
+
+  constructor() {
+    this.ensureVoiceSelection();
+  }
+
+  private ensureVoiceSelection(): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const pick = () => {
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices || voices.length === 0) return;
+      const nonEspeak = voices.filter((v) => !/espeak/i.test(v.name));
+      const pool = nonEspeak.length > 0 ? nonEspeak : voices;
+      for (const pat of PREFERRED_VOICE_PATTERNS) {
+        const found = pool.find((v) => pat.test(v.name) || pat.test(v.lang));
+        if (found) {
+          this.selectedVoice = found;
+          return;
+        }
+      }
+      this.selectedVoice = pool.find((v) => /^en/i.test(v.lang)) ?? pool[0] ?? null;
+    };
+    pick();
+    if (!this.voiceListenerAttached) {
+      this.voiceListenerAttached = true;
+      window.speechSynthesis.addEventListener?.('voiceschanged', pick);
+    }
+  }
+
+  /** Subtle 45ms F1 team radio PTT chirp (zero external audio files). */
+  private playRadioChirp(isEnd = false): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return;
+      if (!this.audioCtx) this.audioCtx = new AudioCtor();
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      const ctx = this.audioCtx;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isEnd ? 840 : 1220, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(isEnd ? 640 : 960, ctx.currentTime + 0.042);
+      gain.gain.setValueAtTime(0.032, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.045);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.048);
+    } catch {
+      // Ignore autoplay / sandbox audio restrictions
+    }
+  }
+
   public startSession(cfg: EngineerInitConfig, nowMs = performance.now()): void {
     this.targets = {
       targetLapTimeSec: cfg.targetLapTimeSec,
@@ -79,10 +151,12 @@ export class RaceEngineer {
     this.prevOverheat = false;
 
     if (cfg.sessionMode === 'RACE') {
-      const targetStr = cfg.targetLapTimeSec ? `, target lap ${formatShortLap(cfg.targetLapTimeSec)}` : '';
-      this.enqueue('TARGET', 1, `Target position P${cfg.targetPosition}${targetStr}. Clean launch.`, 'session_start', nowMs, 0);
+      const targetStr = cfg.targetLapTimeSec ? ` Pace target ${formatShortLap(cfg.targetLapTimeSec)}.` : '';
+      this.enqueue('TARGET', 1, `Alright mate, P${cfg.targetPosition} is on today.${targetStr} Clean getaway.`, 'session_start', nowMs, 0);
     } else if (cfg.sessionMode === 'QUALIFYING' && cfg.targetLapTimeSec) {
-      this.enqueue('TARGET', 1, `Target qualifying lap ${formatShortLap(cfg.targetLapTimeSec)}.`, 'session_start', nowMs, 0);
+      this.enqueue('TARGET', 1, `Good gap ahead, mate. Target lap ${formatShortLap(cfg.targetLapTimeSec)}.`, 'session_start', nowMs, 0);
+    } else {
+      this.enqueue('TARGET', 1, 'Track is green, nice clear space ahead. Build up the tyres.', 'session_start', nowMs, 0);
     }
   }
 
@@ -123,47 +197,47 @@ export class RaceEngineer {
     }
 
     if (params.damage.breakdownLabel && params.damage.breakdownLabel !== this.prevBreakdown) {
-      this.enqueue('DAMAGE', 3, `${params.damage.breakdownLabel}. Pull off safely when clear.`, 'breakdown', nowMs, 15_000);
+      this.enqueue('DAMAGE', 3, `Stop the car, mate — ${params.damage.breakdownLabel.toLowerCase()}. Pull clear of the track.`, 'breakdown', nowMs, 15_000);
     }
     this.prevBreakdown = params.damage.breakdownLabel;
 
     if (params.damage.puncture && !this.prevPuncture) {
-      this.enqueue('DAMAGE', 3, 'Tyre puncture! Box this lap for new rubber.', 'puncture', nowMs, 12_000);
+      this.enqueue('DAMAGE', 3, 'Puncture, puncture! Bring it in this lap, box this lap.', 'puncture', nowMs, 12_000);
     }
     this.prevPuncture = params.damage.puncture;
 
     const wingBad = params.damage.frontWingDamage >= 0.3;
     if (wingBad && !this.prevWingDamaged) {
-      this.enqueue('DAMAGE', 2, 'Front wing damage detected. Slight understeer in fast turns.', 'wing', nowMs, 20_000);
+      this.enqueue('DAMAGE', 2, 'Bit of front-wing damage there. You might feel some push in the fast stuff.', 'wing', nowMs, 20_000);
     }
     this.prevWingDamaged = wingBad;
 
     const spMax = Math.max(params.damage.sidepodDamageL ?? 0, params.damage.sidepodDamageR ?? 0);
     if (spMax >= 0.35) {
-      this.enqueue('DAMAGE', 2, 'Sidepod damage — radiator cooling reduced. Watch temperatures.', 'sidepod', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Cooling is down a touch from sidepod damage. Keep an eye on temps.', 'sidepod', nowMs, 25_000);
     }
     if ((params.damage.rearWingDamage ?? 0) >= 0.35) {
-      this.enqueue('DAMAGE', 2, 'Rear wing damage — less rear downforce in high-speed turns.', 'rearwing', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Lost a bit of rear load, mate. Take care on the high-speed entries.', 'rearwing', nowMs, 25_000);
     }
     if (params.damage.suspensionDamage && Math.max(...params.damage.suspensionDamage) >= 0.45) {
-      this.enqueue('DAMAGE', 2, 'Suspension damage detected. Expect steering pull and vibration.', 'susp', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Corner took a knock — expect a bit of pull on the wheel.', 'susp', nowMs, 25_000);
     }
 
     const hot = params.damage.overheatLevel >= 0.78;
     if (hot && !this.prevOverheat) {
-      this.enqueue('DAMAGE', 2, 'Engine temperatures high. Switch Battery to Charge on straights.', 'overheat', nowMs, 18_000);
+      this.enqueue('DAMAGE', 2, 'PU temps creeping up. Lift and coast a fraction, harvest on the straight.', 'overheat', nowMs, 18_000);
     }
     this.prevOverheat = hot;
 
     if (params.flag !== this.prevFlag) {
       if (params.flag === 'VSC') {
-        this.enqueue('FLAG', 3, 'Virtual Safety Car. Hold positive delta.', 'flag_vsc', nowMs, 8_000);
+        this.enqueue('FLAG', 3, 'Virtual safety car, mate. Keep that delta positive.', 'flag_vsc', nowMs, 8_000);
       } else if (params.flag === 'SC') {
-        this.enqueue('FLAG', 3, 'Safety Car deployed. Bunch up and keep tyre heat.', 'flag_sc', nowMs, 8_000);
+        this.enqueue('FLAG', 3, 'Safety car is out. Mind the delta and keep warmth in the tyres.', 'flag_sc', nowMs, 8_000);
       } else if (params.flag === 'RED') {
-        this.enqueue('FLAG', 3, 'Red flag. Slow down and return to pit lane.', 'flag_red', nowMs, 8_000);
+        this.enqueue('FLAG', 3, 'Red flag, red flag. Slow down and bring it back to the pits.', 'flag_red', nowMs, 8_000);
       } else if (params.flag === 'YELLOW') {
-        this.enqueue('FLAG', 2, 'Yellow flag ahead. Be ready to lift.', 'flag_yellow', nowMs, 9_000);
+        this.enqueue('FLAG', 2, 'Yellow flag ahead — be ready to lift.', 'flag_yellow', nowMs, 9_000);
       }
       this.prevFlag = params.flag;
     }
@@ -171,10 +245,10 @@ export class RaceEngineer {
     if (params.weather !== this.prevWeather) {
       const msg =
         params.weather === 'WET'
-          ? 'Track is fully wet. Cycle to Wet tyres with N and box.'
+          ? 'Properly wet out there now. We need full wets, box when ready.'
           : params.weather === 'DAMP'
-            ? 'Light rain arriving. Watch braking zones — Intermediates soon.'
-            : 'Track is drying out. Slick tyres will be faster soon.';
+            ? 'Few drops starting to fall — watch the white lines, inters soon.'
+            : 'Track is coming back to us, drying nicely. Slicks soon.';
       this.enqueue('WEATHER', 2, msg, 'weather', nowMs, 10_000);
       this.prevWeather = params.weather;
     }
@@ -183,41 +257,40 @@ export class RaceEngineer {
     if (!this.pitWindowAnnounced && params.tyreWearPct >= 65 && lapsLeft > 1 && params.pitState === 'ON_TRACK') {
       this.pitWindowAnnounced = true;
       const sideLabel = params.pitSide === 'right' ? 'right' : 'left';
-      this.enqueue('PIT', 2, `Box window open. Press P to request pit, turn ${sideLabel} at entry.`, 'pit_window', nowMs, 30_000);
+      this.enqueue('PIT', 2, `Pit window is open, mate. Call box when you want it — entry is on the ${sideLabel}.`, 'pit_window', nowMs, 30_000);
     }
 
-    // Active turn-in countdown callout when approaching pit lane entry!
     if (params.pitState === 'REQUESTED' && params.distanceToPitEntryM !== undefined && params.distanceToPitEntryM !== null && params.distanceToPitEntryM > 0 && params.distanceToPitEntryM < 250) {
-      const sideLabel = params.pitSide === 'right' ? 'RIGHT' : 'LEFT';
-      this.enqueue('PIT', 3, `Pit entry in ${Math.round(params.distanceToPitEntryM)}m! Keep ${sideLabel} and steer in NOW.`, 'pit_turnin_now', nowMs, 12_000);
+      const sideLabel = params.pitSide === 'right' ? 'right' : 'left';
+      this.enqueue('PIT', 3, `Box this lap, box this lap. Entry on the ${sideLabel} in ${Math.round(params.distanceToPitEntryM)} meters.`, 'pit_turnin_now', nowMs, 12_000);
     }
     if (params.missedPitEntry) {
-      this.enqueue('PIT', 2, 'Missed pit entry — stay out on track, we will box next lap.', 'pit_missed', nowMs, 5_000);
+      this.enqueue('PIT', 2, 'Copy, stayed out. No worries, we go again next lap.', 'pit_missed', nowMs, 5_000);
     }
 
     if (params.pitState !== this.prevPitState) {
       if (params.pitState === 'REQUESTED') {
         const sideLabel = params.pitSide === 'right' ? 'right' : 'left';
-        this.enqueue('PIT', 2, `Box confirmed. Enter pit road on the ${sideLabel} and brake before the speed limit line.`, 'pit_req', nowMs, 2_000);
+        this.enqueue('PIT', 2, `Copy, box this lap. Pit entry on the ${sideLabel}, brake hard before the line.`, 'pit_req', nowMs, 2_000);
       } else if (params.pitState === 'FAST_LANE') {
-        this.enqueue('PIT', 2, 'Pit limiter active. Watch the turn-in countdown for our box.', 'pit_in', nowMs, 2_000);
+        this.enqueue('PIT', 2, 'Limiter good. Watch the countdown for our turn-in.', 'pit_in', nowMs, 2_000);
       } else if (params.pitState === 'BOX_TURN_IN') {
         const skillNote =
           params.pitTurnInBonusSec <= -0.2
-            ? `Optimal turn-in! Shaved ${Math.abs(params.pitTurnInBonusSec).toFixed(2)}s off the stop.`
+            ? `Mega turn-in, mate! Found ${Math.abs(params.pitTurnInBonusSec).toFixed(2)} seconds right there.`
             : params.pitTurnInBonusSec >= 0.4
-              ? `Turn-in timing off — lost ${params.pitTurnInBonusSec.toFixed(2)}s.`
-              : 'Into the box, hold brakes.';
+              ? `Just a touch off on the turn-in, lost ${params.pitTurnInBonusSec.toFixed(2)}.`
+              : 'Lovely, straight onto the marks.';
         this.enqueue('PIT', 1, skillNote, 'pit_turnin_eval', nowMs, 2_000);
       } else if (params.pitState === 'ON_TRACK' && this.prevPitState === 'BOX_RELEASE') {
         this.pitWindowAnnounced = false;
-        this.enqueue('PIT', 1, 'Limiter off at the exit line. Full throttle on the out-lap!', 'pit_out', nowMs, 4_000);
+        this.enqueue('PIT', 1, 'Clear exit, mate — push past the line and build the temp.', 'pit_out', nowMs, 4_000);
       }
       this.prevPitState = params.pitState;
     }
 
     if (params.autopilotActive && !this.prevAutopilot) {
-      this.enqueue('AUTOPILOT', 1, 'Autopilot active. This lap will not count toward personal best.', 'autopilot', nowMs, 6_000);
+      this.enqueue('AUTOPILOT', 1, 'Hands off, autopilot on. This lap will not count.', 'autopilot', nowMs, 6_000);
     }
     this.prevAutopilot = params.autopilotActive;
 
@@ -232,11 +305,11 @@ export class RaceEngineer {
   ): void {
     if (Math.abs(gapSec) > 5.0 && event !== 'FAKE_PIT') return;
     if (event === 'FAKE_PIT') {
-      this.enqueue('RIVAL', 2, `Dummy stop! ${rivalCode} crew came out, car stayed on track.`, `fake_${rivalCode}`, nowMs, 12_000);
+      this.enqueue('RIVAL', 2, `Dummy stop from ${rivalCode}, their crew came out and he stayed out.`, `fake_${rivalCode}`, nowMs, 12_000);
     } else if (event === 'BOXING') {
-      this.enqueue('RIVAL', 2, `${rivalCode} just boxed. Push this lap to cover.`, `box_${rivalCode}`, nowMs, 12_000);
+      this.enqueue('RIVAL', 2, `${rivalCode} has pitted. Hammer time, mate — push this lap.`, `box_${rivalCode}`, nowMs, 12_000);
     } else {
-      this.enqueue('RIVAL', 1, `${rivalCode} rejoined on fresh tyres.`, `exit_${rivalCode}`, nowMs, 15_000);
+      this.enqueue('RIVAL', 1, `${rivalCode} is back out on fresh rubber.`, `exit_${rivalCode}`, nowMs, 15_000);
     }
   }
 
@@ -260,7 +333,7 @@ export class RaceEngineer {
       this.rewards.teamConfidence += 10;
       this.rewards.lastRewardBanner = 'TARGET TIME MET — PIT CREW -0.25s';
       this.rewards.lastRewardExpiresMs = nowMs + 5500;
-      this.enqueue('REWARD', 2, 'Target lap hit! Pit crew shaved 0.25 seconds off your next stop.', 'reward_time', nowMs, 2_000);
+      this.enqueue('REWARD', 2, 'Get in there! Target lap hit — crew found a quarter second.', 'reward_time', nowMs, 2_000);
     }
 
     if (!this.targets.positionTargetMet && params.position <= this.targets.targetPosition && params.isRaceFinish) {
@@ -270,7 +343,7 @@ export class RaceEngineer {
       this.rewards.teamConfidence += 15;
       this.rewards.lastRewardBanner = `TARGET P${this.targets.targetPosition} MET — 1.25x POINTS`;
       this.rewards.lastRewardExpiresMs = nowMs + 6500;
-      this.enqueue('REWARD', 2, `Target position P${this.targets.targetPosition} achieved! 1.25x points earned.`, 'reward_pos', nowMs, 2_000);
+      this.enqueue('REWARD', 2, `Brilliant drive, mate! P${this.targets.targetPosition} — job done.`, 'reward_pos', nowMs, 2_000);
     }
   }
 
@@ -303,10 +376,15 @@ export class RaceEngineer {
     };
 
     if (!this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.ensureVoiceSelection();
       if (priority === 3) window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 1.06;
-      utter.pitch = 0.96;
+      if (this.selectedVoice) utter.voice = this.selectedVoice;
+      utter.rate = 0.97 + (Math.random() * 0.06 - 0.03);
+      utter.pitch = 0.96 + (Math.random() * 0.04 - 0.02);
+      utter.volume = 0.88;
+      utter.onstart = () => this.playRadioChirp(false);
+      utter.onend = () => this.playRadioChirp(true);
       window.speechSynthesis.speak(utter);
     }
   }

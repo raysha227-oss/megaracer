@@ -55,14 +55,14 @@ const V_AERO_REF = 75.0;           // 270 km/h ground-effect reference speed
 const CAR_HALF_WIDTH = 0.95;
 const WHEEL_TRACK_HALF = 0.92;
 const GRAVITY = 9.81;
-const ALPHA_PEAK_F = 0.104;        // ~6.0 deg peak front slip angle
-const ALPHA_PEAK_R = 0.110;        // ~6.3 deg peak rear slip angle
+const ALPHA_PEAK_F = 0.092;        // ~5.3 deg crisp peak F1 front slick slip angle
+const ALPHA_PEAK_R = 0.094;        // ~5.4 deg planted peak F1 rear slick slip angle
 
 // Two-lane FIA pit geometry constants (matched 1:1 with TrackRuntime2026)
 export const PIT_WALL_OFFSET_EXTRA = 1.85;
 export const PIT_FAST_LANE_EXTRA = 4.15;
 export const PIT_BOX_LANE_EXTRA = 8.95;
-export const PIT_EXIT_MERGE_METERS = 115;
+export const PIT_EXIT_MERGE_METERS = 165;
 
 const OPTIMAL_TYRE_TEMP: Record<CarState['compound'], number> = {
   SOFT: 96,
@@ -109,8 +109,8 @@ function evalPacejkaNorm(x: number): number {
   if (ax < 1e-6) return 0;
   const sgn = x >= 0 ? 1 : -1;
   const bx = 1.18 * ax;
-  const raw = Math.sin(1.42 * Math.atan(bx + 0.15 * (bx - Math.atan(bx))));
-  return sgn * Math.min(1.0, raw * 1.012);
+  const raw = Math.sin(1.32 * Math.atan(bx + 0.15 * (bx - Math.atan(bx))));
+  return sgn * Math.min(1.0, raw * 1.04);
 }
 
 /** Auto gearbox curve mapped across Reverse, Neutral, and 8 forward gears. */
@@ -296,8 +296,8 @@ function stepCarPhysicsSingle(
   const wheelbaseM = tp.wheelbaseM ?? 3.38;
   const Lf = wheelbaseM * 0.535;
   const Lr = wheelbaseM * 0.465;
-  const hCg = 0.31;
-  const izOverM = 1.38 * (wheelbaseM / 3.38) * (wheelbaseM / 3.38);
+  const hCg = 0.27;
+  const izOverM = 1.26 * (wheelbaseM / 3.38) * (wheelbaseM / 3.38);
   const aeroDownforceTrait = tp.aeroDownforce ?? (0.5 * tp.highSpeedCorner + 0.5 * tp.midSpeedCorner);
   const aeroDragTrait = tp.aeroDrag ?? (2.0 - tp.straightLine);
   const mechGripTrait = tp.mechGrip ?? tp.lowSpeedCorner;
@@ -445,8 +445,8 @@ function stepCarPhysicsSingle(
   // ~1.8-1.9G @ 85 km/h | ~2.8G @ 155 km/h | ~3.85G @ 225 km/h | ~4.9-5.2G @ 275-300 km/h!
   const aeroSpeedSq = Math.min(1.52, (speedMs / V_AERO_REF) * (speedMs / V_AERO_REF));
   const totalAeroG = 3.25 * aeroDownforceTrait * aeroSpeedSq * floorSealMult * floorPenalty;
-  const frontAeroShare = clamp(0.462 * wingPenalty + aeroBalanceFront, 0.30, 0.56);
-  const rearAeroShare = clamp(0.538 * (drsOpen ? 0.78 : 1.0) * rearWingPenalty - aeroBalanceFront, 0.36, 0.66);
+  const frontAeroShare = clamp(0.445 * wingPenalty + aeroBalanceFront, 0.30, 0.54);
+  const rearAeroShare = clamp(0.555 * (drsOpen ? 0.82 : 1.0) * rearWingPenalty - aeroBalanceFront, 0.38, 0.66);
   const frontAeroAccel = totalAeroG * GRAVITY * frontAeroShare;
   const rearAeroAccel = totalAeroG * GRAVITY * rearAeroShare;
 
@@ -455,7 +455,7 @@ function stepCarPhysicsSingle(
   const prevLongAccel = car.longitudinalG * GRAVITY;
   // Braking / lift-off shifts normal load ONTO the front axle (+weightShift -> razor trail-brake turn-in!)
   // Hard throttle shifts normal load ONTO the rear axle (-weightShift -> exit push if too aggressive!)
-  const weightShift = clamp(-prevLongAccel * (hCg / wheelbaseM), -4.2, 5.4);
+  const weightShift = clamp(-prevLongAccel * (hCg / wheelbaseM), -3.2, 3.2);
 
   // Tire load sensitivity: realistic F1 rubber load exponent 0.90
   const loadSens = (loadRatio: number) => Math.pow(Math.max(0.15, loadRatio), 0.90);
@@ -507,17 +507,17 @@ function stepCarPhysicsSingle(
   const totalPull = clamp(car.steeringPull + wingPull + suspPull, -1, 1);
   const steerSens = track.steerSensMult ?? 1.0;
 
-  // Crisp nearly-linear shaping (1.06) so WASD taps and holds reflect immediately like GoRaceF1
+  // Pure linear 1:1 steering mapping so every WASD tap and hold reflects immediately like GoRaceF1
   const steerWithPull = clamp(input.steer + totalPull * 0.07, -1, 1);
-  const shapedSteer = Math.sign(steerWithPull) * Math.pow(Math.abs(steerWithPull), 1.06);
+  const shapedSteer = steerWithPull;
   const surfaceSteerAuth =
     car.surface === 'gravel' ? 0.58 : car.surface === 'sand' ? 0.62 : car.surface === 'grass' ? 0.72 : 1.0;
 
   // Generous speed-adaptive Ackermann + optimal-slip steering lock so TYRES (not an artificial clamp!) govern limits
   const maxLatEstimate = (frontCapRaw + rearCapRaw) * 1.04;
   const ackermannKinAngle = Math.atan((wheelbaseM * maxLatEstimate) / Math.max(32, speedMs * speedMs));
-  const slipEnvelope = ALPHA_PEAK_F * (1.22 + 0.30 * (steerSens - 1.0));
-  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope) * surfaceSteerAuth, 0.052, 0.45);
+  const slipEnvelope = ALPHA_PEAK_F * (1.18 + 0.25 * (steerSens - 1.0));
+  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope) * surfaceSteerAuth, 0.056, 0.48);
 
   const frontWheelAngle = shapedSteer * maxFrontAngle;
   car.steerApplied = shapedSteer;
@@ -555,12 +555,12 @@ function stepCarPhysicsSingle(
   if (!car.inReverse && driveAccel > rearLongCap * tcLongLimit && car.tcAbsLevel !== 'OFF') {
     driveAccel = rearLongCap * tcLongLimit;
   }
-  const lowGearOversteerFactor = car.gear <= 3 && speedMs < 46 ? 1.18 : 1.0;
+  const lowGearOversteerFactor = car.gear <= 2 && speedMs < 36 ? 1.08 : 1.0;
   const rearDriveDemand = clamp(
-    (driveAccel * lowGearOversteerFactor + engineBrake * 0.42 + rawBrakeAccel * (1 - frontBiasFrac) * 0.82) /
+    (driveAccel * lowGearOversteerFactor + engineBrake * 0.35 + rawBrakeAccel * (1 - frontBiasFrac) * absProtection * 0.48) /
       Math.max(4.0, rearLongCap),
     0,
-    0.97
+    0.94
   );
 
   // Combined traction-circle coupling:
@@ -569,7 +569,7 @@ function stepCarPhysicsSingle(
   // - 100% throttle in low gears with steering eats rearLatCap -> controllable exit oversteer vs Shift 64% clean hookup!
   const frontLatCap = frontCapRaw * Math.sqrt(Math.max(0.14, 1 - 0.90 * frontBrakeDemand * frontBrakeDemand));
   const rearSpinExposure =
-    car.tcAbsLevel === 'HIGH' ? 0.40 : car.tcAbsLevel === 'LOW' ? 0.78 : 0.96;
+    car.tcAbsLevel === 'HIGH' ? 0.26 : car.tcAbsLevel === 'LOW' ? 0.50 : 0.74;
   const rearLatCap =
     rearCapRaw *
     Math.sqrt(Math.max(0.15, 1 - rearSpinExposure * rearDriveDemand * rearDriveDemand));
@@ -642,8 +642,13 @@ function stepCarPhysicsSingle(
         ? 0.28 * (1 - 0.55 * smoothstep(Math.abs(shapedSteer) / 0.45))
         : 0;
 
-    // Natural high-speed aero yaw damping ONLY; zero artificial stability damper in BALANCED/SIM!
-    const yawAeroDamp = 0.18 * speedRatio * speedRatio + offThrottleDiff + (assist === 'EASY' ? 0.45 : 0.0);
+    // Natural high-speed aero + pneumatic-trail slide recovery damping (zero artificial steering assist!)
+    const slideRecoveryDamp = Math.max(0, Math.abs(car.slipAngle) - 0.16) * 1.45;
+    const yawAeroDamp =
+      0.18 * speedRatio * speedRatio +
+      offThrottleDiff +
+      slideRecoveryDamp +
+      (assist === 'EASY' ? 0.45 : 0.0);
 
     const a11 = 1 + stepDt * ((Cf + Cr) / vEff);
     const a12 = stepDt * ((Cf * Lf - Cr * Lr) / vEff + car.vLong);
