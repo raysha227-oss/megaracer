@@ -1,7 +1,15 @@
 import type { TyreCompound } from '../car/carRig2026';
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'painted' | 'sand';
-export type PitState = 'ON_TRACK' | 'REQUESTED' | 'ENTERING' | 'AUTO_DRIVE_IN' | 'SERVICING' | 'AUTO_DRIVE_OUT';
+export type PitState =
+  | 'ON_TRACK'
+  | 'REQUESTED'
+  | 'ENTERING'
+  | 'FAST_LANE'
+  | 'BOX_TURN_IN'
+  | 'SERVICING'
+  | 'BOX_RELEASE';
+export type PitTurnInQuality = 'NONE' | 'OPTIMAL' | 'EARLY' | 'LATE' | 'MISSED';
 export type ErsSetting = 'HARVEST' | 'BALANCED' | 'DEPLOY';
 export type TcAbsLevel = 'OFF' | 'LOW' | 'HIGH';
 
@@ -10,7 +18,8 @@ export interface DriverInput {
   brake: number;    // 0..1 (S / Down / RMB hold)
   steer: number;    // -1..1 (A/D, Arrows, or Mouse X)
   deploy: boolean;  // Space / E (Manual Override / Push)
-  togglePit: boolean; // P (Request / Cancel Box)
+  togglePit: boolean; // P (Request / Cancel Box / Pit Turn-In)
+  toggleDrs?: boolean; // F (Manual FIA DRS toggle)
 }
 
 export interface SurfacePhysics {
@@ -23,19 +32,19 @@ export interface SurfacePhysics {
 
 export const SURFACE_PRESETS: Record<SurfaceType, SurfacePhysics> = {
   asphalt: { grip: 1.00, drag: 0.00, bump: 0.015, spinRisk: 0.05 },
-  kerb:    { grip: 0.88, drag: 0.02, bump: 0.34, spinRisk: 0.24 },
-  grass:   { grip: 0.42, drag: 0.30, bump: 0.24, spinRisk: 0.72 },
-  gravel:  { grip: 0.32, drag: 0.88, bump: 0.62, spinRisk: 0.35, sinkFactor: 0.72 },
+  kerb:    { grip: 0.93, drag: 0.02, bump: 0.34, spinRisk: 0.22 },
+  grass:   { grip: 0.42, drag: 0.34, bump: 0.24, spinRisk: 0.70 },
+  gravel:  { grip: 0.33, drag: 0.88, bump: 0.62, spinRisk: 0.35, sinkFactor: 0.72 },
   painted: { grip: 0.85, drag: 0.05, bump: 0.04, spinRisk: 0.14 },
   sand:    { grip: 0.36, drag: 0.76, bump: 0.44, spinRisk: 0.42, sinkFactor: 0.56 },
 };
 
 export const COMPOUND_GRIP: Record<TyreCompound, number> = {
-  SOFT: 1.08,
+  SOFT: 1.06,
   MEDIUM: 1.00,
-  HARD: 0.94,
-  INTER: 0.88,
-  WET: 0.82,
+  HARD: 0.955,
+  INTER: 0.89,
+  WET: 0.83,
 };
 
 export const COMPOUND_WEAR_RATE: Record<TyreCompound, number> = {
@@ -52,19 +61,49 @@ export interface TeamPerfTraits {
   lowSpeedCorner: number;
   straightLine: number;
   tyrePreservation: number;
+  // Distinct 2026 chassis engineering traits (all have safe defaults if omitted)
+  wheelbaseM?: number;        // 3.34 (nimble) .. 3.44 (stable)
+  aeroDownforce?: number;     // 0.89 .. 1.07 high-speed aero load
+  aeroDrag?: number;          // 0.92 (low-drag missile) .. 1.05 (draggy)
+  mechGrip?: number;          // 0.91 .. 1.06 low-speed mechanical & kerb bite
+  aeroBalanceFront?: number;  // -0.035 (understeery push) .. +0.045 (pointy front)
+  puTorqueLow?: number;       // 0.93 .. 1.06 low-gear punch
+  ersEfficiency?: number;     // 0.92 .. 1.08 MGU-K harvest & deploy efficiency
+  handlingSummary?: string;
 }
 
 export interface CarState {
-  // Track-relative coordinates (Frenet frame)
+  // True Euclidean World-Space coordinates (zero spline auto-turning!)
+  worldX: number;
+  worldZ: number;
+  worldYaw: number;       // radians in Three.js world frame (forward = (-sin(yaw), -cos(yaw)))
+  worldInitialized: boolean;
+  worldVx: number;        // world X velocity m/s
+  worldVz: number;        // world Z velocity m/s
+  vLong: number;          // signed body-forward speed m/s (negative = reverse)
+  vLat: number;           // signed body-right lateral slide speed m/s
+  inReverse: boolean;
+
+  // Projected Track-relative coordinates (derived from worldX/worldZ via TrackRuntime)
   t: number;             // 0..1 progress along circuit spline
   lateralOffset: number; // meters from centerline (-left, +right)
-  headingOffset: number; // radians relative to track tangent
-  speedMs: number;       // forward speed in m/s (1 m/s = 3.6 km/h)
-  lateralVel: number;    // m/s sideways slide
-  slipAngle: number;     // radians (visual rear-end step-out)
-  yawRate: number;       // rad/s rotational velocity around vertical axis
-  wheelAngleDeg: number; // -180..+180 for cockpit steering wheel
+  headingOffset: number; // radians relative to track tangent (unclamped ±PI)
+  speedMs: number;       // |vLong| speed magnitude in m/s (1 m/s = 3.6 km/h)
+  lateralVel: number;    // m/s sideways slide (mirrors vLat)
+  slipAngle: number;     // radians body slip angle atan2(vLat, |vLong|)
+  yawRate: number;       // rad/s rotational velocity around vertical axis (+ right turn)
+  wheelAngleDeg: number; // -90..+90 for cockpit steering wheel
   steerApplied: number;  // -1..1 last effective steering input
+  frontSlipRatio: number; // |alphaF| / alphaPeakF (0..2+)
+  rearSlipRatio: number;  // |alphaR| / alphaPeakR (0..2+)
+  lateralG: number;       // current lateral G load
+  longitudinalG: number;  // current longitudinal G load
+
+  // FIA DRS & Active Aero
+  drsAvailable: boolean;
+  drsActive: boolean;
+  drsArmedZoneIdx: number; // -1 if not armed, else zone index
+  offTrack: boolean;       // true when all 4 wheels are outside white lines
 
   // Tyres, ERS & Powertrain
   compound: TyreCompound;
@@ -101,20 +140,28 @@ export interface CarState {
   retired: boolean;
   ghostTimerSec: number;   // > 0 grants brief collision ghosting after reset
 
-  // Pit State Machine
+  // Pit State Machine (F1 25 two-lane pit lane + holographic box turn-in)
   pitState: PitState;
   pitTimerSec: number;
-  pitTurnInBonusSec: number; // -0.5s (clean) to +1.5s (sloppy)
+  pitTurnInBonusSec: number; // -0.35s (optimal) to +1.65s (missed)
+  teamPitBoxT: number;       // team-specific garage box stop t (0..1, or -1 to fall back to track boxStopT)
+  pitTurnInCountdownSec: number | null; // live countdown inside FAST_LANE down to 0.0s
+  pitTurnInQuality: PitTurnInQuality;
+  pitTurnInFeedbackTimer: number;
+  pitSpeedingPenalty: boolean;
+  pitBoxStartT: number;
+  pitBoxStartLat: number;
   teamBaseStopSec: number;
   pitCrewErrorProb: number;
   pitStopsDone: number;
-  pitExitMergeTimer: number; // > 0 smoothly blends laterally out of pit exit
+  pitExitMergeTimer: number;
   missedPitEntryTimer: number; // > 0 informs driver they stayed out past entry line
 
   // Progress & Race Stats
   lap: number;
   totalProgress: number; // continuous lap + t progress
   lapTimeSec: number;
+  totalRaceTimeSec: number;
   currentSectorIdx: 0 | 1 | 2;
   sectorStartSec: number;
   sectorTimesSec: [number | null, number | null, number | null];
@@ -137,6 +184,15 @@ export function createInitialCarState(opts: {
   teamPerf: TeamPerfTraits;
 }): CarState {
   return {
+    worldX: 0,
+    worldZ: 0,
+    worldYaw: 0,
+    worldInitialized: false,
+    worldVx: 0,
+    worldVz: 0,
+    vLong: 0,
+    vLat: 0,
+    inReverse: false,
     t: opts.t,
     lateralOffset: opts.lateralOffset,
     headingOffset: 0,
@@ -146,6 +202,14 @@ export function createInitialCarState(opts: {
     yawRate: 0,
     wheelAngleDeg: 0,
     steerApplied: 0,
+    frontSlipRatio: 0,
+    rearSlipRatio: 0,
+    lateralG: 0,
+    longitudinalG: 0,
+    drsAvailable: false,
+    drsActive: false,
+    drsArmedZoneIdx: -1,
+    offTrack: false,
     compound: opts.compound,
     nextCompound: opts.compound === 'SOFT' ? 'MEDIUM' : 'SOFT',
     tyreWear: 0,
@@ -170,7 +234,7 @@ export function createInitialCarState(opts: {
     floorDamage: 0,
     suspensionDamage: [0, 0, 0, 0],
     tyreFlatSpot: 0,
-    tyreTempC: 92,
+    tyreTempC: 96,
     steeringPull: 0,
     puncture: false,
     overheatLevel: 0,
@@ -180,6 +244,13 @@ export function createInitialCarState(opts: {
     pitState: 'ON_TRACK',
     pitTimerSec: 0,
     pitTurnInBonusSec: 0,
+    teamPitBoxT: -1,
+    pitTurnInCountdownSec: null,
+    pitTurnInQuality: 'NONE',
+    pitTurnInFeedbackTimer: 0,
+    pitSpeedingPenalty: false,
+    pitBoxStartT: 0,
+    pitBoxStartLat: 0,
     teamBaseStopSec: opts.teamBaseStopSec,
     pitCrewErrorProb: opts.pitCrewErrorProb,
     pitStopsDone: 0,
@@ -188,6 +259,7 @@ export function createInitialCarState(opts: {
     lap: 1,
     totalProgress: opts.t,
     lapTimeSec: 0,
+    totalRaceTimeSec: 0,
     currentSectorIdx: 0,
     sectorStartSec: 0,
     sectorTimesSec: [null, null, null],

@@ -26,6 +26,7 @@ interface FinishSummary {
     name: string;
     team: string;
     bestLap: number | null;
+    penaltySec?: number;
     retired: boolean;
     isPlayer: boolean;
   }>;
@@ -51,7 +52,7 @@ export function App() {
       unit: 'KM/H',
       haloMode: 'solid',
       powerMode: 'BALANCED',
-      assistMode: 'EASY',
+      assistMode: 'BALANCED',
       mouseSteering: false,
       engineerMuted: true,
     };
@@ -73,7 +74,7 @@ export function App() {
         defaultUnit={lastPrefs?.unit}
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
-        defaultAssistMode={lastPrefs?.assistMode ?? 'EASY'}
+        defaultAssistMode={lastPrefs?.assistMode ?? 'BALANCED'}
         defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
         defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
@@ -269,7 +270,7 @@ const GameViewport: React.FC<{
       {paused && !debugCam && (
         <div className="f1-pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
           <div className="f1-modal-card">
-            <h2>Paused</h2>
+            <h2>Paused · MR Mega Racer</h2>
             <p className="f1-modal-sub">
               R{config.track.round} {config.track.name} · GPU rendering halted to keep fans quiet.
             </p>
@@ -277,13 +278,13 @@ const GameViewport: React.FC<{
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
               <div>
                 <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
-                  DRIVING STABILITY (REAL PHYSICS)
+                  FIA TRACTION MODE (ZERO STEERING ASSIST)
                 </span>
                 <div className="hub-segmented">
                   {([
-                    ['EASY', 'Stable'],
-                    ['BALANCED', 'Balanced'],
-                    ['SIM', 'Sim'],
+                    ['EASY', 'Assisted TC'],
+                    ['BALANCED', 'FIA Standard'],
+                    ['SIM', 'Pure FIA'],
                   ] as const).map(([am, label]) => (
                     <button
                       key={am}
@@ -317,15 +318,15 @@ const GameViewport: React.FC<{
             </div>
 
             <div className="f1-key-ref-grid">
-              <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> 60% Throttle)</span>
+              <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> 64% Throttle)</span>
+              <span><strong>S / Down (from stop):</strong> Reverse Gear (R)</span>
               <span><strong>[ / ]:</strong> Steering Sensitivity (1–5)</span>
-              <span><strong>{config.mouseSteering ? 'Mouse L / R + X:' : 'Mouse L / R:'}</strong> {config.mouseSteering ? 'Accel / Brake / Steer (Locked)' : 'Accel / Brake'}</span>
-              <span><strong>Mouse Steer:</strong> {config.mouseSteering ? 'On (Click Track to Lock)' : 'Off (Locked)'}</span>
-              <span><strong>Space / E:</strong> Overtake Push</span>
+              <span><strong>F:</strong> FIA DRS Flap (in DRS zone)</span>
+              <span><strong>Space / E:</strong> ERS Overtake Push</span>
               <span><strong>- / =:</strong> Battery Mode</span>
               <span><strong>N / B / T:</strong> Tyre / Bias / TC &amp; ABS</span>
               <span><strong>P:</strong> Request / Cancel Box</span>
-              <span><strong>C:</strong> Cycle Camera (or click badge)</span>
+              <span><strong>C:</strong> Cycle Camera (Follow / T-Cam / Cockpit)</span>
               <span><strong>H:</strong> Halo Pillar Mode</span>
               <span><strong>L (hold):</strong> Look-Back</span>
               <span><strong>1:</strong> Autopilot (No PB/Quali)</span>
@@ -395,7 +396,10 @@ const GameViewport: React.FC<{
                 {finishSummary.standings.slice(0, 10).map((row) => (
                   <tr key={row.code} className={row.isPlayer ? 'player-row' : ''}>
                     <td>P{row.pos}</td>
-                    <td>{row.name}</td>
+                    <td>
+                      {row.name}
+                      {row.penaltySec && row.penaltySec > 0 ? ` (+${row.penaltySec}s)` : ''}
+                    </td>
                     <td>{row.team}</td>
                     <td>{row.retired ? 'RETIRED' : formatLap(row.bestLap)}</td>
                   </tr>

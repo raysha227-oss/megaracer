@@ -5,7 +5,7 @@
       "id": "mercedes",
       "name": "Mercedes-AMG Petronas F1 Team",
       "shortName": "Mercedes",
-      "chassis": "F1 W17",
+      "chassis": "W17",
       "powerUnit": "Mercedes",
       "livery": {
         "primary": "#C8D0DA",
@@ -17,7 +17,15 @@
         "midSpeedCorner": 1.03,
         "lowSpeedCorner": 1.02,
         "straightLine": 1.04,
-        "tyrePreservation": 1.03
+        "tyrePreservation": 1.03,
+        "wheelbaseM": 3.42,
+        "aeroDownforce": 1.03,
+        "aeroDrag": 0.95,
+        "mechGrip": 1.02,
+        "aeroBalanceFront": -0.014,
+        "puTorqueLow": 1.02,
+        "ersEfficiency": 1.06,
+        "handlingSummary": "Planted Rear · High-Efficiency PU"
       },
       "pitCrew": {
         "baseStopSec": 2.35,
@@ -51,7 +59,8 @@
           "wetSkill": 1.02,
           "errorRate": 0.02
         }
-      ]
+      ],
+      "handlingSummary": "Planted Rear · High-Efficiency PU"
     },
     {
       "id": "ferrari",
@@ -69,7 +78,15 @@
         "midSpeedCorner": 1.02,
         "lowSpeedCorner": 1.04,
         "straightLine": 1.02,
-        "tyrePreservation": 1.01
+        "tyrePreservation": 1.01,
+        "wheelbaseM": 3.36,
+        "aeroDownforce": 1.03,
+        "aeroDrag": 1.01,
+        "mechGrip": 1.06,
+        "aeroBalanceFront": 0.024,
+        "puTorqueLow": 1.06,
+        "ersEfficiency": 1.03,
+        "handlingSummary": "Explosive Low-Speed Traction & Kerbs"
       },
       "pitCrew": {
         "baseStopSec": 2.3,
@@ -103,7 +120,8 @@
           "wetSkill": 1.05,
           "errorRate": 0.018
         }
-      ]
+      ],
+      "handlingSummary": "Explosive Low-Speed Traction & Kerbs"
     },
     {
       "id": "red_bull",
@@ -121,7 +139,15 @@
         "midSpeedCorner": 1.01,
         "lowSpeedCorner": 0.99,
         "straightLine": 1.01,
-        "tyrePreservation": 1
+        "tyrePreservation": 1,
+        "wheelbaseM": 3.34,
+        "aeroDownforce": 1.07,
+        "aeroDrag": 0.99,
+        "mechGrip": 1.02,
+        "aeroBalanceFront": 0.045,
+        "puTorqueLow": 1.03,
+        "ersEfficiency": 1.02,
+        "handlingSummary": "Pointy Front · High Aero Bite"
       },
       "pitCrew": {
         "baseStopSec": 2.15,
@@ -155,7 +181,8 @@
           "wetSkill": 0.99,
           "errorRate": 0.038
         }
-      ]
+      ],
+      "handlingSummary": "Pointy Front · High Aero Bite"
     },
     {
       "id": "mclaren",
@@ -173,7 +200,15 @@
         "midSpeedCorner": 1.03,
         "lowSpeedCorner": 1,
         "straightLine": 1.01,
-        "tyrePreservation": 1.02
+        "tyrePreservation": 1.02,
+        "wheelbaseM": 3.38,
+        "aeroDownforce": 1.06,
+        "aeroDrag": 0.99,
+        "mechGrip": 1.04,
+        "aeroBalanceFront": 0.005,
+        "puTorqueLow": 1.01,
+        "ersEfficiency": 1.08,
+        "handlingSummary": "Neutral Planted Aero · Gentle on Tyres"
       },
       "pitCrew": {
         "baseStopSec": 2.2,
@@ -207,7 +242,8 @@
           "wetSkill": 1.01,
           "errorRate": 0.02
         }
-      ]
+      ],
+      "handlingSummary": "Neutral Planted Aero · Gentle on Tyres"
     },
     {
       "id": "racing_bulls",
@@ -225,7 +261,15 @@
         "midSpeedCorner": 0.97,
         "lowSpeedCorner": 0.98,
         "straightLine": 0.97,
-        "tyrePreservation": 0.96
+        "tyrePreservation": 0.96,
+        "wheelbaseM": 3.35,
+        "aeroDownforce": 0.98,
+        "aeroDrag": 1.01,
+        "mechGrip": 1,
+        "aeroBalanceFront": 0.018,
+        "puTorqueLow": 0.99,
+        "ersEfficiency": 0.98,
+        "handlingSummary": "Nimble Short-Wheelbase Chicanes"
       },
       "pitCrew": {
         "baseStopSec": 2.55,
@@ -259,7 +303,8 @@
           "wetSkill": 0.98,
           "errorRate": 0.045
         }
-      ]
+      ],
+      "handlingSummary": "Nimble Short-Wheelbase Chicanes"
     },
     {
       "id": "alpine",
@@ -277,7 +322,15 @@
         "midSpeedCorner": 0.96,
         "lowSpeedCorner": 0.95,
         "straightLine": 0.99,
-        "tyrePreservation": 0.96
+        "tyrePreservation": 0.96,
+        "wheelbaseM": 3.39,
+        "aeroDownforce": 0.96,
+        "aeroDrag": 0.97,
+        "mechGrip": 0.95,
+        "aeroBalanceFront": -0.008,
+        "puTorqueLow": 0.98,
+        "ersEfficiency": 1,
+        "handlingSummary": "Slippery Midfield · Clean Top Speed"
       },
       "pitCrew": {
         "baseStopSec": 2.65,
@@ -311,7 +364,8 @@
           "wetSkill": 0.97,
           "errorRate": 0.048
         }
-      ]
+      ],
+      "handlingSummary": "Slippery Midfield · Clean Top Speed"
     },
     {
       "id": "haas",
@@ -329,7 +383,15 @@
         "midSpeedCorner": 0.94,
         "lowSpeedCorner": 0.95,
         "straightLine": 0.98,
-        "tyrePreservation": 0.93
+        "tyrePreservation": 0.93,
+        "wheelbaseM": 3.41,
+        "aeroDownforce": 0.93,
+        "aeroDrag": 0.99,
+        "mechGrip": 0.97,
+        "aeroBalanceFront": -0.022,
+        "puTorqueLow": 1.01,
+        "ersEfficiency": 0.95,
+        "handlingSummary": "Punchy Braking & Exit · Heavy on Tyres"
       },
       "pitCrew": {
         "baseStopSec": 2.75,
@@ -363,7 +425,8 @@
           "wetSkill": 0.99,
           "errorRate": 0.04
         }
-      ]
+      ],
+      "handlingSummary": "Punchy Braking & Exit · Heavy on Tyres"
     },
     {
       "id": "audi",
@@ -381,7 +444,15 @@
         "midSpeedCorner": 0.95,
         "lowSpeedCorner": 0.94,
         "straightLine": 0.93,
-        "tyrePreservation": 0.95
+        "tyrePreservation": 0.95,
+        "wheelbaseM": 3.4,
+        "aeroDownforce": 0.94,
+        "aeroDrag": 1.03,
+        "mechGrip": 0.96,
+        "aeroBalanceFront": -0.018,
+        "puTorqueLow": 0.96,
+        "ersEfficiency": 0.97,
+        "handlingSummary": "Predictable Mid-Speed Chassis · High Drag"
       },
       "pitCrew": {
         "baseStopSec": 2.8,
@@ -415,7 +486,8 @@
           "wetSkill": 0.98,
           "errorRate": 0.038
         }
-      ]
+      ],
+      "handlingSummary": "Predictable Mid-Speed Chassis · High Drag"
     },
     {
       "id": "williams",
@@ -433,7 +505,15 @@
         "midSpeedCorner": 0.92,
         "lowSpeedCorner": 0.91,
         "straightLine": 1,
-        "tyrePreservation": 0.94
+        "tyrePreservation": 0.94,
+        "wheelbaseM": 3.44,
+        "aeroDownforce": 0.9,
+        "aeroDrag": 0.92,
+        "mechGrip": 0.92,
+        "aeroBalanceFront": -0.03,
+        "puTorqueLow": 0.99,
+        "ersEfficiency": 1.02,
+        "handlingSummary": "Low-Drag Straight-Line Missile"
       },
       "pitCrew": {
         "baseStopSec": 2.7,
@@ -467,7 +547,8 @@
           "wetSkill": 1,
           "errorRate": 0.028
         }
-      ]
+      ],
+      "handlingSummary": "Low-Drag Straight-Line Missile"
     },
     {
       "id": "aston_martin",
@@ -485,7 +566,15 @@
         "midSpeedCorner": 0.93,
         "lowSpeedCorner": 0.93,
         "straightLine": 0.91,
-        "tyrePreservation": 0.93
+        "tyrePreservation": 0.93,
+        "wheelbaseM": 3.4,
+        "aeroDownforce": 0.96,
+        "aeroDrag": 1.04,
+        "mechGrip": 0.95,
+        "aeroBalanceFront": -0.02,
+        "puTorqueLow": 0.95,
+        "ersEfficiency": 0.96,
+        "handlingSummary": "High-Drag Medium-Speed Platform"
       },
       "pitCrew": {
         "baseStopSec": 2.6,
@@ -519,7 +608,8 @@
           "wetSkill": 0.99,
           "errorRate": 0.05
         }
-      ]
+      ],
+      "handlingSummary": "High-Drag Medium-Speed Platform"
     },
     {
       "id": "cadillac",
@@ -537,7 +627,15 @@
         "midSpeedCorner": 0.9,
         "lowSpeedCorner": 0.9,
         "straightLine": 0.94,
-        "tyrePreservation": 0.91
+        "tyrePreservation": 0.91,
+        "wheelbaseM": 3.42,
+        "aeroDownforce": 0.89,
+        "aeroDrag": 1.05,
+        "mechGrip": 0.91,
+        "aeroBalanceFront": -0.034,
+        "puTorqueLow": 0.93,
+        "ersEfficiency": 0.92,
+        "handlingSummary": "Raw Low-Downforce Rookie Chassis"
       },
       "pitCrew": {
         "baseStopSec": 3.05,
@@ -571,7 +669,8 @@
           "wetSkill": 0.97,
           "errorRate": 0.024
         }
-      ]
+      ],
+      "handlingSummary": "Raw Low-Downforce Rookie Chassis"
     }
   ]
 }

@@ -198,18 +198,20 @@ export class RaceEngineer {
     if (params.pitState !== this.prevPitState) {
       if (params.pitState === 'REQUESTED') {
         const sideLabel = params.pitSide === 'right' ? 'right' : 'left';
-        this.enqueue('PIT', 2, `Box confirmed. Manual turn-in ${sideLabel} at pit entry.`, 'pit_req', nowMs, 2_000);
-      } else if (params.pitState === 'AUTO_DRIVE_IN') {
+        this.enqueue('PIT', 2, `Box confirmed. Enter pit road on the ${sideLabel} and brake before the speed limit line.`, 'pit_req', nowMs, 2_000);
+      } else if (params.pitState === 'FAST_LANE') {
+        this.enqueue('PIT', 2, 'Pit limiter active. Watch the turn-in countdown for our box.', 'pit_in', nowMs, 2_000);
+      } else if (params.pitState === 'BOX_TURN_IN') {
         const skillNote =
           params.pitTurnInBonusSec <= -0.2
-            ? `Great entry — saved ${Math.abs(params.pitTurnInBonusSec).toFixed(2)} seconds.`
-            : params.pitTurnInBonusSec >= 0.35
-              ? `Entry too fast — lost ${params.pitTurnInBonusSec.toFixed(2)} seconds.`
-              : 'Pit limiter engaged automatically.';
-        this.enqueue('PIT', 1, skillNote, 'pit_in', nowMs, 2_000);
-      } else if (params.pitState === 'ON_TRACK' && this.prevPitState === 'AUTO_DRIVE_OUT') {
+            ? `Optimal turn-in! Shaved ${Math.abs(params.pitTurnInBonusSec).toFixed(2)}s off the stop.`
+            : params.pitTurnInBonusSec >= 0.4
+              ? `Turn-in timing off — lost ${params.pitTurnInBonusSec.toFixed(2)}s.`
+              : 'Into the box, hold brakes.';
+        this.enqueue('PIT', 1, skillNote, 'pit_turnin_eval', nowMs, 2_000);
+      } else if (params.pitState === 'ON_TRACK' && this.prevPitState === 'BOX_RELEASE') {
         this.pitWindowAnnounced = false;
-        this.enqueue('PIT', 1, 'Limiter off. Push on the out-lap.', 'pit_out', nowMs, 4_000);
+        this.enqueue('PIT', 1, 'Limiter off at the exit line. Full throttle on the out-lap!', 'pit_out', nowMs, 4_000);
       }
       this.prevPitState = params.pitState;
     }

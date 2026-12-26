@@ -23,6 +23,7 @@ export interface TeamIdentity {
   shortName: string;
   chassis: string;
   powerUnit: string;
+  handlingSummary?: string;
   livery: { primary: string; secondary: string; accent: string };
   drivers: DriverIdentity[];
 }
@@ -117,7 +118,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultUnit = 'KM/H',
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
-  defaultAssistMode = 'EASY',
+  defaultAssistMode = 'BALANCED',
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
@@ -205,10 +206,31 @@ export const SessionHub: React.FC<SessionHubProps> = ({
     <div className="hub-shell">
       <header className="hub-header">
         <div className="hub-brand">
-          <span className="hub-season-pill">2026</span>
+          <svg
+            width="40"
+            height="40"
+            viewBox="0 0 36 36"
+            aria-label="MR Mega Racer emblem"
+            style={{ flexShrink: 0, borderRadius: 8, boxShadow: '0 2px 8px rgba(15, 23, 42, 0.16)' }}
+          >
+            <rect width="36" height="36" rx="8" fill="#0f172a" />
+            <path d="M0 29 L36 22 L36 36 L0 36 Z" fill="#e11d48" opacity="0.92" />
+            <text
+              x="18"
+              y="22"
+              fontFamily="Inter, system-ui, sans-serif"
+              fontSize="14.5"
+              fontWeight="900"
+              letterSpacing="-0.5"
+              fill="#ffffff"
+              textAnchor="middle"
+            >
+              MR
+            </text>
+          </svg>
           <div>
-            <h1>MegaRacer Session Hub</h1>
-            <p className="hub-subtitle">Silent iGPU Formula 1 · 23 Circuits · 11 Teams</p>
+            <h1>MR Mega Racer</h1>
+            <p className="hub-subtitle">Lightweight FIA Formula Simulator · 23 GPS Circuits · 11 Teams</p>
           </div>
         </div>
 
@@ -216,13 +238,13 @@ export const SessionHub: React.FC<SessionHubProps> = ({
           <div
             className="hub-segmented"
             role="group"
-            aria-label="Driving stability (real physics in all modes, no steering assists)"
-            title="Real F1 cornering physics in all modes (no steering assists). Stable adds gentle yaw/traction damping."
+            aria-label="Driving physics & traction (zero steering assist in all modes)"
+            title="True world-space 2-DOF tire physics with ZERO steering assist in all modes. FIA Standard has mild TC/ABS; Pure FIA turns all TC/ABS off."
           >
             {([
-              ['EASY', 'Stability: Stable'],
-              ['BALANCED', 'Balanced'],
-              ['SIM', 'Sim'],
+              ['EASY', 'Assisted TC'],
+              ['BALANCED', 'FIA Standard'],
+              ['SIM', 'Pure FIA'],
             ] as const).map(([val, label]) => (
               <button
                 key={val}
@@ -509,6 +531,14 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                     <div className="hub-team-chassis">
                       {team.chassis} · {team.powerUnit}
                     </div>
+                    {team.handlingSummary && (
+                      <div
+                        className="hub-team-chassis"
+                        style={{ color: '#334155', fontWeight: 600, marginTop: 2 }}
+                      >
+                        {team.handlingSummary}
+                      </div>
+                    )}
                   </div>
 
                   <div className="hub-driver-pair">
@@ -604,7 +634,7 @@ const TrackSvgPreview: React.FC<TrackSvgPreviewProps> = ({
 
   return (
     <svg
-      viewBox="0 0 180 120"
+      viewBox="-8 -10 196 140"
       className={`track-svg ${className}`}
       role="img"
       aria-label={`${track.name} layout preview`}

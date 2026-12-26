@@ -39,7 +39,10 @@ const TYRES: TyreCompound[] = ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'];
 const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
 const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
 const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
-const STEER_SENS_BUILD = [4.6, 5.7, 6.9, 8.2, 9.6];
+// Crisp two-stage keyboard steering rates per live sensitivity level [1..5]
+const STEER_INITIAL_RATE = [8.8, 11.2, 13.8, 16.8, 20.2];
+const STEER_SUSTAINED_RATE = [5.2, 6.8, 8.6, 10.8, 13.4];
+const STEER_COUNTER_RATE = [17.0, 20.0, 23.5, 27.0, 31.0];
 
 export class F1InputController {
   private readonly targetEl: HTMLElement;
@@ -57,11 +60,12 @@ export class F1InputController {
   private brake = 0;
   private steer = 0;
   private pendingPitToggle = false;
+  private pendingDrsToggle = false;
 
   private tyreIndex = 0;
   private ersModeIndex = 1; // BALANCED
   private brakeBiasIndex = 2; // 56%
-  private tcLevelIndex = 1; // LOW
+  private tcLevelIndex = 1; // LOW (synced with assistMode on engine start)
   private steerSensitivity = 3; // 1 (gentle) .. 5 (sharp), live [ / ] tuning
   private autopilotActive = false;
   private lapInvalidatedByAutopilot = false;
@@ -74,6 +78,7 @@ export class F1InputController {
     steer: 0,
     deploy: false,
     togglePit: false,
+    toggleDrs: false,
   };
 
   constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}, options: InputOptions = {}) {
@@ -123,6 +128,11 @@ export class F1InputController {
     if (p) this.exitPointerLock();
   }
 
+  public setTcAbsLevel(level: TcAbsLevel): void {
+    const idx = TC_ABS_OPTIONS.indexOf(level);
+    if (idx >= 0) this.tcLevelIndex = idx;
+  }
+
   public requestPointerLock(): void {
     if (!this.mouseSteeringEnabled || this.mousePaused) return;
     if (document.pointerLockElement === this.targetEl) return;
@@ -147,7 +157,6 @@ export class F1InputController {
   private readonly onPointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.targetEl;
     if (!this.pointerLocked) {
-      // Stop stray inputs smoothly when user releases Pointer Lock via Esc
       this.mouseSteerTarget = 0;
       this.mouseLeftDown = false;
       this.mouseRightDown = false;
@@ -187,7 +196,6 @@ export class F1InputController {
   private readonly onMouseMove = (e: MouseEvent): void => {
     if (!this.mouseSteeringEnabled || this.mousePaused) return;
     if (document.pointerLockElement === this.targetEl) {
-      // Smooth ±180° virtual steering wheel via relative delta; holds corner angle cleanly!
       this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0028, -1, 1);
     }
   };
@@ -228,6 +236,9 @@ export class F1InputController {
       case 'KeyP':
         this.pendingPitToggle = true;
         break;
+      case 'KeyF':
+        this.pendingDrsToggle = true;
+        break;
       case 'Digit1':
         this.autopilotActive = !this.autopilotActive;
         if (this.autopilotActive) this.lapInvalidatedByAutopilot = true;
@@ -241,8 +252,9 @@ export class F1InputController {
         this.callbacks.onTogglePause?.();
         break;
       case 'KeyC': {
+        e.preventDefault();
         const now = performance.now();
-        if (now - this.lastCamCycleMs > 180) {
+        if (now - this.lastCamCycleMs > 260) {
           this.lastCamCycleMs = now;
           this.callbacks.onCycleCamera?.();
         }
@@ -299,46 +311,73 @@ export class F1InputController {
     const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const kbSteer = kbRight - kbLeft;
-    // Hold Shift for precision 60% partial throttle modulation (e.g. corner exit feathering on keyboard!)
-    const precisionMod = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 0.60 : 1.0;
+    // Hold Shift for precision 64% partial throttle modulation (corner-exit feathering on keyboard!)
+    const precisionMod = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 0.64 : 1.0;
 
     const targetThrottle = Math.max(kbThrottle * precisionMod, this.mouseLeftDown ? 1 : 0);
     const targetBrake = Math.max(kbBrake, this.mouseRightDown ? 1 : 0);
 
-    const throttleRate = targetThrottle > this.throttle ? 5.6 : 14.5;
-    const brakeRate = targetBrake > this.brake ? 9.0 : 13.5;
+    // Zero pedal overlap on W <-> S transitions (matches real F1 25 footwork!)
+    if (targetThrottle > 0.1 && targetBrake === 0) this.brake = 0;
+    if (targetBrake > 0.1 && targetThrottle === 0) this.throttle = 0;
+
+    // Crisp keyboard pedals: fast stomp to 100% brake, natural F1 25 trail-brake bleed when steering off-throttle
+    const throttleRate = targetThrottle > this.throttle ? 9.6 : 24.0;
+    let brakeRate: number;
+    if (targetBrake > this.brake) {
+      brakeRate = 17.5; // Fast straight-line stomp to 100% brake pressure
+    } else if (targetBrake === 0 && targetThrottle === 0 && kbSteer !== 0 && this.brake > 0) {
+      // Drop-brake & bleed: drop rapidly from 100% -> 34%, then smoothly bleed 34% -> 0% for front-axle turn-in bite!
+      brakeRate = this.brake > 0.34 ? 22.0 : 8.8;
+    } else {
+      brakeRate = 24.0;
+    }
     this.throttle += (targetThrottle - this.throttle) * Math.min(1, throttleRate * stepDt);
     this.brake += (targetBrake - this.brake) * Math.min(1, brakeRate * stepDt);
     if (this.throttle < 0.005) this.throttle = 0;
     if (this.brake < 0.005) this.brake = 0;
 
-    let targetSteer = 0;
+    const sensIdx = clamp(this.steerSensitivity - 1, 0, 4);
+    const initialRate = STEER_INITIAL_RATE[sensIdx] ?? 13.8;
+    const sustainedRate = STEER_SUSTAINED_RATE[sensIdx] ?? 8.6;
+    const counterRate = STEER_COUNTER_RATE[sensIdx] ?? 23.5;
+
     if (kbSteer !== 0) {
-      targetSteer = kbSteer;
+      // Direct responsive WASD steering (immediate initial bite, smooth progressive build, instant counter-steer)
+      const isCounter = this.steer !== 0 && Math.sign(kbSteer) !== Math.sign(this.steer);
+      let rate: number;
+      if (isCounter) {
+        rate = counterRate;
+      } else if (Math.abs(this.steer) < 0.36) {
+        rate = initialRate;
+      } else {
+        const blend = clamp((Math.abs(this.steer) - 0.36) / 0.24, 0, 1);
+        rate = initialRate + (sustainedRate - initialRate) * blend;
+      }
+      this.steer += (kbSteer - this.steer) * Math.min(1, rate * stepDt);
     } else if (this.mouseSteeringEnabled && this.pointerLocked) {
-      // Soft straight-line deadzone only (never snaps back mid-corner!)
       if (Math.abs(this.mouseSteerTarget) < 0.045) {
         this.mouseSteerTarget *= Math.exp(-3.0 * stepDt);
         if (Math.abs(this.mouseSteerTarget) < 0.006) this.mouseSteerTarget = 0;
       }
-      targetSteer = this.mouseSteerTarget;
+      this.steer += (this.mouseSteerTarget - this.steer) * Math.min(1, 16.0 * stepDt);
+    } else {
+      // Crisp self-aligning return to center when keys are released (worldYaw holds dead straight!)
+      this.steer += (0 - this.steer) * Math.min(1, 15.5 * stepDt);
     }
-
-    const buildRate = STEER_SENS_BUILD[this.steerSensitivity - 1] ?? 6.9;
-    const steerRate = kbSteer !== 0
-      ? (Math.abs(targetSteer) > Math.abs(this.steer) ? buildRate : 11.2)
-      : (this.pointerLocked ? 13.5 : 11.2);
-    this.steer += (targetSteer - this.steer) * Math.min(1, steerRate * stepDt);
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 
     const togglePit = this.pendingPitToggle;
     this.pendingPitToggle = false;
+    const toggleDrs = this.pendingDrsToggle;
+    this.pendingDrsToggle = false;
 
     this.outInput.throttle = this.throttle;
     this.outInput.brake = this.brake;
     this.outInput.steer = clamp(this.steer, -1, 1);
     this.outInput.deploy = this.keys.has('Space') || this.keys.has('KeyE');
     this.outInput.togglePit = togglePit;
+    this.outInput.toggleDrs = toggleDrs;
     return this.outInput;
   }
 
@@ -370,7 +409,7 @@ export class F1InputController {
     return this.steerSensitivity;
   }
   public getSteerSensMult(): number {
-    return [0.82, 0.91, 1.00, 1.10, 1.22][this.steerSensitivity - 1] ?? 1.0;
+    return [0.72, 0.86, 1.00, 1.18, 1.38][this.steerSensitivity - 1] ?? 1.0;
   }
   public isAutopilotActive(): boolean {
     return this.autopilotActive;

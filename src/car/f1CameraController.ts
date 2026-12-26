@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CarRig2026 } from './carRig2026';
 
-export type CameraMode = 'TCAM' | 'TCAM_OFFSET' | 'COCKPIT' | 'FOLLOW';
+export type CameraMode = 'FOLLOW' | 'TCAM' | 'TCAM_OFFSET' | 'COCKPIT';
 
-const MODE_ORDER: CameraMode[] = ['TCAM', 'TCAM_OFFSET', 'COCKPIT', 'FOLLOW'];
+const MODE_ORDER: CameraMode[] = ['FOLLOW', 'TCAM', 'TCAM_OFFSET', 'COCKPIT'];
 
 export interface CameraUpdateInput {
   speedMs: number;
@@ -13,27 +13,34 @@ export interface CameraUpdateInput {
   lookBack: boolean;
   dt: number;
   nowMs: number;
+  worldVx?: number;
+  worldVz?: number;
+  slipAngle?: number;
+  longitudinalG?: number;
 }
 
 export class F1CameraController {
-  public mode: CameraMode = 'TCAM';
+  public mode: CameraMode = 'FOLLOW';
   public tCamOffsetSide: 1 | -1 = 1;
 
-  private readonly followPos = new THREE.Vector3(0, 2.08, 6.2);
-  private readonly followLook = new THREE.Vector3(0, 0.72, -11.0);
+  private readonly followPos = new THREE.Vector3(0, 1.72, 5.4);
+  private readonly followLook = new THREE.Vector3(0, 0.70, -12.0);
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredLook = new THREE.Vector3();
   private readonly worldQuat = new THREE.Quaternion();
   private readonly carWorldPos = new THREE.Vector3();
   private readonly carForward = new THREE.Vector3();
   private followYaw = 0;
+  private followPitch = 0;
+  private followLatOffset = 0;
+  private followLongPull = 0;
   private followInitialized = false;
 
   private currentFov = 54;
   private apexYaw = 0;
   private lastMirrorTimeMs = 0;
 
-  constructor(initialMode: CameraMode = 'TCAM') {
+  constructor(initialMode: CameraMode = 'FOLLOW') {
     this.mode = initialMode;
   }
 
@@ -69,7 +76,7 @@ export class F1CameraController {
       return;
     }
 
-    // 2. T-Cam & Broadcast Offset T-Cam (authentic F1 25/26 onboard perspective clearing Halo cleanly)
+    // 2. T-Cam & Broadcast Offset T-Cam (authentic onboard perspective clearing Halo cleanly)
     if (this.mode === 'TCAM' || this.mode === 'TCAM_OFFSET') {
       rig.setCockpitActive(false, true);
       const xOffset = this.mode === 'TCAM_OFFSET' ? 0.16 * this.tCamOffsetSide : 0;
@@ -85,7 +92,7 @@ export class F1CameraController {
       return;
     }
 
-    // 3. Cockpit Cam (panoramic F1 25 eye-level POV: slender Halo brow near top edge, full sharp wheel + mirrors)
+    // 3. Cockpit Cam (panoramic eye-level POV: slender Halo brow near top edge, full sharp wheel + mirrors)
     if (this.mode === 'COCKPIT') {
       rig.setCockpitActive(true);
       this.desiredPos.set(shakeX * 0.5, 0.805 + shakeY * 0.5, -0.06).applyMatrix4(rig.root.matrixWorld);
@@ -96,53 +103,85 @@ export class F1CameraController {
       const targetYaw = -state.steerInput * 0.012;
       this.apexYaw += (targetYaw - this.apexYaw) * (1 - Math.exp(-5.0 * stepDt));
       camera.rotateY(this.apexYaw);
-      camera.rotateX(-0.102); // -5.8 deg pitch: wide horizon + crisp readable wheel & 4 detent knobs
+      camera.rotateX(-0.102);
       this.setFov(camera, 60);
       return;
     }
 
-    // 4. Follow Cam — GoRaceF1-inspired speed-linked pullback + gentle yaw lag (zero roll, ZERO steer surge!)
-    // Distance & FOV depend STRICTLY on speedMs (never cornerLoad/steer), so left/right steering NEVER surges forward!
-    // Gentle 6.8 rad/s yaw lag lets you clearly read the car's nose angle & rear-quarter rotation into the exact apex line.
+    // 4. Follow Cam — GoRaceF1-inspired low athletic chase cam with velocity-vector slip framing!
+    // Camera tracks 72% travel velocity vector + 28% car body yaw with a smooth 4.4 rad/s spring,
+    // revealing slip angle, sidepods, front wheel lock, and exact tyre placement relative to white lines & apexes.
     rig.setCockpitActive(false);
     rig.root.getWorldPosition(this.carWorldPos);
     rig.root.getWorldQuaternion(this.worldQuat);
     this.carForward.set(0, 0, -1).applyQuaternion(this.worldQuat);
     const carYaw = Math.atan2(-this.carForward.x, -this.carForward.z);
 
-    if (!this.followInitialized) {
-      this.followYaw = carYaw;
-      this.followInitialized = true;
-    } else {
-      let yawErr = carYaw - this.followYaw;
-      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
-      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-      this.followYaw += yawErr * (1 - Math.exp(-6.8 * stepDt));
+    let targetYaw = carYaw;
+    if (
+      state.speedMs > 4.0 &&
+      state.worldVx !== undefined &&
+      state.worldVz !== undefined &&
+      Math.hypot(state.worldVx, state.worldVz) > 3.5
+    ) {
+      const velYaw = Math.atan2(-state.worldVx, -state.worldVz);
+      let slipDiff = carYaw - velYaw;
+      while (slipDiff > Math.PI) slipDiff -= Math.PI * 2;
+      while (slipDiff < -Math.PI) slipDiff += Math.PI * 2;
+      // Only blend travel vector when moving forward (ignore during reverse!)
+      if (Math.abs(slipDiff) < 1.35) {
+        targetYaw = velYaw + slipDiff * 0.28;
+      }
     }
 
-    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 330);
-    const followDist = THREE.MathUtils.lerp(5.45, 7.35, speedRatio);
-    const followHeight = THREE.MathUtils.lerp(1.94, 2.22, speedRatio);
+    if (!this.followInitialized) {
+      this.followYaw = carYaw;
+      this.followPitch = this.carForward.y;
+      this.followLatOffset = 0;
+      this.followLongPull = 0;
+      this.followInitialized = true;
+    } else {
+      let yawErr = targetYaw - this.followYaw;
+      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+      this.followYaw += yawErr * (1 - Math.exp(-4.6 * stepDt));
+      this.followPitch += (this.carForward.y - this.followPitch) * (1 - Math.exp(-6.2 * stepDt));
+    }
+
+    const speedRatio = Math.min(1, (state.speedMs * 3.6) / 335);
+    const targetLongPull = THREE.MathUtils.clamp((state.longitudinalG ?? 0) * 0.11, -0.24, 0.24);
+    this.followLongPull += (targetLongPull - this.followLongPull) * (1 - Math.exp(-5.5 * stepDt));
+    const followDist = THREE.MathUtils.lerp(4.75, 6.95, speedRatio) + this.followLongPull;
+    const followHeight = THREE.MathUtils.lerp(1.58, 1.92, speedRatio);
+
     const sinY = Math.sin(this.followYaw);
     const cosY = Math.cos(this.followYaw);
-    // Exact speed-governed radial offset behind car center (+sinY/+cosY is opposite forward -sinY/-cosY)
+    // Exponentially damped lateral slip framing so rapid S-bends never snap laterally
+    let bodyRelYaw = carYaw - this.followYaw;
+    while (bodyRelYaw > Math.PI) bodyRelYaw -= Math.PI * 2;
+    while (bodyRelYaw < -Math.PI) bodyRelYaw += Math.PI * 2;
+    const targetLatFrame = 0.26 * Math.sin(bodyRelYaw);
+    this.followLatOffset += (targetLatFrame - this.followLatOffset) * (1 - Math.exp(-6.5 * stepDt));
+    const rightX = cosY;
+    const rightZ = -sinY;
+
     this.followPos.set(
-      this.carWorldPos.x + sinY * followDist + shakeX,
-      this.carWorldPos.y + followHeight + shakeY,
-      this.carWorldPos.z + cosY * followDist
+      this.carWorldPos.x + sinY * followDist + rightX * this.followLatOffset + shakeX,
+      this.carWorldPos.y + followHeight - this.followPitch * followDist * 0.55 + shakeY,
+      this.carWorldPos.z + cosY * followDist + rightZ * this.followLatOffset
     );
-    const lookAhead = THREE.MathUtils.lerp(11.0, 14.5, speedRatio);
+    const lookAhead = THREE.MathUtils.lerp(12.5, 16.5, speedRatio);
     this.followLook.set(
       this.carWorldPos.x - sinY * lookAhead,
-      this.carWorldPos.y + 0.68 + this.carForward.y * 8.0,
+      this.carWorldPos.y + 0.64 + this.followPitch * 11.5,
       this.carWorldPos.z - cosY * lookAhead
     );
 
     camera.position.copy(this.followPos);
     camera.lookAt(this.followLook);
 
-    const targetFov = THREE.MathUtils.lerp(52, 58, speedRatio);
-    this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-5.0 * stepDt));
+    const targetFov = THREE.MathUtils.lerp(50, 63, speedRatio);
+    this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-5.2 * stepDt));
     this.setFov(camera, this.currentFov);
   }
 

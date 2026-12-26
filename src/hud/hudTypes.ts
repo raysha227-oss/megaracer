@@ -1,5 +1,5 @@
 import type { TyreCompound } from '../car/carRig2026';
-import type { PitState } from '../physics/types';
+import type { PitState, PitTurnInQuality } from '../physics/types';
 
 export type SessionMode = 'PRACTICE' | 'QUALIFYING' | 'RACE';
 export type PowerMode = 'SILENT' | 'BALANCED' | 'SHARP';
@@ -63,12 +63,24 @@ export interface CarDamageStatus {
 export interface FastHudFrame {
   speedKmh: number;
   gear: number;
+  inReverse?: boolean;
   rpmNorm: number; // 0..1
   throttle: number; // 0..1
   brake: number; // 0..1
   ersCharge: number; // 0..100
   ersActiveState: 'CHARGING' | 'BALANCED' | 'DEPLOYING';
   overtakeActive: boolean;
+  drsAvailable?: boolean;
+  drsActive?: boolean;
+  offTrack?: boolean;
+  pitState?: PitState;
+  pitSide?: 'left' | 'right';
+  pitSpeedLimitKmh?: number;
+  pitTurnInCountdownSec?: number | null;
+  pitTurnInQuality?: PitTurnInQuality;
+  pitTurnInBonusSec?: number;
+  pitTimerSec?: number;
+  pitSpeedingPenalty?: boolean;
 }
 
 export interface CalmHudSnapshot {
@@ -87,12 +99,19 @@ export interface CalmHudSnapshot {
   weather: WeatherState;
   autopilotActive: boolean;
   lapInvalidated: boolean;
+  offTrack?: boolean;
+  drsAvailable?: boolean;
+  drsActive?: boolean;
   timePenaltySec: number;
   trackLimitWarnings: number;
   pitState: PitState;
   pitSide: 'left' | 'right';
   pitSpeedLimitKmh: number;
   pitTimerSec: number;
+  pitTurnInCountdownSec?: number | null;
+  pitTurnInQuality?: PitTurnInQuality;
+  pitTurnInBonusSec?: number;
+  pitSpeedingPenalty?: boolean;
   distanceToPitEntryM: number | null;
   missedPitEntry?: boolean;
   nextTyre: TyreCompound;

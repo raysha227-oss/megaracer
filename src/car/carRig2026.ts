@@ -34,6 +34,8 @@ export interface CarTelemetrySnapshot {
   rearWingDamage?: number;
   sidepodDamageL?: number;
   sidepodDamageR?: number;
+  braking?: boolean;
+  drsActive?: boolean;
 }
 
 export interface CarRigOptions {
@@ -1005,10 +1007,10 @@ export class CarRig2026 {
     this.root.add(exhaust);
 
     const rainLight = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(0.052, 0.11, 0.022)),
+      this.trackGeo(new THREE.BoxGeometry(0.072, 0.145, 0.032)),
       this.rainLightMat
     );
-    rainLight.position.set(0, 0.30, +2.06);
+    rainLight.position.set(0, 0.36, +2.19);
     rainLight.name = 'rainLight';
     this.root.add(rainLight);
 
@@ -1673,8 +1675,8 @@ export class CarRig2026 {
     const fwDmgR = telemetry.frontWingDamageR ?? 0;
     const rwDmg = telemetry.rearWingDamage ?? 0;
     const targetFwRot = telemetry.corneringAero ? -0.35 : 0.0;
-    const targetRwRot = telemetry.corneringAero ? -0.44 : 0.0;
-    const aeroLerp = Math.min(1, 10 * stepDt);
+    const targetRwRot = telemetry.drsActive ? 0.42 : telemetry.corneringAero ? -0.44 : 0.0;
+    const aeroLerp = Math.min(1, 12 * stepDt);
     this.activeFrontWingPivot.rotation.x += (targetFwRot - this.activeFrontWingPivot.rotation.x) * aeroLerp;
     this.activeFrontWingPivot.rotation.z = (fwDmgR - fwDmgL) * 0.14;
     this.activeRearWingPivot.rotation.x += (targetRwRot - this.activeRearWingPivot.rotation.x) * aeroLerp;
@@ -1687,15 +1689,19 @@ export class CarRig2026 {
     }
 
     const ersHex =
-      telemetry.ersState === 'DEPLOY'
-        ? 0x22d3ee
-        : telemetry.ersState === 'HARVEST'
-          ? 0x22c55e
-          : telemetry.ersState === 'BRAKE_WET'
-            ? 0xef4444
+      telemetry.braking || telemetry.ersState === 'BRAKE_WET'
+        ? 0xff2626
+        : telemetry.ersState === 'DEPLOY'
+          ? 0x22d3ee
+          : telemetry.ersState === 'HARVEST'
+            ? 0x22c55e
             : 0xf59e0b;
-    this.ersStripMat.color.setHex(telemetry.ersState === 'BALANCED' ? 0x92400e : ersHex);
-    this.rainLightMat.color.setHex(telemetry.ersState === 'BRAKE_WET' ? 0xef4444 : 0x5c1111);
+    this.ersStripMat.color.setHex(
+      !telemetry.braking && telemetry.ersState === 'BALANCED' ? 0x92400e : ersHex
+    );
+    this.rainLightMat.color.setHex(
+      telemetry.braking || telemetry.ersState === 'BRAKE_WET' ? 0xff1e1e : 0x5c1111
+    );
 
     // Steering wheel strictly clamped ±90 deg max either side (180 deg lock-to-lock)!
     const clampedDeg = Math.max(-90, Math.min(90, telemetry.wheelAngleDeg));

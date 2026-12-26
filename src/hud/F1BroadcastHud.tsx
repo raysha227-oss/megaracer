@@ -55,6 +55,14 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const ersPctRef = useRef<HTMLSpanElement | null>(null);
   const ersStateRef = useRef<HTMLSpanElement | null>(null);
   const overtakeBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const drsBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const offTrackBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const pitPodRef = useRef<HTMLDivElement | null>(null);
+  const pitPodPhaseRef = useRef<HTMLSpanElement | null>(null);
+  const pitPodTimerRef = useRef<HTMLSpanElement | null>(null);
+  const pitPodPromptRef = useRef<HTMLSpanElement | null>(null);
+  const pitPodBarRef = useRef<HTMLDivElement | null>(null);
+  const pitPodLimitRef = useRef<HTMLSpanElement | null>(null);
   const rpmSegRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const rearMirrorWrapRef = useRef<HTMLDivElement | null>(null);
   const rearCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -74,7 +82,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
     const unsubFast = bridge.subscribeFast((f: FastHudFrame) => {
       const displaySpeed = unit === 'MPH' ? f.speedKmh * 0.621371 : f.speedKmh;
       if (speedRef.current) speedRef.current.textContent = String(Math.round(displaySpeed));
-      if (gearRef.current) gearRef.current.textContent = f.gear === 0 ? 'N' : String(f.gear);
+      if (gearRef.current) {
+        gearRef.current.textContent = f.inReverse || f.gear < 0 ? 'R' : f.gear === 0 ? 'N' : String(f.gear);
+      }
 
       if (throttleBarRef.current) {
         throttleBarRef.current.style.transform = `scaleX(${clamp01(f.throttle)})`;
@@ -103,6 +113,62 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       }
       if (overtakeBadgeRef.current) {
         overtakeBadgeRef.current.dataset.active = f.overtakeActive ? 'true' : 'false';
+      }
+      if (drsBadgeRef.current) {
+        const state = f.drsActive ? 'open' : f.drsAvailable ? 'avail' : 'off';
+        drsBadgeRef.current.dataset.state = state;
+        drsBadgeRef.current.textContent = state === 'open' ? 'DRS OPEN' : state === 'avail' ? 'DRS [F]' : 'DRS';
+      }
+      if (offTrackBadgeRef.current) {
+        offTrackBadgeRef.current.dataset.active = f.offTrack ? 'true' : 'false';
+      }
+
+      // Live 60Hz F1 25 PIT LANE Broadcast Pod (zero React re-renders!)
+      const ps = f.pitState;
+      const showPitPod = ps === 'FAST_LANE' || ps === 'BOX_TURN_IN' || ps === 'SERVICING' || ps === 'BOX_RELEASE';
+      if (pitPodRef.current) {
+        pitPodRef.current.dataset.active = showPitPod ? 'true' : 'false';
+        if (showPitPod) {
+          const limit = f.pitSpeedLimitKmh ?? 80;
+          const sideKey = f.pitSide === 'left' ? 'A' : 'D';
+          const sideArrow = f.pitSide === 'left' ? '<<<' : '>>>';
+          if (pitPodLimitRef.current) {
+            pitPodLimitRef.current.textContent = f.pitSpeedingPenalty
+              ? `SPEEDING +5s · LIMIT ${limit}`
+              : `LIMITER ${limit} KM/H`;
+          }
+          if (ps === 'FAST_LANE') {
+            const cd = f.pitTurnInCountdownSec ?? 3.0;
+            const inPurple = cd <= 0.35 && cd >= -0.24;
+            pitPodRef.current.dataset.tone = inPurple ? 'purple' : 'cyan';
+            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = inPurple ? 'TURN IN NOW!' : 'PIT BOX TURN-IN';
+            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, cd).toFixed(2)}s`;
+            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = `PRESS [${sideKey}] OR [P] ${sideArrow}`;
+            if (pitPodBarRef.current) {
+              pitPodBarRef.current.style.transform = `scaleX(${clamp01(cd / 2.6)})`;
+            }
+          } else if (ps === 'BOX_TURN_IN') {
+            const q = f.pitTurnInQuality ?? 'OPTIMAL';
+            const b = f.pitTurnInBonusSec ?? 0;
+            pitPodRef.current.dataset.tone = q === 'OPTIMAL' ? 'green' : q === 'MISSED' ? 'red' : 'amber';
+            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = `${q} TURN-IN`;
+            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${b <= 0 ? '' : '+'}${b.toFixed(2)}s`;
+            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'ENTERING TEAM PIT BOX';
+            if (pitPodBarRef.current) pitPodBarRef.current.style.transform = 'scaleX(1)';
+          } else if (ps === 'SERVICING') {
+            pitPodRef.current.dataset.tone = 'green';
+            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'SERVICING TYRES';
+            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, f.pitTimerSec ?? 0).toFixed(1)}s`;
+            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'HOLD POSITION — CREW WORKING';
+            if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01((f.pitTimerSec ?? 0) / 3.0)})`;
+          } else if (ps === 'BOX_RELEASE') {
+            pitPodRef.current.dataset.tone = 'cyan';
+            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'PIT EXIT LAUNCH';
+            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.round(displaySpeed)}`;
+            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'ACCELERATE FULL PAST EXIT LINE';
+            if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01(f.speedKmh / Math.max(40, limit))})`;
+          }
+        }
       }
 
       const lit = Math.round(clamp01(f.rpmNorm) * 15);
@@ -166,9 +232,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       <canvas ref={tagsCanvasRef} className="f1-tags-canvas" aria-hidden="true" />
 
       <div className="f1-hud-root" aria-live="polite">
-        {/* TOP LEFT: Session, Position, Lap & Calm 2 Hz Timing */}
+        {/* TOP LEFT: MR Emblem, Session, Position, Lap & Calm 2 Hz Timing */}
         <div className="f1-hud-top-left">
           <div className="f1-card f1-timing-strip">
+            <span className="mr-brand-pill" title="MR Mega Racer">MR</span>
+            <div className="f1-divider" />
             <div className="f1-stat">
               <span className="f1-label">{snap.sessionMode}</span>
               <span className="f1-value f1-pos">
@@ -262,11 +330,19 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <div className="f1-badges-row">
             {showFlag && <FlagBadge flag={snap.flag} />}
             <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+            <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
+              OFF TRACK
+            </span>
+            {snap.vscDeltaSec !== null && (
+              <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
+                VSC DELTA {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(2)}s
+              </span>
+            )}
             {snap.autopilotActive && (
               <span className="f1-chip chip-autopilot">AUTOPILOT — LAP NOT COUNTED</span>
             )}
             {snap.lapInvalidated && !snap.autopilotActive && (
-              <span className="f1-chip chip-invalid">LAP INVALIDATED</span>
+              <span className="f1-chip chip-invalid">LAP DELETED — TRACK LIMITS</span>
             )}
             {snap.timePenaltySec > 0 && (
               <span className="f1-chip chip-penalty">+{snap.timePenaltySec}s PENALTY</span>
@@ -274,6 +350,21 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             {snap.trackLimitWarnings > 0 && (
               <span className="f1-chip chip-limits">TRACK LIMITS {snap.trackLimitWarnings}/3</span>
             )}
+          </div>
+
+          <div ref={pitPodRef} className="f1-pit-pod" data-active="false" data-tone="cyan" role="status">
+            <div className="f1-pit-pod-header">
+              <span>PIT LANE</span>
+              <span ref={pitPodLimitRef}>LIMITER 80 KM/H</span>
+            </div>
+            <div className="f1-pit-pod-main">
+              <span ref={pitPodPhaseRef} className="f1-pit-pod-phase">PIT BOX TURN-IN</span>
+              <span ref={pitPodTimerRef} className="f1-pit-pod-timer">0.00s</span>
+            </div>
+            <div className="f1-pit-pod-track">
+              <div ref={pitPodBarRef} className="f1-pit-pod-bar" />
+            </div>
+            <span ref={pitPodPromptRef} className="f1-pit-pod-prompt">PRESS [D] OR [P] &gt;&gt;&gt;</span>
           </div>
 
           {pitBanner && <div className={`f1-pit-banner ${pitBanner.tone}`}>{pitBanner.label}</div>}
@@ -308,8 +399,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <button
             type="button"
             className="f1-card f1-perf-chip"
-            onClick={onCycleCamera}
-            title="Click or press C to cycle camera"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onCycleCamera?.();
+            }}
+            title="Click or press C to cycle camera (Follow / T-Cam / Cockpit)"
             style={{ pointerEvents: 'auto', cursor: 'pointer' }}
           >
             {snap.cameraLabel} · {snap.powerMode} · {snap.fpsDisplay} FPS ({snap.frameMsDisplay.toFixed(1)} ms)
@@ -324,7 +418,14 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             <div className={`f1-card f1-radio-card priority-${snap.radioMessage.priority}`}>
               <div className="f1-radio-header">
                 <span className="f1-radio-tag">RACE ENGINEER</span>
-                <button type="button" className="f1-icon-btn" onClick={onToggleMute}>
+                <button
+                  type="button"
+                  className="f1-icon-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleMute?.();
+                  }}
+                >
                   {snap.engineerMuted ? 'SOUND OFF' : 'SOUND ON'}
                 </button>
               </div>
@@ -356,10 +457,18 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <span className="f1-ctrl-label">TC/ABS</span>
               <span className="f1-ctrl-value">{snap.tcAbsLevel}</span>
             </div>
+            <div className="f1-ctrl-item">
+              <span className="f1-key">F</span>
+              <span className="f1-ctrl-label">DRS</span>
+              <span className="f1-ctrl-value">{snap.drsActive ? 'OPEN' : snap.drsAvailable ? 'RDY' : 'OFF'}</span>
+            </div>
             <button
               type="button"
               className={`f1-box-btn ${snap.pitState === 'REQUESTED' ? 'active' : ''}`}
-              onClick={onRequestPit}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRequestPit?.();
+              }}
             >
               <span className="f1-key">P</span>
               {snap.pitState === 'REQUESTED' ? 'BOX REQ' : 'BOX'}
@@ -367,7 +476,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM RIGHT: Speed, Gear, 15-LED RPM, Green Throttle, Red Brake & Live Battery */}
+        {/* BOTTOM RIGHT: Speed, Gear, 15-LED RPM, Green Throttle, Red Brake, DRS & Live Battery */}
         <div className="f1-hud-bottom-right">
           <div className="f1-card f1-telemetry-cluster">
             <div className="f1-rpm-strip" aria-hidden="true">
@@ -421,6 +530,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             <div className="f1-cluster-footer">
               <span ref={ersStateRef} className="f1-ers-state-pill" data-state="BALANCED">
                 BALANCED
+              </span>
+              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off">
+                DRS
               </span>
               <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false">
                 OVERTAKE
@@ -563,26 +675,21 @@ function buildPitBanner(snap: CalmHudSnapshot): { label: string; tone: string } 
   if (snap.pitState === 'REQUESTED') {
     const d = snap.distanceToPitEntryM;
     const dist = d !== null ? ` · ${Math.round(d)}m` : '';
-    const isUrgent = d !== null && d < 200;
+    const isUrgent = d !== null && d < 220;
     const turnLabel =
-      snap.pitSide === 'right' ? 'TURN RIGHT INTO PIT →' : '← TURN LEFT INTO PIT';
+      snap.pitSide === 'right' ? 'KEEP RIGHT FOR PIT ROAD →' : '← KEEP LEFT FOR PIT ROAD';
     return {
       label: isUrgent ? `${turnLabel}${dist}` : `BOX THIS LAP — ${turnLabel}${dist}`,
       tone: isUrgent ? 'tone-urgent' : 'tone-amber',
     };
   }
   if (snap.pitState === 'ENTERING') {
-    return { label: 'ENTERING PIT LANE — BRAKE FOR LIMIT LINE', tone: 'tone-amber' };
+    return {
+      label: `PIT ENTRY ROAD — BRAKE TO ${snap.pitSpeedLimitKmh} KM/H BEFORE WHITE LINE`,
+      tone: 'tone-amber',
+    };
   }
-  if (snap.pitState === 'AUTO_DRIVE_IN') {
-    return { label: `AUTO-LIMITER ${snap.pitSpeedLimitKmh} KM/H — DRIVING TO BOX`, tone: 'tone-blue' };
-  }
-  if (snap.pitState === 'SERVICING') {
-    return { label: `PIT STOP ${Math.max(0, snap.pitTimerSec).toFixed(1)}s`, tone: 'tone-green' };
-  }
-  if (snap.pitState === 'AUTO_DRIVE_OUT') {
-    return { label: `PIT EXIT AUTO-LIMITER ${snap.pitSpeedLimitKmh} KM/H`, tone: 'tone-blue' };
-  }
+  // FAST_LANE, BOX_TURN_IN, SERVICING, BOX_RELEASE render in the 60Hz F1 25 PIT LANE Broadcast Pod!
   return null;
 }
 

@@ -38,6 +38,10 @@ declare global {
         lapInvalidated: boolean;
         slipAngle: number;
         headingOffset: number;
+        worldYaw: number;
+        drsAvailable: boolean;
+        drsActive: boolean;
+        offTrack: boolean;
         tyreWear: number;
         ersCharge: number;
       };
@@ -50,7 +54,7 @@ export interface GameEngineCallbacks {
   onPointerLockChange?: (locked: boolean) => void;
   onSessionFinish: (data: {
     sessionMode: SessionLaunchConfig['sessionMode'];
-    standings: Array<{ pos: number; code: string; name: string; team: string; bestLap: number | null; retired: boolean; isPlayer: boolean }>;
+    standings: Array<{ pos: number; code: string; name: string; team: string; bestLap: number | null; penaltySec?: number; retired: boolean; isPlayer: boolean }>;
     qualifyingGrid?: QualifyingGridSlot[];
     pointsMultiplier: number;
   }) => void;
@@ -105,6 +109,7 @@ export class F1GameEngine {
   private lastRenderMs = 0;
   private lastCalmMs = 0;
   private lastMirrorMs = 0;
+  private lastSkidMs = 0;
   private prevStartLightsKey = '';
   private prevPitState = '';
   private renderCount = 0;
@@ -124,7 +129,7 @@ export class F1GameEngine {
   private readonly playerSample: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
   private readonly projVec = new THREE.Vector3();
   private readonly aiPose: AiCarPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, wheelSpin: 0, steerAngle: 0, ersColorHex: 0xf59e0b, compoundColorHex: 0xef4444, visible: true };
-  private readonly fastFrame: FastHudFrame = { speedKmh: 0, gear: 1, rpmNorm: 0.2, throttle: 0, brake: 0, ersCharge: 90, ersActiveState: 'BALANCED', overtakeActive: false };
+  private readonly fastFrame: FastHudFrame = { speedKmh: 0, gear: 1, inReverse: false, rpmNorm: 0.2, throttle: 0, brake: 0, ersCharge: 90, ersActiveState: 'BALANCED', overtakeActive: false, drsAvailable: false, drsActive: false, offTrack: false };
   private readonly mirrorBlips: RearMirrorBlip[] = Array.from({ length: 8 }, () => ({ relDistM: 0, relLatM: 0, colorHex: '#64748b', closingMs: 0 }));
   private readonly driverTags: ProjectedDriverTag[] = Array.from({ length: 12 }, () => ({ code: '', teamHex: '#94a3b8', x: 0, y: 0, distM: 0 }));
 
@@ -198,8 +203,9 @@ export class F1GameEngine {
       playerDriverId: opts.config.driver.id,
       qualifyingGrid: opts.qualifyingGrid,
       engineer: this.engineer,
-      assistMode: opts.config.assistMode ?? 'EASY',
+      assistMode: opts.config.assistMode ?? 'BALANCED',
     });
+    this.track.configurePlayerPitBox(this.raceCtrl.player.state.teamPitBoxT);
 
     const baseLapEstimate = opts.trackData.lengthKm * 17.5;
     this.engineer.startSession({
@@ -226,16 +232,38 @@ export class F1GameEngine {
     this.aiBatch = new AiCarBatch2026(aiEntries);
     this.scene.add(this.aiBatch.group);
 
-    // 8. Pooled dust/smoke points (<= 64 points)
+    // 8. Pooled soft radial dust/smoke puffs (<= 64 points)
     this.particleGeo = new THREE.BufferGeometry();
     this.particleGeo.setAttribute('position', new THREE.BufferAttribute(this.particlePos, 3));
-    this.particleMat = new THREE.PointsMaterial({ color: 0xd6d3c8, size: 1.4, sizeAttenuation: true, transparent: true, opacity: 0.72, depthWrite: false });
+    const dustCanvas = document.createElement('canvas');
+    dustCanvas.width = 32;
+    dustCanvas.height = 32;
+    const dustCtx = dustCanvas.getContext('2d');
+    if (dustCtx) {
+      const g = dustCtx.createRadialGradient(16, 16, 1, 16, 16, 15);
+      g.addColorStop(0, 'rgba(232, 224, 206, 0.92)');
+      g.addColorStop(0.55, 'rgba(214, 206, 188, 0.45)');
+      g.addColorStop(1, 'rgba(214, 206, 188, 0.0)');
+      dustCtx.fillStyle = g;
+      dustCtx.fillRect(0, 0, 32, 32);
+    }
+    const dustTex = new THREE.CanvasTexture(dustCanvas);
+    this.particleMat = new THREE.PointsMaterial({
+      color: 0xd6d3c8,
+      map: dustTex,
+      size: 1.5,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.78,
+      alphaTest: 0.02,
+      depthWrite: false,
+    });
     this.particles = new THREE.Points(this.particleGeo, this.particleMat);
     this.particles.frustumCulled = false;
     this.scene.add(this.particles);
 
-    // 9. Cameras & Input
-    this.camCtrl = new F1CameraController('TCAM');
+    // 9. Cameras & Input (Default: GoRaceF1-inspired Follow Cam; NO top-down/map cam!)
+    this.camCtrl = new F1CameraController('FOLLOW');
     this.inputCtrl = new F1InputController(
       this.container,
       {
@@ -256,6 +284,7 @@ export class F1GameEngine {
       },
       { mouseSteeringEnabled: opts.config.mouseSteering }
     );
+    this.inputCtrl.setTcAbsLevel(this.raceCtrl.player.state.tcAbsLevel);
 
     if (this.debugCamMode) {
       this.placeCarRigFromState();
@@ -304,6 +333,10 @@ export class F1GameEngine {
 
   public setAssistMode(mode: 'EASY' | 'BALANCED' | 'SIM'): void {
     this.raceCtrl.assistMode = mode;
+    const tc = mode === 'SIM' ? 'OFF' : mode === 'EASY' ? 'HIGH' : 'LOW';
+    this.inputCtrl.setTcAbsLevel(tc);
+    this.raceCtrl.player.state.tcAbsLevel = tc;
+    this.publishCalmSnapshot(performance.now());
   }
 
   private applyPowerMode(mode: PowerMode): void {
@@ -441,9 +474,35 @@ export class F1GameEngine {
         rearWingDamage: pState.rearWingDamage,
         sidepodDamageL: pState.sidepodDamageL,
         sidepodDamageR: pState.sidepodDamageR,
+        braking: driverInput.brake > 0.08,
+        drsActive: pState.drsActive,
       },
       dt
     );
+
+    // Stamp lightweight rear tyre skidmarks when sliding past peak slip or locking brakes on asphalt/kerbs
+    if (
+      (pState.surface === 'asphalt' || pState.surface === 'kerb') &&
+      pState.speedMs > 8 &&
+      nowMs - this.lastSkidMs >= 32 &&
+      (pState.rearSlipRatio > 1.02 ||
+        pState.frontSlipRatio > 1.08 ||
+        (driverInput.brake > 0.85 && pState.tcAbsLevel !== 'HIGH'))
+    ) {
+      this.lastSkidMs = nowMs;
+      const sinY = Math.sin(pState.worldYaw);
+      const cosY = Math.cos(pState.worldYaw);
+      const rearDist = 1.55;
+      const halfTrack = 0.78;
+      const rearCenterX = pState.worldX + sinY * rearDist;
+      const rearCenterZ = pState.worldZ + cosY * rearDist;
+      const rightX = cosY;
+      const rightZ = -sinY;
+      const wy = this.playerRig.root.position.y;
+      const segLen = Math.min(2.2, Math.max(0.65, pState.speedMs * 0.045));
+      this.track.addSkidmarkQuad(rearCenterX - rightX * halfTrack, wy, rearCenterZ - rightZ * halfTrack, pState.worldYaw, 0.19, segLen);
+      this.track.addSkidmarkQuad(rearCenterX + rightX * halfTrack, wy, rearCenterZ + rightZ * halfTrack, pState.worldYaw, 0.19, segLen);
+    }
 
     this.track.sampleAt(pState.t, this.playerSample);
     let aiIdx = 0;
@@ -455,14 +514,14 @@ export class F1GameEngine {
       const r = this.raceCtrl.racers[i];
       if (r.isPlayer) continue;
       this.track.sampleAt(r.state.t, this.tmpSample);
-      const wx = this.tmpSample.px + this.tmpSample.rx * r.state.lateralOffset;
-      const wz = this.tmpSample.pz + this.tmpSample.rz * r.state.lateralOffset;
+      const wx = r.state.worldInitialized ? r.state.worldX : this.tmpSample.px + this.tmpSample.rx * r.state.lateralOffset;
+      const wz = r.state.worldInitialized ? r.state.worldZ : this.tmpSample.pz + this.tmpSample.rz * r.state.lateralOffset;
       const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * r.state.lateralOffset;
 
       this.aiPose.x = wx;
       this.aiPose.y = wy;
       this.aiPose.z = wz;
-      this.aiPose.yaw = this.tmpSample.yaw - r.state.headingOffset - r.state.slipAngle * 0.6;
+      this.aiPose.yaw = r.state.worldInitialized ? r.state.worldYaw : this.tmpSample.yaw - r.state.headingOffset;
       this.aiPose.pitch = this.tmpSample.pitch;
       this.aiPose.roll = -this.tmpSample.bankRad;
       this.aiPose.wheelSpin = r.wheelSpin;
@@ -509,6 +568,8 @@ export class F1GameEngine {
       this.aiBatch.updateSafetyCar(false, 0, -50, 0, 0, nowMs);
     }
 
+    this.track.updateMarshalPanels(this.raceCtrl.flag, nowMs);
+    this.track.updatePitTurnInBox(pState.pitState, pState.pitTurnInCountdownSec, pState.pitTurnInQuality, nowMs);
     this.stepParticles(dt);
 
     const inTunnel = this.track.isInTunnel(pState.t);
@@ -523,6 +584,10 @@ export class F1GameEngine {
       lookBack: this.inputCtrl.isLookBackHeld(),
       dt,
       nowMs,
+      worldVx: pState.worldVx,
+      worldVz: pState.worldVz,
+      slipAngle: pState.slipAngle,
+      longitudinalG: pState.longitudinalG,
     });
 
     // Separate timing: renderer.render() vs full rAF callback!
@@ -572,6 +637,7 @@ export class F1GameEngine {
 
     this.fastFrame.speedKmh = pState.speedMs * 3.6;
     this.fastFrame.gear = pState.gear;
+    this.fastFrame.inReverse = pState.inReverse;
     this.fastFrame.rpmNorm = pState.rpmNorm;
     this.fastFrame.throttle = driverInput.throttle;
     this.fastFrame.brake = driverInput.brake;
@@ -579,6 +645,17 @@ export class F1GameEngine {
     this.fastFrame.ersActiveState =
       pState.ersMode === 'DEPLOY' ? 'DEPLOYING' : pState.ersMode === 'HARVEST' ? 'CHARGING' : 'BALANCED';
     this.fastFrame.overtakeActive = pState.overtakeActive;
+    this.fastFrame.drsAvailable = pState.drsAvailable;
+    this.fastFrame.drsActive = pState.drsActive;
+    this.fastFrame.offTrack = pState.offTrack;
+    this.fastFrame.pitState = pState.pitState;
+    this.fastFrame.pitSide = pit.side;
+    this.fastFrame.pitSpeedLimitKmh = pit.speedLimitKmh;
+    this.fastFrame.pitTurnInCountdownSec = pState.pitTurnInCountdownSec;
+    this.fastFrame.pitTurnInQuality = pState.pitTurnInQuality;
+    this.fastFrame.pitTurnInBonusSec = pState.pitTurnInBonusSec;
+    this.fastFrame.pitTimerSec = pState.pitTimerSec;
+    this.fastFrame.pitSpeedingPenalty = pState.pitSpeedingPenalty;
     this.bridge.publishFast(this.fastFrame);
 
     if (nowMs - this.lastMirrorMs >= 80) {
@@ -607,6 +684,7 @@ export class F1GameEngine {
         name: r.driverName,
         team: r.teamShortName,
         bestLap: r.state.bestLapSec,
+        penaltySec: r.state.timePenaltySec,
         retired: r.state.retired,
         isPlayer: r.isPlayer,
       }));
@@ -641,17 +719,12 @@ export class F1GameEngine {
   private placeCarRigFromState(): void {
     const p = this.raceCtrl.player.state;
     this.track.sampleAt(p.t, this.tmpSample);
-    this.playerRig.root.position.set(
-      this.tmpSample.px + this.tmpSample.rx * p.lateralOffset,
-      this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset,
-      this.tmpSample.pz + this.tmpSample.rz * p.lateralOffset
-    );
-    this.playerRig.root.rotation.set(
-      this.tmpSample.pitch,
-      this.tmpSample.yaw - p.headingOffset - p.slipAngle * 0.65,
-      -this.tmpSample.bankRad,
-      'YXZ'
-    );
+    const wx = p.worldInitialized ? p.worldX : this.tmpSample.px + this.tmpSample.rx * p.lateralOffset;
+    const wz = p.worldInitialized ? p.worldZ : this.tmpSample.pz + this.tmpSample.rz * p.lateralOffset;
+    const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset;
+    const yaw = p.worldInitialized ? p.worldYaw : this.tmpSample.yaw - p.headingOffset;
+    this.playerRig.root.position.set(wx, wy, wz);
+    this.playerRig.root.rotation.set(this.tmpSample.pitch, yaw, -this.tmpSample.bankRad, 'YXZ');
   }
 
   private stepParticles(dt: number): void {
@@ -761,12 +834,19 @@ export class F1GameEngine {
       weather: this.raceCtrl.weather,
       autopilotActive: this.inputCtrl.isAutopilotActive(),
       lapInvalidated: p.lapInvalidated || this.inputCtrl.isLapInvalidatedByAutopilot(),
+      offTrack: p.offTrack,
+      drsAvailable: p.drsAvailable,
+      drsActive: p.drsActive,
       timePenaltySec: p.timePenaltySec,
       trackLimitWarnings: p.trackLimitWarnings,
       pitState: p.pitState,
       pitSide: pit.side,
       pitSpeedLimitKmh: pit.speedLimitKmh,
       pitTimerSec: p.pitTimerSec,
+      pitTurnInCountdownSec: p.pitTurnInCountdownSec,
+      pitTurnInQuality: p.pitTurnInQuality,
+      pitTurnInBonusSec: p.pitTurnInBonusSec,
+      pitSpeedingPenalty: p.pitSpeedingPenalty,
       distanceToPitEntryM: distToPit,
       missedPitEntry: missedPit,
       nextTyre: p.nextCompound,
@@ -797,7 +877,7 @@ export class F1GameEngine {
       engineerMuted: this.engineer.muted,
       cameraLabel: this.camCtrl.mode === 'TCAM_OFFSET' ? 'T-CAM OFFSET' : this.camCtrl.mode,
       haloMode: this.playerRig.haloMode,
-      vscDeltaSec: this.raceCtrl.flag === 'VSC' ? 0.42 : null,
+      vscDeltaSec: this.raceCtrl.vscDeltaSec,
       retiredCount,
       activePitCars,
       fpsDisplay: this.fpsDisplay,
@@ -839,6 +919,10 @@ export class F1GameEngine {
         lapInvalidated: p.lapInvalidated,
         slipAngle: Number(p.slipAngle.toFixed(4)),
         headingOffset: Number(p.headingOffset.toFixed(4)),
+        worldYaw: Number(p.worldYaw.toFixed(5)),
+        drsAvailable: p.drsAvailable,
+        drsActive: p.drsActive,
+        offTrack: p.offTrack,
         tyreWear: Number(p.tyreWear.toFixed(3)),
         ersCharge: Number(p.ersCharge.toFixed(1)),
       },
@@ -855,6 +939,7 @@ export class F1GameEngine {
     this.aiBatch.dispose();
     this.track.dispose();
     this.particleGeo.dispose();
+    this.particleMat.map?.dispose();
     this.particleMat.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
