@@ -54,6 +54,11 @@ export interface TrackData2026 {
     exitLineT: number;
     speedLimitKmh: number;
     optimalTurnInSpeedKmh?: number;
+    exitMergeM?: number;
+    exitStyle?: 'standard' | 'monaco_ste_devote' | 'yas_marina_tunnel' | 'long_sweep' | 'tight_street';
+    blendLineColor?: 'white' | 'yellow_white';
+    tunnelLengthM?: number;
+    exitRejoinSide?: 'left' | 'right';
   };
   segments: TrackSegmentSpec[];
   landmarks: string[];
@@ -570,6 +575,10 @@ export class TrackRuntime2026 {
     return outProj;
   }
 
+  private getExitMergeM(): number {
+    return this.data.pitLane.exitMergeM ?? 165;
+  }
+
   /** Matches the rendered barrier distance from centerline 1:1 on either left (-1) or right (+1) side. */
   public getBarrierHalfWidthAt(t: number, side: -1 | 1): number {
     const wt = wrapT(t);
@@ -577,7 +586,24 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 125 / this.lengthMeters);
+    const exitMergeM = this.getExitMergeM();
+    const exitMergeT = wrapT(pit.exitLineT + exitMergeM / this.lengthMeters);
+    const seg = this.getSegmentAt(wt);
+    const spec = parseSideDescriptor(side < 0 ? seg.left : seg.right);
+    const tightOff = this.data.id === 'monaco' ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
+    const normalOff = spec.verge === 'none' ? halfW + tightOff : halfW + 7.2;
+
+    if (pit.exitStyle === 'yas_marina_tunnel' && isInRangeT(wt, pit.exitLineT, exitMergeT)) {
+      const tunnelEndT = wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / this.lengthMeters);
+      const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+      if (side === rejoinDir && isInRangeT(wt, tunnelEndT, exitMergeT)) {
+        const u = Math.max(0, Math.min(1, forwardDeltaT(tunnelEndT, wt) / Math.max(1e-4, forwardDeltaT(tunnelEndT, exitMergeT))));
+        const taper = u < 0.55 ? 0 : (u - 0.55) / 0.45;
+        return Math.max(normalOff, halfW + 6.8 * (1 - taper) + tightOff * taper);
+      }
+      return normalOff;
+    }
+
     if (side === pitDir && isInRangeT(wt, entryStartT, exitMergeT)) {
       if (isInRangeT(wt, pit.entryLineT, pit.exitLineT)) {
         return halfW + 12.2; // Full Two-Lane FIA Pit Complex (Fast Lane + Working Apron)
@@ -585,12 +611,12 @@ export class TrackRuntime2026 {
       if (isInRangeT(wt, entryStartT, pit.entryLineT)) {
         return halfW + 10.5; // Wide Pit Entry deceleration spur (never clips outer wall when swinging in)
       }
-      return halfW + 7.2; // Smooth 165m Pit Exit merge road
+      // Smoothly tapered outer pit-exit barrier so exiting cars NEVER slam into an inward step!
+      const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));
+      const exitOuter = u < 0.25 ? 12.2 - (u / 0.25) * 4.8 : u < 0.65 ? 7.4 : 7.4 * (1 - (u - 0.65) / 0.35) + Math.max(tightOff, 2.2) * ((u - 0.65) / 0.35);
+      return Math.max(normalOff, halfW + exitOuter);
     }
-    const seg = this.getSegmentAt(wt);
-    const spec = parseSideDescriptor(side < 0 ? seg.left : seg.right);
-    const tightOff = this.data.id === 'monaco' ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
-    return spec.verge === 'none' ? halfW + tightOff : halfW + 7.2;
+    return normalOff;
   }
 
   public getSegmentAt(t: number): TrackSegmentSpec {
@@ -610,20 +636,29 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 125 / this.lengthMeters);
-    const exitGravelEndT = wrapT(pit.exitLineT + 205 / this.lengthMeters);
+    const exitMergeM = this.getExitMergeM();
+    const exitMergeT = wrapT(pit.exitLineT + exitMergeM / this.lengthMeters);
+    const exitGravelEndT = wrapT(pit.exitLineT + (exitMergeM + 80) / this.lengthMeters);
     if (isInRangeT(wt, entryStartT, exitMergeT)) {
       const signedLat = lateralOffset * pitDir;
-      if (isInRangeT(wt, pit.exitLineT, exitMergeT)) {
+      if (pit.exitStyle === 'yas_marina_tunnel' && isInRangeT(wt, pit.exitLineT, exitMergeT)) {
+        const tunnelEndT = wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / this.lengthMeters);
+        const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+        if (isInRangeT(wt, tunnelEndT, exitMergeT)) {
+          const u = Math.max(0, Math.min(1, forwardDeltaT(tunnelEndT, wt) / Math.max(1e-4, forwardDeltaT(tunnelEndT, exitMergeT))));
+          const exitAsphaltOuter = u < 0.55 ? 5.6 : 5.6 * (1 - (u - 0.55) / 0.45) + 0.55;
+          if (lateralOffset * rejoinDir >= halfW - 0.25 && lateralOffset * rejoinDir <= halfW + exitAsphaltOuter) return 'asphalt';
+        }
+      } else if (isInRangeT(wt, pit.exitLineT, exitMergeT)) {
         const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));
-        const exitAsphaltOuter = u < 0.45 ? 5.8 : 5.8 * (1 - (u - 0.45) / 0.55) + 0.55;
+        const exitAsphaltOuter = u < 0.55 ? 5.8 : 5.8 * (1 - (u - 0.55) / 0.45) + 0.55;
         if (signedLat >= halfW - 0.25 && signedLat <= halfW + exitAsphaltOuter) return 'asphalt';
         if (signedLat > halfW + exitAsphaltOuter) return 'gravel';
       } else if (signedLat >= halfW - 0.25 && signedLat <= halfW + 11.8) {
         return 'asphalt';
       }
     }
-    if (isInRangeT(wt, pit.exitLineT, exitGravelEndT) && lateralOffset * pitDir > halfW + 0.55) {
+    if (pit.exitStyle !== 'yas_marina_tunnel' && isInRangeT(wt, pit.exitLineT, exitGravelEndT) && lateralOffset * pitDir > halfW + 0.55) {
       return 'gravel';
     }
 
@@ -1291,11 +1326,16 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const entryStartT = wrapT(pit.entryT - 0.014);
-    const exitMergeT = wrapT(pit.exitLineT + 125 / this.lengthMeters);
-    const totalSpanT = forwardDeltaT(entryStartT, exitMergeT);
-    const entryLineFrac = clampFrac(forwardDeltaT(entryStartT, pit.entryLineT) / Math.max(0.01, totalSpanT), 0.08, 0.34);
-    const exitLineFrac = clampFrac(forwardDeltaT(entryStartT, pit.exitLineT) / Math.max(0.01, totalSpanT), 0.56, 0.88);
-    const steps = 96;
+    const exitMergeM = this.getExitMergeM();
+    const isYasTunnel = pit.exitStyle === 'yas_marina_tunnel';
+    const exitMergeT = wrapT(pit.exitLineT + exitMergeM / this.lengthMeters);
+    const complexEndT = isYasTunnel ? pit.exitLineT : exitMergeT;
+    const totalSpanT = forwardDeltaT(entryStartT, complexEndT);
+    const entryLineFrac = Math.max(0.05, Math.min(0.45, forwardDeltaT(entryStartT, pit.entryLineT) / Math.max(0.01, totalSpanT)));
+    const exitLineFrac = isYasTunnel ? 1.0 : Math.max(entryLineFrac + 0.1, Math.min(0.92, forwardDeltaT(entryStartT, pit.exitLineT) / Math.max(0.01, totalSpanT)));
+    const wallEndFrac = exitLineFrac - (0.0008 / Math.max(0.01, totalSpanT));
+    const isMonacoYellow = pit.blendLineColor === 'yellow_white';
+    const steps = 144;
     const smoothstep = (x: number) => {
       const c = Math.max(0, Math.min(1, x));
       return c * c * (3 - 2 * c);
@@ -1321,7 +1361,7 @@ export class TrackRuntime2026 {
       const halfW = this.getHalfWidthAt(t);
       const bankSin = Math.sin(s.bankRad);
 
-      // Compute authentic inner & outer asphalt edges across Entry Spur -> Two-Lane Complex -> 165m Exit Merge Road
+      // Compute authentic inner & outer asphalt edges across Entry Spur -> Two-Lane Complex -> Dedicated Exit Merge Road
       let innerExtra: number;
       let outerExtra: number;
       if (frac < entryLineFrac) {
@@ -1334,11 +1374,11 @@ export class TrackRuntime2026 {
       } else {
         const exitU = (frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac);
         const u = smoothstep(exitU);
-        // 165m Pit Exit acceleration lane: holds 5.8m lane for first 45%, then sweeps cleanly onto main circuit edge!
-        const taperU = exitU < 0.45 ? 0 : smoothstep((exitU - 0.45) / 0.55);
+        // Dedicated acceleration lane: holds 5.6m lane for first 55%, then sweeps cleanly onto main circuit edge!
+        const taperU = exitU < 0.55 ? 0 : smoothstep((exitU - 0.55) / 0.45);
         const apronFade = smoothstep(Math.min(1, exitU / 0.22));
         innerExtra = 1.85 * (1 - u) - 0.25 * u;
-        outerExtra = (11.45 - 5.65 * apronFade) * (1 - taperU) + 0.55 * taperU;
+        outerExtra = (11.45 - 5.85 * apronFade) * (1 - taperU) + 0.55 * taperU;
       }
 
       const edgeA = pitDir * (halfW + innerExtra);
@@ -1356,11 +1396,11 @@ export class TrackRuntime2026 {
         pIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
       }
 
-      // Crisp white FIA pit entry / exit blend line along inner pit edge
+      // Crisp white (or Monaco yellow+white!) FIA pit entry / exit blend line along inner pit edge
       const ln = pitDir * (halfW + Math.max(0.15, innerExtra + 0.22));
       blendPos.push(
-        s.px + s.rx * (ln - 0.14), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln - 0.14),
-        s.px + s.rx * (ln + 0.14), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln + 0.14)
+        s.px + s.rx * (ln - 0.16), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln - 0.16),
+        s.px + s.rx * (ln + 0.16), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln + 0.16)
       );
       if (i < steps) {
         blendIdx.push(blBase, blBase + 1, blBase + 2, blBase + 1, blBase + 3, blBase + 2);
@@ -1384,8 +1424,8 @@ export class TrackRuntime2026 {
         stBase += 2;
       }
 
-      // Solid 0.56m thick x 1.22m tall 3D concrete FIA dividing pit wall (matches physics wall 1:1!)
-      if (frac >= entryLineFrac + 0.008 && frac <= exitLineFrac + 0.002) {
+      // Solid 0.56m thick x 1.22m tall 3D concrete FIA dividing pit wall (matches physics wallTEnd 1:1!)
+      if (frac >= entryLineFrac + 0.006 && frac <= wallEndFrac) {
         const wallInOff = pitDir * (halfW + 1.57);
         const wallOutOff = pitDir * (halfW + 2.13);
         const yIn = s.py + bankSin * wallInOff;
@@ -1418,7 +1458,7 @@ export class TrackRuntime2026 {
     blendGeo.setIndex(blendIdx);
     const blendLine = new THREE.Mesh(
       blendGeo,
-      this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }))
+      this.trackMat(new THREE.MeshBasicMaterial({ color: isMonacoYellow ? 0xfacc15 : 0xf8fafc, side: THREE.DoubleSide }))
     );
     this.freezeStatic(blendLine);
     this.group.add(blendLine);
@@ -1459,6 +1499,10 @@ export class TrackRuntime2026 {
       );
       this.freezeStatic(wallMesh);
       this.group.add(wallMesh);
+    }
+
+    if (isYasTunnel) {
+      this.buildYasMarinaTunnel(s, pitAsphaltTex);
     }
 
     // Transverse white FIA Pit Speed Limit Entry Line & Pit Exit Line across the Fast Lane
@@ -1821,6 +1865,189 @@ export class TrackRuntime2026 {
     this.group.add(mesh);
   }
 
+  /** Iconic Yas Marina (Abu Dhabi) underground pit-exit tunnel beneath Turn 1 with red-and-white kerbs & left-side merge road. */
+  private buildYasMarinaTunnel(s: FrenetSample, asphaltTex: THREE.Texture): void {
+    const pit = this.data.pitLane;
+    const pitDir = pit.side === 'right' ? 1 : -1;
+    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+    const tunnelLenM = pit.tunnelLengthM ?? 185;
+    const exitMergeM = this.getExitMergeM();
+    const tunnelEndT = wrapT(pit.exitLineT + tunnelLenM / this.lengthMeters);
+    const mergeEndT = wrapT(pit.exitLineT + exitMergeM / this.lengthMeters);
+    const smoothstep = (x: number) => {
+      const c = Math.max(0, Math.min(1, x));
+      return c * c * (3 - 2 * c);
+    };
+
+    const steps = 64;
+    const deckPos: number[] = [];
+    const deckUv: number[] = [];
+    const deckIdx: number[] = [];
+    const kerbLPos: number[] = [];
+    const kerbRPos: number[] = [];
+    const kerbIdx: number[] = [];
+    const wallLPos: number[] = [];
+    const wallRPos: number[] = [];
+    const wallIdx: number[] = [];
+    const roofPos: number[] = [];
+    const roofIdx: number[] = [];
+    const ledMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+
+    let roofBase = 0;
+    const halfDeck = 2.75;
+    const wallH = 3.2;
+
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const t = wrapT(pit.exitLineT + (u * tunnelLenM) / this.lengthMeters);
+      this.sampleAt(t, s);
+      const hw = this.getHalfWidthAt(t);
+      const startLat = pitDir * (hw + 4.15);
+      const endLat = rejoinDir * (hw + 4.15);
+      const centerLat = startLat + (endLat - startLat) * smoothstep(u);
+      const yDip = -4.2 * Math.pow(Math.sin(Math.PI * u), 1.35);
+      const y = s.py + yDip;
+
+      const lOff = centerLat - halfDeck;
+      const rOff = centerLat + halfDeck;
+      const lx = s.px + s.rx * lOff;
+      const lz = s.pz + s.rz * lOff;
+      const rx = s.px + s.rx * rOff;
+      const rz = s.pz + s.rz * rOff;
+
+      deckPos.push(lx, y + 0.02, lz, rx, y + 0.02, rz);
+      deckUv.push(0, u * 12, 1, u * 12);
+      if (i < steps) {
+        const b = i * 2;
+        deckIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+
+      // Signature red-and-white tunnel kerbs on both sides
+      kerbLPos.push(lx, y + 0.05, lz, s.px + s.rx * (lOff + 0.55), y + 0.05, s.pz + s.rz * (lOff + 0.55));
+      kerbRPos.push(s.px + s.rx * (rOff - 0.55), y + 0.05, s.pz + s.rz * (rOff - 0.55), rx, y + 0.05, rz);
+      if (i < steps) {
+        const b = i * 2;
+        kerbIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+
+      // Left & right concrete tunnel retaining walls
+      wallLPos.push(lx, y, lz, lx, y + wallH, lz);
+      wallRPos.push(rx, y, rz, rx, y + wallH, rz);
+      if (i < steps) {
+        const b = i * 2;
+        wallIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+
+      // Concrete roof slab covering the underground span beneath Turn 1
+      if (u >= 0.16 && u <= 0.84) {
+        roofPos.push(lx, y + wallH, lz, rx, y + wallH, rz);
+        if (roofBase >= 2) {
+          const b = roofBase - 2;
+          roofIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+        roofBase += 2;
+        if (i % 6 === 0) {
+          const strip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 0.08, 0.25)), ledMat);
+          strip.position.set(s.px + s.rx * centerLat, y + wallH - 0.06, s.pz + s.rz * centerLat);
+          strip.rotation.y = s.yaw;
+          this.freezeStatic(strip);
+          this.group.add(strip);
+        }
+      }
+    }
+
+    const deckGeo = this.trackGeo(new THREE.BufferGeometry());
+    deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
+    deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUv, 2));
+    deckGeo.setIndex(deckIdx);
+    deckGeo.computeVertexNormals();
+    const deckMesh = new THREE.Mesh(deckGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: asphaltTex, side: THREE.DoubleSide })));
+    this.freezeStatic(deckMesh);
+    this.group.add(deckMesh);
+
+    const kerbTex = this.trackTex(createKerbTexture('#dc2626', '#f8fafc', this.maxAniso));
+    const kerbMat = this.trackMat(new THREE.MeshLambertMaterial({ map: kerbTex, side: THREE.DoubleSide }));
+    for (const kp of [kerbLPos, kerbRPos]) {
+      const kGeo = this.trackGeo(new THREE.BufferGeometry());
+      kGeo.setAttribute('position', new THREE.Float32BufferAttribute(kp, 3));
+      const uv: number[] = [];
+      for (let i = 0; i <= steps; i++) uv.push(0, i * 0.5, 1, i * 0.5);
+      kGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      kGeo.setIndex(kerbIdx);
+      kGeo.computeVertexNormals();
+      const km = new THREE.Mesh(kGeo, kerbMat);
+      this.freezeStatic(km);
+      this.group.add(km);
+    }
+
+    const wallMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xd6d3d1, side: THREE.DoubleSide }));
+    for (const wp of [wallLPos, wallRPos]) {
+      const wGeo = this.trackGeo(new THREE.BufferGeometry());
+      wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+      wGeo.setIndex(wallIdx);
+      wGeo.computeVertexNormals();
+      const wm = new THREE.Mesh(wGeo, wallMat);
+      this.freezeStatic(wm);
+      this.group.add(wm);
+    }
+
+    if (roofIdx.length > 0) {
+      const rGeo = this.trackGeo(new THREE.BufferGeometry());
+      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3));
+      rGeo.setIndex(roofIdx);
+      rGeo.computeVertexNormals();
+      const rm = new THREE.Mesh(rGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155, side: THREE.DoubleSide })));
+      this.freezeStatic(rm);
+      this.group.add(rm);
+    }
+
+    // Open-air left-side post-tunnel acceleration merge road (tunnelEndT -> mergeEndT) with solid white blend line
+    const mSteps = 32;
+    const mPos: number[] = [];
+    const mUv: number[] = [];
+    const mIdx: number[] = [];
+    const blPos: number[] = [];
+    const blIdx: number[] = [];
+    const mergeSpanT = forwardDeltaT(tunnelEndT, mergeEndT);
+    for (let i = 0; i <= mSteps; i++) {
+      const u = i / mSteps;
+      const t = wrapT(tunnelEndT + u * mergeSpanT);
+      this.sampleAt(t, s);
+      const hw = this.getHalfWidthAt(t);
+      const taperU = u < 0.55 ? 0 : smoothstep((u - 0.55) / 0.45);
+      const innerExtra = 0.05 * (1 - smoothstep(u)) - 0.25 * smoothstep(u);
+      const outerExtra = 5.6 * (1 - taperU) + 0.55 * taperU;
+      const eA = rejoinDir * (hw + innerExtra);
+      const eB = rejoinDir * (hw + outerExtra);
+      const inner = Math.min(eA, eB);
+      const outer = Math.max(eA, eB);
+      mPos.push(s.px + s.rx * inner, s.py + 0.018, s.pz + s.rz * inner, s.px + s.rx * outer, s.py + 0.018, s.pz + s.rz * outer);
+      mUv.push(0, u * 8, 1, u * 8);
+      const ln = rejoinDir * (hw + Math.max(0.15, innerExtra + 0.22));
+      blPos.push(s.px + s.rx * (ln - 0.16), s.py + 0.036, s.pz + s.rz * (ln - 0.16), s.px + s.rx * (ln + 0.16), s.py + 0.036, s.pz + s.rz * (ln + 0.16));
+      if (i < mSteps) {
+        const b = i * 2;
+        mIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        blIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+    const mGeo = this.trackGeo(new THREE.BufferGeometry());
+    mGeo.setAttribute('position', new THREE.Float32BufferAttribute(mPos, 3));
+    mGeo.setAttribute('uv', new THREE.Float32BufferAttribute(mUv, 2));
+    mGeo.setIndex(mIdx);
+    mGeo.computeVertexNormals();
+    const mMesh = new THREE.Mesh(mGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: asphaltTex })));
+    this.freezeStatic(mMesh);
+    this.group.add(mMesh);
+
+    const blGeo = this.trackGeo(new THREE.BufferGeometry());
+    blGeo.setAttribute('position', new THREE.Float32BufferAttribute(blPos, 3));
+    blGeo.setIndex(blIdx);
+    const blMesh = new THREE.Mesh(blGeo, this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide })));
+    this.freezeStatic(blMesh);
+    this.group.add(blMesh);
+  }
+
   private buildInstancedWorld(_halfW: number, s: FrenetSample, adaptiveT: number[]): void {
     const barrierData: Array<{ x: number; y: number; z: number; yaw: number; len: number; hex: number }> = [];
     const boardData: Array<{ x: number; y: number; z: number; yaw: number; hex: number }> = [];
@@ -1831,23 +2058,13 @@ export class TrackRuntime2026 {
     const samples = 140;
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
-
     const isMonaco = this.data.id === 'monaco';
-    const tightOff = isMonaco ? 1.05 : this.isStreetCircuit ? 1.45 : 2.2;
-
     const pitEntryStart = wrapT(pit.entryT - 0.014);
-    const pitExitMerge = wrapT(pit.exitLineT + 125 / this.lengthMeters);
+    const pitExitMerge = wrapT(pit.exitLineT + this.getExitMergeM() / this.lengthMeters);
 
-    // Helper: smooth continuous barrier offset that curves gracefully around 1:1 dynamic track width & two-lane pit complex
+    // Helper: smooth continuous barrier offset matched 1:1 to physics getBarrierHalfWidthAt!
     const computeBarrierOffset = (t: number, dir: number): number => {
-      const halfW = this.getHalfWidthAt(t);
-      const seg = this.getSegmentAt(t);
-      const spec = parseSideDescriptor(dir < 0 ? seg.left : seg.right);
-      let baseOff = spec.verge === 'none' ? halfW + tightOff : halfW + 7.2;
-      if (dir === pitDir && isInRangeT(t, pitEntryStart, pitExitMerge)) {
-        baseOff = halfW + 12.2;
-      }
-      return baseOff;
+      return this.getBarrierHalfWidthAt(t, dir < 0 ? -1 : 1);
     };
 
     // Build smooth adaptive-resolution continuous CURVED banked barrier ribbons + catchfence!

@@ -1,6 +1,6 @@
 import {
   COMPOUND_GRIP,
-  COMPOUND_WEAR_RATE,
+  COMPOUND_FULL_GP_WEAR,
   SURFACE_PRESETS,
   type CarState,
   type DriverInput,
@@ -35,6 +35,11 @@ export interface TrackPhysicsContext {
     exitLineT: number;
     speedLimitKmh: number;
     optimalTurnInSpeedKmh?: number;
+    exitMergeM?: number;
+    exitStyle?: string;
+    blendLineColor?: string;
+    tunnelLengthM?: number;
+    exitRejoinSide?: 'left' | 'right';
   };
   weather: 'DRY' | 'DAMP' | 'WET';
   weatherGripMult: number; // 1.0 dry, 0.78 damp, 0.62 wet
@@ -49,6 +54,7 @@ export interface TrackPhysicsContext {
   drsZoneActive?: boolean;
   overtakeEligible?: boolean;
   isRaceSession?: boolean;
+  fullGpDistM?: number;
 }
 
 const SAFETY_MAX_SPEED_MS = 108.0; // Safety upper bound only; Vmax is power/drag limited!
@@ -64,7 +70,11 @@ export const PIT_WALL_OFFSET_EXTRA = 1.85;
 export const PIT_WALL_HALF_THICKNESS = 0.28;
 export const PIT_FAST_LANE_EXTRA = 4.15;
 export const PIT_BOX_LANE_EXTRA = 8.95;
-export const PIT_EXIT_MERGE_METERS = 125;
+export const PIT_EXIT_MERGE_METERS = 165;
+
+export function getPitExitMergeMeters(pit: TrackPhysicsContext['pitLane']): number {
+  return pit.exitMergeM ?? PIT_EXIT_MERGE_METERS;
+}
 
 const OPTIMAL_TYRE_TEMP: Record<CarState['compound'], number> = {
   SOFT: 96,
@@ -217,8 +227,18 @@ export function isOnPitRoadSurface(
   const pitDir = pit.side === 'right' ? 1 : -1;
   const halfW = getTrackHalfW(track, t);
   const entryStartT = wrapT(pit.entryT - 0.014);
-  const exitMergeT = wrapT(pit.exitLineT + PIT_EXIT_MERGE_METERS / track.lengthMeters);
+  const exitMergeM = getPitExitMergeMeters(pit);
+  const exitMergeT = wrapT(pit.exitLineT + exitMergeM / track.lengthMeters);
   if (!isInRangeT(t, entryStartT, exitMergeT)) return false;
+
+  if (pit.exitStyle === 'yas_marina_tunnel' && isInRangeT(t, pit.exitLineT, exitMergeT)) {
+    const tunnelEndT = wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / track.lengthMeters);
+    if (isInRangeT(t, pit.exitLineT, tunnelEndT)) return true;
+    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+    const signedRejoin = lateralOffset * rejoinDir;
+    return signedRejoin >= halfW - 0.3 && signedRejoin <= halfW + 7.2;
+  }
+
   const signedLat = lateralOffset * pitDir;
   return signedLat >= halfW - 0.3 && signedLat <= halfW + 12.2;
 }
@@ -403,7 +423,7 @@ function stepCarPhysicsSingle(
   } else if (input.brake > 0.12 && speedMs > 12 && car.ersCharge < 99.5) {
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
     if (remainingMj > 0) {
-      const harvestRateMj = (0.35 * input.brake + 0.08) * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const harvestRateMj = (0.42 * input.brake + 0.10) * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
       const actualMj = Math.min(remainingMj, harvestRateMj);
       car.lapHarvestedMj += actualMj;
       car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
@@ -412,7 +432,17 @@ function stepCarPhysicsSingle(
   } else if (car.ersSetting === 'HARVEST' && input.throttle < 0.75 && speedMs > 16 && car.ersCharge < 99.5) {
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
     if (remainingMj > 0) {
-      const harvestRateMj = 0.18 * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const harvestRateMj = 0.22 * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const actualMj = Math.min(remainingMj, harvestRateMj);
+      car.lapHarvestedMj += actualMj;
+      car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
+    }
+    car.ersMode = 'HARVEST';
+  } else if (!input.deploy && input.throttle < 0.72 && speedMs > 18 && car.ersCharge < 99.5) {
+    // 2026 lift-and-coast / partial-throttle MGU-K regen capped by per-lap 8.5/9.0 MJ limit
+    const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
+    if (remainingMj > 0) {
+      const harvestRateMj = (0.14 * (1 - input.throttle)) * (otEligible ? 1.12 : 1.0) * ersEfficiency * stepDt;
       const actualMj = Math.min(remainingMj, harvestRateMj);
       car.lapHarvestedMj += actualMj;
       car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
@@ -758,12 +788,13 @@ function stepCarPhysicsSingle(
 
   // Lap & continuous totalProgress tracking
   if (car.totalProgress < 0) {
-    let dtProg = car.t - prevT;
-    if (dtProg < -0.5) dtProg += 1;
-    if (dtProg > 0.5) dtProg -= 1;
-    car.totalProgress += dtProg;
-    if (car.totalProgress >= 0) {
+    // Started behind the start/finish line (t in ~0.85..1.0); ONLY cross to Lap 1 progress >= 0
+    // when t genuinely wraps past 0 (prevT > 0.5 && car.t < 0.5), NEVER when t is still ~0.999!
+    if (prevT > 0.5 && car.t < 0.5) {
       car.totalProgress = car.t;
+    } else {
+      car.totalProgress = car.t > 0.5 ? car.t - 1.0 : -1e-6;
+      if (car.totalProgress >= 0) car.totalProgress = -1e-6;
     }
   } else {
     if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) {
@@ -789,7 +820,7 @@ function stepCarPhysicsSingle(
   const pit = track.pitLane;
   const pitDir = pit.side === 'right' ? 1 : -1;
   const wallTStart = wrapT(pit.entryLineT + 0.0022);
-  const wallTEnd = wrapT(pit.exitLineT + 0.0005);
+  const wallTEnd = wrapT(pit.exitLineT - 0.0008);
   if (isInRangeT(car.t, wallTStart, wallTEnd)) {
     const wallCenter = currHW + PIT_WALL_OFFSET_EXTRA;
     const trackSideMaxLat = wallCenter - PIT_WALL_HALF_THICKNESS - CAR_HALF_WIDTH;
@@ -843,8 +874,16 @@ function stepCarPhysicsSingle(
   // 8. True Physical Outer Barrier Reflection (Matches 1:1 visual walls; ZERO rail auto-turn!)
   const wallSide: -1 | 1 = car.lateralOffset >= 0 ? 1 : -1;
   const pitOpeningStart = wrapT(pit.entryT - 0.014);
-  const pitOpeningEnd = wrapT(pit.exitLineT + PIT_EXIT_MERGE_METERS / track.lengthMeters);
-  const inPitOpening = isInRangeT(car.t, pitOpeningStart, pitOpeningEnd) && wallSide === pitDir;
+  const exitMergeM = getPitExitMergeMeters(pit);
+  const pitOpeningEnd = wrapT(pit.exitLineT + exitMergeM / track.lengthMeters);
+  let inPitOpening = isInRangeT(car.t, pitOpeningStart, pitOpeningEnd) && wallSide === pitDir;
+  if (!inPitOpening && pit.exitStyle === 'yas_marina_tunnel') {
+    const tunnelEndT = wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / track.lengthMeters);
+    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+    if (wallSide === rejoinDir && isInRangeT(car.t, tunnelEndT, pitOpeningEnd)) {
+      inPitOpening = true;
+    }
+  }
   let wallDist: number;
   if (!inPitOpening && track.getBarrierHalfWidthAt) {
     wallDist = track.getBarrierHalfWidthAt(car.t, wallSide) - CAR_HALF_WIDTH;
@@ -917,7 +956,7 @@ function stepCarPhysicsSingle(
     }
   }
 
-  // 9. Progressive Tyre Wear & Surface Vibration
+  // 9. Race-Percentage Tyre Wear (calibrated to real F1 Pirelli 305km / 260km Monaco stints!)
   const loadMult =
     0.72 +
     car.cornerLoad * 1.35 +
@@ -927,12 +966,15 @@ function stepCarPhysicsSingle(
     (car.surface === 'kerb' ? 0.42 : 0) +
     car.tyreFlatSpot * 0.9;
   const presMult = 1.0 / Math.max(0.85, tp.tyrePreservation);
+  const fullGpDistM = track.fullGpDistM ?? 305000;
   if (car.speedMs > 5) {
+    const distFracOfGp = (car.speedMs * stepDt) / fullGpDistM;
     car.tyreWear = Math.min(
       1,
-      car.tyreWear + COMPOUND_WEAR_RATE[car.compound] * loadMult * presMult * (car.speedMs / 65) * stepDt
+      car.tyreWear + COMPOUND_FULL_GP_WEAR[car.compound] * distFracOfGp * loadMult * presMult
     );
   }
+  car.tunnelYOffset = 0;
 
   const flatSpotRumble =
     car.tyreFlatSpot > 0.1
@@ -1211,13 +1253,76 @@ function handlePitLaneStateMachine(
     car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
     car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
 
-    const remainingT = forwardDeltaT(car.t, pit.exitLineT);
-    if (remainingT > 0.5 || remainingT < 0.0002) {
-      // Hand back 100% real world-space physics STRICTLY after clearing the pit dividing wall at exitLineT!
-      car.pitState = 'ON_TRACK';
-      car.pitExitMergeTimer = 0;
+    const prevRemT = forwardDeltaT(prevT, pit.exitLineT);
+    const currRemT = forwardDeltaT(car.t, pit.exitLineT);
+    const crossedExit = prevRemT < 0.25 && (currRemT > 0.5 || currRemT < 1e-6);
+    if (crossedExit) {
       car.pitTurnInCountdownSec = null;
+      if (pit.exitStyle === 'yas_marina_tunnel') {
+        car.pitState = 'PIT_EXIT_TUNNEL';
+        car.pitBoxStartT = pit.exitLineT;
+        car.pitBoxStartLat = car.lateralOffset;
+        car.tunnelYOffset = 0;
+        car.vLong = car.speedMs;
+        car.vLat = 0;
+      } else {
+        // Hand back 100% real world-space physics smoothly right after the dividing wall ends — ZERO snap!
+        car.pitState = 'ON_TRACK';
+        car.pitExitMergeTimer = 1.0;
+        car.tunnelYOffset = 0;
+        car.vLong = car.speedMs;
+        car.vLat = 0;
+      }
+    }
+    return true;
+  }
+
+  // 7. PIT_EXIT_TUNNEL: Yas Marina underground pit-exit tunnel beneath Turn 1 -> emerges on LEFT between T2 & T3!
+  if (car.pitState === 'PIT_EXIT_TUNNEL') {
+    const prevT = car.t;
+    const tunnelLenM = pit.tunnelLengthM ?? 185;
+    const puPower = car.teamPerf.straightLine ?? 1.0;
+    const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
+    const driveAccel = effThrottle * Math.min(20.6, (468 * puPower) / Math.max(19.5, car.speedMs));
+    const brakeDecel = clamp(input.brake, 0, 1) * 28.0;
+    const aLong = driveAccel - brakeDecel - 0.00055 * car.speedMs * car.speedMs - 0.14;
+    car.speedMs = clamp(car.speedMs + aLong * dt, 0, 78.0);
+    car.longitudinalG = aLong / GRAVITY;
+    car.vLong = car.speedMs;
+    car.vLat = 0;
+    car.slipAngle = 0;
+    car.bumpIntensity = 0;
+
+    car.t = wrapT(car.t + (car.speedMs * dt) / track.lengthMeters);
+    if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
+    car.totalProgress = car.lap - 1 + car.t;
+
+    const drivenM = forwardDeltaT(pit.exitLineT, car.t) * track.lengthMeters;
+    const u = clamp(drivenM / tunnelLenM, 0, 1);
+    const sCurve = smoothstep(u);
+    const startLat = pitDir * (halfW + PIT_FAST_LANE_EXTRA);
+    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+    const endLat = rejoinDir * (halfW + PIT_FAST_LANE_EXTRA);
+    const centerLat = startLat + (endLat - startLat) * sCurve;
+
+    // Allow subtle natural player steering inside the concrete tunnel walls (±1.9m)
+    const offsetFromCenter = clamp((car.lateralOffset - centerLat) + input.steer * 2.2 * dt, -1.9, 1.9);
+    car.lateralOffset = centerLat + offsetFromCenter;
+
+    // Steep dip beneath Turn 1 (-4.2m) climbing smoothly back to daylight (0.0m) at exit portal
+    car.tunnelYOffset = -4.2 * Math.pow(Math.sin(Math.PI * u), 1.35);
+
+    const dSdU = 6 * u * (1 - u);
+    const targetHdg = clamp(Math.atan(((endLat - startLat) * dSdU) / tunnelLenM), -0.52, 0.52);
+    car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
+    car.steerApplied = clamp(input.steer * 0.65 + targetHdg * 1.4, -1, 1);
+    car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
+
+    if (u >= 1.0) {
+      car.pitState = 'ON_TRACK';
+      car.tunnelYOffset = 0;
       car.headingOffset = 0;
+      car.pitExitMergeTimer = 1.0;
       car.vLong = car.speedMs;
       car.vLat = 0;
     }
@@ -1244,6 +1349,7 @@ export function resetCarToTrack(car: CarState): void {
   car.pitTurnInCountdownSec = null;
   car.pitTurnInQuality = 'NONE';
   car.pitTurnInFeedbackTimer = 0;
+  car.tunnelYOffset = 0;
   car.speedMs = Math.max(0, Math.min(car.speedMs * 0.55, 22));
   car.vLong = car.speedMs;
   car.worldInitialized = false;

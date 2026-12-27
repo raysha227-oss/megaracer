@@ -8,7 +8,8 @@ export type PitState =
   | 'FAST_LANE'
   | 'BOX_TURN_IN'
   | 'SERVICING'
-  | 'BOX_RELEASE';
+  | 'BOX_RELEASE'
+  | 'PIT_EXIT_TUNNEL';
 export type PitTurnInQuality = 'NONE' | 'OPTIMAL' | 'EARLY' | 'LATE' | 'MISSED';
 export type ErsSetting = 'HARVEST' | 'BALANCED' | 'DEPLOY';
 export type TcAbsLevel = 'OFF' | 'LOW' | 'HIGH';
@@ -53,6 +54,15 @@ export const COMPOUND_WEAR_RATE: Record<TyreCompound, number> = {
   HARD: 0.0028,
   INTER: 0.0040,
   WET: 0.0032,
+};
+
+/** Full-GP (305 km / 260 km Monaco) wear multiplier per 100% race distance based on real Pirelli F1 data. */
+export const COMPOUND_FULL_GP_WEAR: Record<TyreCompound, number> = {
+  SOFT: 2.85,   // ~15-17 lap stint at Monza (~5.4%/lap; ~27% over 5 laps, ~16% over 3 laps)
+  MEDIUM: 1.75, // ~25-27 lap stint (~3.3%/lap; ~17% over 5 laps, ~10% over 3 laps)
+  HARD: 1.10,   // ~40-42 lap stint (~2.1%/lap; ~10% over 5 laps, ~6% over 3 laps)
+  INTER: 1.70,
+  WET: 1.25,
 };
 
 export interface TeamPerfTraits {
@@ -161,6 +171,7 @@ export interface CarState {
   pitStopsDone: number;
   pitExitMergeTimer: number;
   missedPitEntryTimer: number; // > 0 informs driver they stayed out past entry line
+  tunnelYOffset: number;       // vertical dip in meters during Yas Marina underground pit-exit tunnel
 
   // Progress & Race Stats
   lap: number;
@@ -266,6 +277,7 @@ export function createInitialCarState(opts: {
     pitStopsDone: 0,
     pitExitMergeTimer: 0,
     missedPitEntryTimer: 0,
+    tunnelYOffset: 0,
     lap: 1,
     totalProgress: opts.t,
     lapTimeSec: 0,

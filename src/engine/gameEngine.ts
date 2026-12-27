@@ -520,7 +520,7 @@ export class F1GameEngine {
       this.track.sampleAt(r.state.t, this.tmpSample);
       const wx = r.state.worldInitialized ? r.state.worldX : this.tmpSample.px + this.tmpSample.rx * r.state.lateralOffset;
       const wz = r.state.worldInitialized ? r.state.worldZ : this.tmpSample.pz + this.tmpSample.rz * r.state.lateralOffset;
-      const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * r.state.lateralOffset;
+      const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * r.state.lateralOffset + (r.state.tunnelYOffset ?? 0);
 
       this.aiPose.x = wx;
       this.aiPose.y = wy + (this.raceCtrl.isCarBeingTowed(r) ? 0.62 : 0);
@@ -748,7 +748,7 @@ export class F1GameEngine {
     this.track.sampleAt(p.t, this.tmpSample);
     const wx = p.worldInitialized ? p.worldX : this.tmpSample.px + this.tmpSample.rx * p.lateralOffset;
     const wz = p.worldInitialized ? p.worldZ : this.tmpSample.pz + this.tmpSample.rz * p.lateralOffset;
-    const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset;
+    const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset + (p.tunnelYOffset ?? 0);
     const yaw = p.worldInitialized ? p.worldYaw : this.tmpSample.yaw - p.headingOffset;
     this.playerRig.root.position.set(wx, wy, wz);
     this.playerRig.root.rotation.set(this.tmpSample.pitch, yaw, this.tmpSample.bankRad, 'YXZ');
