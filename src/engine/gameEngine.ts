@@ -212,10 +212,34 @@ export class F1GameEngine {
     this.track.configurePlayerPitBox(this.raceCtrl.player.state.teamPitBoxT);
 
     const baseLapEstimate = opts.trackData.lengthKm * 17.5;
+    const teamStrength = (tm: FullTeamEntry) => {
+      const pf = tm.performance;
+      return (
+        pf.highSpeedCorner +
+        pf.midSpeedCorner +
+        pf.lowSpeedCorner +
+        pf.straightLine +
+        (pf.aeroDownforce ?? 1) +
+        (pf.mechGrip ?? 1) -
+        (pf.aeroDrag ?? 1) +
+        (pf.ersEfficiency ?? 1)
+      );
+    };
+    const rankedTeams = [...opts.teams].sort((a, b) => teamStrength(b) - teamStrength(a));
+    const teamRankIdx = rankedTeams.findIndex((t) => t.id === opts.config.team.id);
+    const teamRank = teamRankIdx >= 0 ? teamRankIdx + 1 : Math.ceil(opts.teams.length * 0.5);
+    const carExpectedPos = teamRank * 2 - 1;
+    const gridPos = this.raceCtrl.getPlayerPosition();
+    let targetPos = Math.max(
+      1,
+      Math.min(18, Math.round(gridPos * 0.5 + carExpectedPos * 0.5) - (gridPos > carExpectedPos ? 2 : 1))
+    );
+    if (gridPos === 1 && teamRank <= 3) targetPos = 1;
+    else if (gridPos >= 12) targetPos = Math.min(targetPos, gridPos);
     this.engineer.startSession({
       sessionMode: opts.config.sessionMode,
       targetLapTimeSec: opts.config.sessionMode === 'PRACTICE' ? null : baseLapEstimate,
-      targetPosition: Math.min(10, Math.max(3, Math.ceil(this.raceCtrl.getPlayerPosition() - 2))),
+      targetPosition: targetPos,
       teamPitStopSec: this.raceCtrl.player.state.teamBaseStopSec,
     });
 
@@ -633,6 +657,7 @@ export class F1GameEngine {
       pitState: pState.pitState,
       pitSide: pit.side,
       pitTurnInBonusSec: pState.pitTurnInBonusSec,
+      pitPenaltyRemainingSec: pState.pitPenaltyRemainingSec,
       distanceToPitEntryM: distToPitEntryM,
       missedPitEntry: pState.missedPitEntryTimer > 0,
       tyreWearPct: pState.tyreWear * 100,
@@ -681,6 +706,7 @@ export class F1GameEngine {
     this.fastFrame.pitTurnInQuality = pState.pitTurnInQuality;
     this.fastFrame.pitTurnInBonusSec = pState.pitTurnInBonusSec;
     this.fastFrame.pitTimerSec = pState.pitTimerSec;
+    this.fastFrame.pitPenaltyRemainingSec = pState.pitPenaltyRemainingSec;
     this.fastFrame.pitSpeedingPenalty = pState.pitSpeedingPenalty;
     this.fastFrame.launchPhase = this.raceCtrl.launchPhase;
     this.fastFrame.launchRpmNorm = this.raceCtrl.launchRpmNorm;
@@ -909,6 +935,7 @@ export class F1GameEngine {
       pitSide: pit.side,
       pitSpeedLimitKmh: pit.speedLimitKmh,
       pitTimerSec: p.pitTimerSec,
+      pitPenaltyRemainingSec: p.pitPenaltyRemainingSec,
       pitTurnInCountdownSec: p.pitTurnInCountdownSec,
       pitTurnInQuality: p.pitTurnInQuality,
       pitTurnInBonusSec: p.pitTurnInBonusSec,

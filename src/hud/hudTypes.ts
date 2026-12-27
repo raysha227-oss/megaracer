@@ -109,6 +109,7 @@ export interface FastHudFrame {
   pitTurnInQuality?: PitTurnInQuality;
   pitTurnInBonusSec?: number;
   pitTimerSec?: number;
+  pitPenaltyRemainingSec?: number;
   pitSpeedingPenalty?: boolean;
   launchPhase?: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN';
   launchRpmNorm?: number;
@@ -146,6 +147,7 @@ export interface CalmHudSnapshot {
   pitSide: 'left' | 'right';
   pitSpeedLimitKmh: number;
   pitTimerSec: number;
+  pitPenaltyRemainingSec?: number;
   pitTurnInCountdownSec?: number | null;
   pitTurnInQuality?: PitTurnInQuality;
   pitTurnInBonusSec?: number;

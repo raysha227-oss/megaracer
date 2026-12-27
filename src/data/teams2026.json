@@ -13,19 +13,19 @@
         "accent": "#111827"
       },
       "performance": {
-        "highSpeedCorner": 1.04,
-        "midSpeedCorner": 1.04,
-        "lowSpeedCorner": 1.03,
-        "straightLine": 1.03,
+        "highSpeedCorner": 1.035,
+        "midSpeedCorner": 1.03,
+        "lowSpeedCorner": 1.015,
+        "straightLine": 1.015,
         "tyrePreservation": 1.03,
         "wheelbaseM": 3.42,
-        "aeroDownforce": 1.06,
-        "aeroDrag": 0.95,
-        "mechGrip": 1.05,
-        "aeroBalanceFront": -0.014,
-        "puTorqueLow": 1.04,
+        "aeroDownforce": 1.045,
+        "aeroDrag": 0.965,
+        "mechGrip": 1.025,
+        "aeroBalanceFront": -0.01,
+        "puTorqueLow": 1.025,
         "ersEfficiency": 1.07,
-        "handlingSummary": "Planted Rear · #1 Efficiency & Speed Trap"
+        "handlingSummary": "Fast-Corner Leader · #1 ERS Efficiency"
       },
       "pitCrew": {
         "baseStopSec": 2.35,
@@ -64,7 +64,7 @@
           "defendSkill": 0.9
         }
       ],
-      "handlingSummary": "Planted Rear · #1 Efficiency & Speed Trap"
+      "handlingSummary": "Fast-Corner Leader · #1 ERS Efficiency"
     },
     {
       "id": "ferrari",
@@ -80,17 +80,17 @@
       "performance": {
         "highSpeedCorner": 1.02,
         "midSpeedCorner": 1.03,
-        "lowSpeedCorner": 1.04,
-        "straightLine": 1.01,
+        "lowSpeedCorner": 1.048,
+        "straightLine": 0.992,
         "tyrePreservation": 1.02,
         "wheelbaseM": 3.36,
-        "aeroDownforce": 1.05,
-        "aeroDrag": 0.98,
+        "aeroDownforce": 1.04,
+        "aeroDrag": 0.992,
         "mechGrip": 1.06,
         "aeroBalanceFront": 0.024,
         "puTorqueLow": 1.05,
-        "ersEfficiency": 1.04,
-        "handlingSummary": "Explosive Low-Speed Traction & Kerbs"
+        "ersEfficiency": 1.02,
+        "handlingSummary": "Best Overall & Slow-Corner Mechanical Grip"
       },
       "pitCrew": {
         "baseStopSec": 2.3,
@@ -129,7 +129,7 @@
           "defendSkill": 0.95
         }
       ],
-      "handlingSummary": "Explosive Low-Speed Traction & Kerbs"
+      "handlingSummary": "Best Overall & Slow-Corner Mechanical Grip"
     },
     {
       "id": "red_bull",
@@ -143,19 +143,19 @@
         "accent": "#FACC15"
       },
       "performance": {
-        "highSpeedCorner": 1.04,
-        "midSpeedCorner": 1.03,
-        "lowSpeedCorner": 1.01,
-        "straightLine": 0.99,
+        "highSpeedCorner": 1.035,
+        "midSpeedCorner": 1.022,
+        "lowSpeedCorner": 1,
+        "straightLine": 1.035,
         "tyrePreservation": 1.01,
         "wheelbaseM": 3.34,
-        "aeroDownforce": 1.07,
-        "aeroDrag": 1,
-        "mechGrip": 1.04,
-        "aeroBalanceFront": 0.042,
-        "puTorqueLow": 1.03,
-        "ersEfficiency": 1.03,
-        "handlingSummary": "Pointy Front · Maximum Aero Downforce"
+        "aeroDownforce": 1.05,
+        "aeroDrag": 0.955,
+        "mechGrip": 1.015,
+        "aeroBalanceFront": 0.036,
+        "puTorqueLow": 1.025,
+        "ersEfficiency": 1.038,
+        "handlingSummary": "Low-Drag Top-End Speed & Fast Sweepers"
       },
       "pitCrew": {
         "baseStopSec": 2.15,
@@ -194,7 +194,7 @@
           "defendSkill": 0.8
         }
       ],
-      "handlingSummary": "Pointy Front · Maximum Aero Downforce"
+      "handlingSummary": "Low-Drag Top-End Speed & Fast Sweepers"
     },
     {
       "id": "mclaren",
@@ -209,18 +209,18 @@
       },
       "performance": {
         "highSpeedCorner": 1.03,
-        "midSpeedCorner": 1.04,
+        "midSpeedCorner": 1.038,
         "lowSpeedCorner": 1.01,
-        "straightLine": 1.02,
+        "straightLine": 1.012,
         "tyrePreservation": 1.04,
         "wheelbaseM": 3.38,
-        "aeroDownforce": 1.05,
-        "aeroDrag": 0.96,
-        "mechGrip": 1.04,
-        "aeroBalanceFront": 0.005,
-        "puTorqueLow": 1.02,
-        "ersEfficiency": 1.06,
-        "handlingSummary": "Neutral Planted Aero · Gentle on Tyres"
+        "aeroDownforce": 1.042,
+        "aeroDrag": 0.97,
+        "mechGrip": 1.025,
+        "aeroBalanceFront": 0.006,
+        "puTorqueLow": 1.018,
+        "ersEfficiency": 1.058,
+        "handlingSummary": "High Apex Speed Sweepers · Gentle on Tyres"
       },
       "pitCrew": {
         "baseStopSec": 2.2,
@@ -259,7 +259,7 @@
           "defendSkill": 0.92
         }
       ],
-      "handlingSummary": "Neutral Planted Aero · Gentle on Tyres"
+      "handlingSummary": "High Apex Speed Sweepers · Gentle on Tyres"
     },
     {
       "id": "racing_bulls",
@@ -273,19 +273,19 @@
         "accent": "#EF4444"
       },
       "performance": {
-        "highSpeedCorner": 0.98,
-        "midSpeedCorner": 0.98,
-        "lowSpeedCorner": 0.99,
-        "straightLine": 1,
-        "tyrePreservation": 0.97,
+        "highSpeedCorner": 0.992,
+        "midSpeedCorner": 0.985,
+        "lowSpeedCorner": 0.978,
+        "straightLine": 1.016,
+        "tyrePreservation": 0.98,
         "wheelbaseM": 3.35,
-        "aeroDownforce": 0.99,
-        "aeroDrag": 0.98,
-        "mechGrip": 1.01,
-        "aeroBalanceFront": 0.018,
-        "puTorqueLow": 1,
-        "ersEfficiency": 1,
-        "handlingSummary": "Nimble Short-Wheelbase Chicanes"
+        "aeroDownforce": 0.988,
+        "aeroDrag": 0.958,
+        "mechGrip": 0.988,
+        "aeroBalanceFront": 0.016,
+        "puTorqueLow": 1.005,
+        "ersEfficiency": 1.01,
+        "handlingSummary": "Low-Drag Ford PU · Nimble Midfield"
       },
       "pitCrew": {
         "baseStopSec": 2.55,
@@ -324,7 +324,7 @@
           "defendSkill": 0.76
         }
       ],
-      "handlingSummary": "Nimble Short-Wheelbase Chicanes"
+      "handlingSummary": "Low-Drag Ford PU · Nimble Midfield"
     },
     {
       "id": "alpine",
@@ -338,19 +338,19 @@
         "accent": "#111827"
       },
       "performance": {
-        "highSpeedCorner": 0.97,
-        "midSpeedCorner": 0.97,
-        "lowSpeedCorner": 0.96,
-        "straightLine": 1.03,
-        "tyrePreservation": 0.97,
+        "highSpeedCorner": 0.978,
+        "midSpeedCorner": 0.975,
+        "lowSpeedCorner": 0.968,
+        "straightLine": 1.018,
+        "tyrePreservation": 0.975,
         "wheelbaseM": 3.39,
-        "aeroDownforce": 0.98,
-        "aeroDrag": 0.94,
+        "aeroDownforce": 0.978,
+        "aeroDrag": 0.948,
         "mechGrip": 0.98,
         "aeroBalanceFront": -0.008,
-        "puTorqueLow": 1.01,
-        "ersEfficiency": 1.03,
-        "handlingSummary": "Low-Drag Mercedes PU · Top-2 Straight-Line Rocket"
+        "puTorqueLow": 1.005,
+        "ersEfficiency": 1.035,
+        "handlingSummary": "Efficient Mercedes PU · Low-Drag Trim"
       },
       "pitCrew": {
         "baseStopSec": 2.65,
@@ -389,7 +389,7 @@
           "defendSkill": 0.78
         }
       ],
-      "handlingSummary": "Low-Drag Mercedes PU · Top-2 Straight-Line Rocket"
+      "handlingSummary": "Efficient Mercedes PU · Low-Drag Trim"
     },
     {
       "id": "haas",
@@ -403,19 +403,19 @@
         "accent": "#DC2626"
       },
       "performance": {
-        "highSpeedCorner": 0.95,
-        "midSpeedCorner": 0.95,
-        "lowSpeedCorner": 0.96,
-        "straightLine": 1.01,
-        "tyrePreservation": 0.95,
+        "highSpeedCorner": 0.962,
+        "midSpeedCorner": 0.968,
+        "lowSpeedCorner": 0.988,
+        "straightLine": 0.985,
+        "tyrePreservation": 0.955,
         "wheelbaseM": 3.41,
-        "aeroDownforce": 0.95,
-        "aeroDrag": 0.96,
-        "mechGrip": 0.97,
-        "aeroBalanceFront": -0.022,
-        "puTorqueLow": 1.01,
-        "ersEfficiency": 0.98,
-        "handlingSummary": "Low-Drag Straight-Line Punch · Heavy on Tyres"
+        "aeroDownforce": 0.962,
+        "aeroDrag": 0.992,
+        "mechGrip": 0.995,
+        "aeroBalanceFront": -0.016,
+        "puTorqueLow": 1.008,
+        "ersEfficiency": 0.985,
+        "handlingSummary": "Ferrari PU Traction · Midfield Cornering"
       },
       "pitCrew": {
         "baseStopSec": 2.75,
@@ -454,7 +454,7 @@
           "defendSkill": 0.8
         }
       ],
-      "handlingSummary": "Low-Drag Straight-Line Punch · Heavy on Tyres"
+      "handlingSummary": "Ferrari PU Traction · Midfield Cornering"
     },
     {
       "id": "audi",
@@ -468,19 +468,19 @@
         "accent": "#141619"
       },
       "performance": {
-        "highSpeedCorner": 0.96,
-        "midSpeedCorner": 0.97,
-        "lowSpeedCorner": 0.96,
-        "straightLine": 0.99,
-        "tyrePreservation": 0.96,
+        "highSpeedCorner": 0.975,
+        "midSpeedCorner": 0.975,
+        "lowSpeedCorner": 0.972,
+        "straightLine": 0.996,
+        "tyrePreservation": 0.97,
         "wheelbaseM": 3.4,
-        "aeroDownforce": 0.97,
-        "aeroDrag": 0.99,
-        "mechGrip": 0.98,
-        "aeroBalanceFront": -0.018,
-        "puTorqueLow": 0.99,
-        "ersEfficiency": 1,
-        "handlingSummary": "Predictable Works Chassis · Balanced Drag"
+        "aeroDownforce": 0.975,
+        "aeroDrag": 0.985,
+        "mechGrip": 0.978,
+        "aeroBalanceFront": -0.014,
+        "puTorqueLow": 0.992,
+        "ersEfficiency": 0.972,
+        "handlingSummary": "Steady Midfield Chassis · Developing Regen"
       },
       "pitCrew": {
         "baseStopSec": 2.8,
@@ -519,7 +519,7 @@
           "defendSkill": 0.78
         }
       ],
-      "handlingSummary": "Predictable Works Chassis · Balanced Drag"
+      "handlingSummary": "Steady Midfield Chassis · Developing Regen"
     },
     {
       "id": "williams",
@@ -533,19 +533,19 @@
         "accent": "#38BDF8"
       },
       "performance": {
-        "highSpeedCorner": 0.95,
-        "midSpeedCorner": 0.95,
-        "lowSpeedCorner": 0.94,
-        "straightLine": 1.02,
-        "tyrePreservation": 0.96,
+        "highSpeedCorner": 0.955,
+        "midSpeedCorner": 0.955,
+        "lowSpeedCorner": 0.945,
+        "straightLine": 1.024,
+        "tyrePreservation": 0.965,
         "wheelbaseM": 3.44,
-        "aeroDownforce": 0.94,
-        "aeroDrag": 0.93,
-        "mechGrip": 0.95,
-        "aeroBalanceFront": -0.03,
+        "aeroDownforce": 0.948,
+        "aeroDrag": 0.932,
+        "mechGrip": 0.955,
+        "aeroBalanceFront": -0.026,
         "puTorqueLow": 1,
-        "ersEfficiency": 1.02,
-        "handlingSummary": "Ultra-Low-Drag Straight-Line Missile"
+        "ersEfficiency": 1.025,
+        "handlingSummary": "Ultra-Low-Drag Mercedes PU Missile"
       },
       "pitCrew": {
         "baseStopSec": 2.7,
@@ -584,7 +584,7 @@
           "defendSkill": 0.84
         }
       ],
-      "handlingSummary": "Ultra-Low-Drag Straight-Line Missile"
+      "handlingSummary": "Ultra-Low-Drag Mercedes PU Missile"
     },
     {
       "id": "aston_martin",
@@ -598,19 +598,19 @@
         "accent": "#111827"
       },
       "performance": {
-        "highSpeedCorner": 0.94,
-        "midSpeedCorner": 0.95,
-        "lowSpeedCorner": 0.94,
-        "straightLine": 0.93,
+        "highSpeedCorner": 0.955,
+        "midSpeedCorner": 0.942,
+        "lowSpeedCorner": 0.938,
+        "straightLine": 0.962,
         "tyrePreservation": 0.97,
         "wheelbaseM": 3.4,
-        "aeroDownforce": 0.94,
-        "aeroDrag": 1.03,
-        "mechGrip": 0.95,
-        "aeroBalanceFront": -0.02,
-        "puTorqueLow": 0.95,
-        "ersEfficiency": 0.94,
-        "handlingSummary": "Honda PU Top-Speed Deficit · Fragile Reliability"
+        "aeroDownforce": 0.952,
+        "aeroDrag": 1.032,
+        "mechGrip": 0.945,
+        "aeroBalanceFront": -0.022,
+        "puTorqueLow": 0.968,
+        "ersEfficiency": 1.012,
+        "handlingSummary": "Honda PU Deployment · High-Drag Package"
       },
       "pitCrew": {
         "baseStopSec": 2.6,
@@ -649,7 +649,7 @@
           "defendSkill": 0.72
         }
       ],
-      "handlingSummary": "Honda PU Top-Speed Deficit · Fragile Reliability"
+      "handlingSummary": "Honda PU Deployment · High-Drag Package"
     },
     {
       "id": "cadillac",
@@ -663,19 +663,19 @@
         "accent": "#D4AF37"
       },
       "performance": {
-        "highSpeedCorner": 0.91,
-        "midSpeedCorner": 0.92,
-        "lowSpeedCorner": 0.92,
-        "straightLine": 0.93,
-        "tyrePreservation": 0.93,
+        "highSpeedCorner": 0.922,
+        "midSpeedCorner": 0.93,
+        "lowSpeedCorner": 0.948,
+        "straightLine": 0.942,
+        "tyrePreservation": 0.94,
         "wheelbaseM": 3.42,
-        "aeroDownforce": 0.91,
-        "aeroDrag": 1.05,
-        "mechGrip": 0.93,
-        "aeroBalanceFront": -0.034,
-        "puTorqueLow": 0.94,
-        "ersEfficiency": 0.94,
-        "handlingSummary": "Expansion Debutant Chassis · High Drag"
+        "aeroDownforce": 0.918,
+        "aeroDrag": 1.045,
+        "mechGrip": 0.955,
+        "aeroBalanceFront": -0.03,
+        "puTorqueLow": 0.968,
+        "ersEfficiency": 0.955,
+        "handlingSummary": "Ferrari PU Exit Grip · Debutant High Drag"
       },
       "pitCrew": {
         "baseStopSec": 3.05,
@@ -714,7 +714,7 @@
           "defendSkill": 0.82
         }
       ],
-      "handlingSummary": "Expansion Debutant Chassis · High Drag"
+      "handlingSummary": "Ferrari PU Exit Grip · Debutant High Drag"
     }
   ]
 }

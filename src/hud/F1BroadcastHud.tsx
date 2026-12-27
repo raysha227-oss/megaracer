@@ -176,11 +176,20 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'ENTERING TEAM PIT BOX';
             if (pitPodBarRef.current) pitPodBarRef.current.style.transform = 'scaleX(1)';
           } else if (ps === 'SERVICING') {
-            pitPodRef.current.dataset.tone = 'green';
-            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'SERVICING TYRES';
-            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, f.pitTimerSec ?? 0).toFixed(1)}s`;
-            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'HOLD POSITION — CREW WORKING';
-            if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01((f.pitTimerSec ?? 0) / 3.0)})`;
+            const penRem = f.pitPenaltyRemainingSec ?? 0;
+            if (penRem > 0.05) {
+              pitPodRef.current.dataset.tone = 'amber';
+              if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'SERVING PENALTY';
+              if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${penRem.toFixed(1)}s`;
+              if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'FIA PENALTY WAIT — MECHANICS HANDS OFF';
+              if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01(penRem / 10.0)})`;
+            } else {
+              pitPodRef.current.dataset.tone = 'green';
+              if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'SERVICING TYRES';
+              if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, f.pitTimerSec ?? 0).toFixed(1)}s`;
+              if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'HOLD POSITION — CREW WORKING';
+              if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01((f.pitTimerSec ?? 0) / 3.0)})`;
+            }
           } else if (ps === 'BOX_RELEASE') {
             pitPodRef.current.dataset.tone = 'cyan';
             if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'PIT EXIT LAUNCH';
@@ -720,6 +729,7 @@ const FlagBadge: React.FC<{
           <>
             <rect width="36" height="22" rx="2" fill="#2563eb" />
             <line x1="0" y1="22" x2="36" y2="0" stroke="#93c5fd" strokeWidth="3" />
+            <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#ffffff">BLU</text>
           </>
         )}
         {flag === 'RED' && (

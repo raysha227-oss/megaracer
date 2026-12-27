@@ -413,6 +413,60 @@ function createCarbonTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createHelmetTexture(primary: string, secondary: string, accent: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, 256, 128);
+  // Crown racing stripe & diagonal speed chevrons
+  ctx.fillStyle = secondary;
+  ctx.fillRect(0, 0, 256, 28);
+  ctx.beginPath();
+  ctx.moveTo(40, 28); ctx.lineTo(118, 28); ctx.lineTo(92, 128); ctx.lineTo(18, 128); ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 26, 256, 6);
+  ctx.fillRect(0, 92, 256, 5);
+  // Top aero vent dots
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  for (const x of [96, 128, 160]) {
+    ctx.beginPath(); ctx.arc(x, 16, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
+function createHaloTexture(primary: string, secondary: string, accent: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = primary;
+  ctx.fillRect(0, 0, 256, 64);
+  // Clean sponsor/accent center band & dark lower inner edge
+  ctx.fillStyle = secondary;
+  ctx.fillRect(88, 0, 80, 64);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 48, 256, 8);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+  ctx.fillRect(0, 56, 256, 8);
+  // Crisp minimal white sponsor dash marks along top hoop
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+  for (const x of [24, 52, 108, 134, 186, 214]) {
+    ctx.fillRect(x, 22, 16, 5);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
 function createContactShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -556,11 +610,18 @@ export class CarRig2026 {
     const exhaustMat = this.trackMat(
       new THREE.MeshLambertMaterial({ color: 0x52525b })
     );
+    const helmetTex = createHelmetTexture(livery.helmetColor ?? livery.primary, livery.secondary, livery.accent);
+    this.createdTextures.push(helmetTex);
     const helmetMat = this.trackMat(
-      new THREE.MeshPhongMaterial({ color: livery.helmetColor ?? '#f59e0b', specular: 0x94a3b8, shininess: 68 })
+      new THREE.MeshPhongMaterial({ map: helmetTex, color: 0xffffff, specular: 0xcbd5e1, shininess: 78 })
+    );
+    const haloTex = createHaloTexture(livery.primary, livery.secondary, livery.accent);
+    this.createdTextures.push(haloTex);
+    const haloLiveryMat = this.trackMat(
+      new THREE.MeshPhongMaterial({ map: haloTex, color: 0xffffff, specular: 0x94a3b8, shininess: 64 })
     );
     const visorMat = this.trackMat(
-      new THREE.MeshPhongMaterial({ color: 0x0f172a, specular: 0x38bdf8, shininess: 90 })
+      new THREE.MeshPhongMaterial({ color: 0x0f172a, specular: 0x38bdf8, shininess: 96 })
     );
     // Match Halo center pillar directly to matte carbon hoop (eliminates floating cyan seam!)
     this.haloPillarMat = this.trackMat(
@@ -597,6 +658,23 @@ export class CarRig2026 {
       duct.position.x = -sideSign * (halfW - 0.015);
       duct.name = `${isFront ? 'front' : 'rear'}BrakeDuct_${sideSign < 0 ? 'L' : 'R'}`;
       steerPivot.add(duct);
+
+      // 2026 front over-wheel aero wake deflector eyebrow (visible in T-Cam & Cockpit!)
+      if (isFront) {
+        const browCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-sideSign * (halfW + 0.025), 0.24, -0.34),
+          new THREE.Vector3(-sideSign * (halfW + 0.018), 0.39, -0.14),
+          new THREE.Vector3(-sideSign * (halfW + 0.018), 0.405, +0.06),
+          new THREE.Vector3(-sideSign * (halfW + 0.025), 0.30, +0.26),
+        ]);
+        const brow = new THREE.Mesh(
+          this.trackGeo(new THREE.TubeGeometry(browCurve, 12, 0.016, 6, false)),
+          carbonMat
+        );
+        brow.scale.set(0.55, 1.0, 1.0);
+        brow.name = `frontWakeBrow_${sideSign < 0 ? 'L' : 'R'}`;
+        steerPivot.add(brow);
+      }
 
       const spinPivot = new THREE.Group();
       steerPivot.add(spinPivot);
@@ -1041,8 +1119,8 @@ export class CarRig2026 {
       new THREE.Vector3(+0.26, 0.70, +0.16),
     ]);
     const haloArch = new THREE.Mesh(
-      this.trackGeo(new THREE.TubeGeometry(haloHoopCurve, 40, 0.013, 8, false)),
-      carbonMat
+      this.trackGeo(new THREE.TubeGeometry(haloHoopCurve, 40, 0.0155, 8, false)),
+      haloLiveryMat
     );
     haloArch.name = 'haloRoundedHoop';
     this.root.add(haloArch);
@@ -1153,15 +1231,27 @@ export class CarRig2026 {
     this.updateWingMirrors([], 0, '#3d85c6', '#edf4fb', false);
 
     this.helmetMesh = new THREE.Mesh(
-      this.trackGeo(new THREE.SphereGeometry(0.112, 14, 10)),
+      this.trackGeo(new THREE.SphereGeometry(0.114, 18, 12)),
       helmetMat
     );
-    this.helmetMesh.scale.set(0.95, 1.00, 1.12);
+    this.helmetMesh.scale.set(0.95, 1.00, 1.14);
     this.helmetMesh.position.set(0, 0.715, -0.05);
     this.helmetMesh.name = 'driverHelmet';
-    const visor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.155, 0.048, 0.056)), visorMat);
-    visor.position.set(0, 0.010, -0.088);
-    this.helmetMesh.add(visor);
+    // Curved tinted visor arc wrapping naturally around helmet brow
+    const visorGeo = this.trackGeo(
+      new THREE.CylinderGeometry(0.116, 0.112, 0.048, 16, 1, true, Math.PI * 0.62, Math.PI * 0.76)
+    );
+    const visor = new THREE.Mesh(visorGeo, visorMat);
+    visor.position.set(0, 0.008, 0.002);
+    // Subtle rear helmet aero spoiler lip
+    const hSpoiler = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.12, 0.016, 0.045)), accentMat);
+    hSpoiler.position.set(0, 0.068, 0.088);
+    hSpoiler.rotation.x = 0.28;
+    // Sculpted HANS carbon shoulder collar underneath helmet
+    const hans = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.112, 0.022, 6, 16, Math.PI * 1.15)), carbonMat);
+    hans.rotation.set(Math.PI / 2 - 0.18, 0, Math.PI * 0.92);
+    hans.position.set(0, -0.095, 0.012);
+    this.helmetMesh.add(visor, hSpoiler, hans);
     this.root.add(this.helmetMesh);
 
     // --- 8. GROUND CONTACT SHADOW (soft decal, zero real-time shadow maps) ---
@@ -1185,7 +1275,7 @@ export class CarRig2026 {
     this.lcdTexture.generateMipmaps = false;
     this.lcdTexture.minFilter = THREE.LinearFilter;
     this.lcdTexture.magFilter = THREE.LinearFilter;
-    this.buildCockpitSubRig(carbonMat);
+    this.buildCockpitSubRig(carbonMat, secondaryMat);
     this.root.add(this.cockpitSubRig);
 
     // --- 10. OPTIONAL 3D REAR-VIEW MIRROR RENDER TARGET (strictly Sharp mode opt-in) ---
@@ -1232,7 +1322,7 @@ export class CarRig2026 {
     });
   }
 
-  private buildCockpitSubRig(carbonMat: THREE.Material): void {
+  private buildCockpitSubRig(carbonMat: THREE.Material, gloveMat: THREE.Material): void {
     // Positioned at (0, 0.652, -0.46), tilted back (-0.28 rad) so ALL 15 LEDs, LCD & 4 rotary dials fit cleanly!
     this.wheelTiltGroup.position.set(0.0, 0.652, -0.46);
     this.wheelTiltGroup.rotation.order = 'XYZ';
@@ -1370,6 +1460,41 @@ export class CarRig2026 {
       grip.rotation.z = s * -0.12;
       this.wheelSpinGroup.add(grip);
 
+      // Driver racing glove & wrapped fingers gripping the butterfly handle
+      const palm = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.032, 0.062, 0.026)),
+        gloveMat
+      );
+      palm.position.set(s * 0.128, -0.008, 0.008);
+      palm.rotation.set(0.10, s * -0.18, s * -0.12);
+      this.wheelSpinGroup.add(palm);
+
+      const knuckleGuard = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.024, 0.040, 0.008)),
+        carbonMat
+      );
+      knuckleGuard.position.set(s * 0.128, -0.004, 0.020);
+      knuckleGuard.rotation.set(0.10, s * -0.18, s * -0.12);
+      this.wheelSpinGroup.add(knuckleGuard);
+
+      const thumb = new THREE.Mesh(
+        this.trackGeo(new THREE.CapsuleGeometry(0.008, 0.024, 4, 8)),
+        gloveMat
+      );
+      thumb.position.set(s * 0.108, 0.014, 0.014);
+      thumb.rotation.set(0.22, 0, s * 0.72);
+      this.wheelSpinGroup.add(thumb);
+
+      // Compact Nomex wrist cuff tucked cleanly behind the handle
+      const wrist = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.019, 0.042, 10)),
+        gloveMat
+      );
+      wrist.rotation.x = Math.PI * 0.5;
+      wrist.rotation.z = s * 0.15;
+      wrist.position.set(s * 0.132, -0.024, 0.026);
+      this.wheelSpinGroup.add(wrist);
+
       const tw = new THREE.Mesh(thumbWheelGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: s < 0 ? 0xfacc15 : 0x38bdf8 })));
       tw.position.set(s * 0.104, 0.030, 0.010);
       this.wheelSpinGroup.add(tw);
@@ -1414,6 +1539,21 @@ export class CarRig2026 {
     lcdMesh.position.set(0, 0.016, 0.0158);
     lcdMesh.name = 'steeringLcd';
     this.wheelSpinGroup.add(lcdMesh);
+
+    // 3+3 vertical marshal / flag status LEDs flanking the LCD
+    const marshalColors = [0xfacc15, 0x38bdf8, 0xef4444];
+    const marshalLedGeo = this.trackGeo(new THREE.BoxGeometry(0.0055, 0.0095, 0.004));
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const mLed = new THREE.Mesh(
+          marshalLedGeo,
+          this.trackMat(new THREE.MeshBasicMaterial({ color: marshalColors[i] }))
+        );
+        mLed.position.set(s * 0.0625, 0.032 - i * 0.016, 0.0152);
+        mLed.name = `marshalLed_${s < 0 ? 'L' : 'R'}_${i}`;
+        this.wheelSpinGroup.add(mLed);
+      }
+    }
 
     // 15-LED shift strip (5 green, 5 red, 5 cyan) inside brow
     const ledGeo = this.trackGeo(new THREE.BoxGeometry(0.0085, 0.006, 0.004));
@@ -1551,9 +1691,9 @@ export class CarRig2026 {
   }
 
   public setCockpitActive(isCockpit: boolean, isTCam = false): void {
-    this.helmetMesh.visible = !isCockpit && !isTCam;
+    this.helmetMesh.visible = !isCockpit;
     this.tCamPodGroup.visible = !isCockpit && !isTCam;
-    this.cockpitSubRig.visible = isCockpit;
+    this.cockpitSubRig.visible = isCockpit || isTCam;
   }
 
   /** Paints live reflective F1 blade wing mirrors (zero extra WebGL pass — tiny 96x32 canvas @ 12 Hz). */

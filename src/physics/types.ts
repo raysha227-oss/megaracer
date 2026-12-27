@@ -159,6 +159,7 @@ export interface CarState {
   // Pit State Machine (F1 25 two-lane pit lane + holographic box turn-in)
   pitState: PitState;
   pitTimerSec: number;
+  pitPenaltyRemainingSec: number;
   pitTurnInBonusSec: number; // -0.35s (optimal) to +1.65s (missed)
   teamPitBoxT: number;       // team-specific garage box stop t (0..1, or -1 to fall back to track boxStopT)
   pitTurnInCountdownSec: number | null; // live countdown inside FAST_LANE down to 0.0s
@@ -268,6 +269,7 @@ export function createInitialCarState(opts: {
     ghostTimerSec: 0,
     pitState: 'ON_TRACK',
     pitTimerSec: 0,
+    pitPenaltyRemainingSec: 0,
     pitTurnInBonusSec: 0,
     teamPitBoxT: -1,
     pitTurnInCountdownSec: null,

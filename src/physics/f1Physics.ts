@@ -55,6 +55,7 @@ export interface TrackPhysicsContext {
   overtakeEligible?: boolean;
   isRaceSession?: boolean;
   fullGpDistM?: number;
+  isPlayer?: boolean;
 }
 
 const SAFETY_MAX_SPEED_MS = 108.0; // Safety upper bound only; Vmax is power/drag limited!
@@ -317,7 +318,10 @@ function stepCarPhysicsSingle(
   const Lr = wheelbaseM * 0.485;
   const hCg = 0.27;
   const izOverM = 1.26 * (wheelbaseM / 3.38) * (wheelbaseM / 3.38);
-  const aeroDownforceTrait = tp.aeroDownforce ?? (0.5 * tp.highSpeedCorner + 0.5 * tp.midSpeedCorner);
+  const midCornerBlend = smoothstep((speedMs - 22) / 30) * (1 - smoothstep((speedMs - 55) / 25));
+  const aeroDownforceTrait =
+    (tp.aeroDownforce ?? (0.5 * tp.highSpeedCorner + 0.5 * tp.midSpeedCorner)) *
+    (1 + (tp.midSpeedCorner - 1.0) * 0.25 * midCornerBlend);
   const aeroDragTrait = tp.aeroDrag ?? (2.0 - tp.straightLine);
   const mechGripTrait = tp.mechGrip ?? tp.lowSpeedCorner;
   const aeroBalanceFront = tp.aeroBalanceFront ?? 0.0;
@@ -461,7 +465,7 @@ function stepCarPhysicsSingle(
   const overheatCut = car.overheatLevel > 0.85 ? 0.85 : 1.0;
 
   // 3. Reverse Engagement & Power-Limited Longitudinal Forces
-  if (!car.inReverse && car.vLong < 0.4 && input.brake > 0.25 && input.throttle < 0.05) {
+  if (!car.inReverse && !input.clutch && car.vLong < 0.4 && input.brake > 0.25 && input.throttle < 0.05) {
     car.inReverse = true;
   } else if (car.inReverse && input.throttle > 0.10) {
     car.inReverse = false;
@@ -508,11 +512,11 @@ function stepCarPhysicsSingle(
   // Tire load sensitivity: realistic F1 rubber load exponent 0.90
   const loadSens = (loadRatio: number) => Math.pow(Math.max(0.15, loadRatio), 0.90);
 
-  const frontLoadNorm = Math.max(0.18, (0.455 * baseMechAccel + frontAeroAccel + weightShift) / (0.455 * baseMechAccel));
-  const rearLoadNorm = Math.max(0.18, (0.545 * baseMechAccel + rearAeroAccel - weightShift) / (0.545 * baseMechAccel));
+  const frontLoadNorm = Math.max(0.18, (0.482 * baseMechAccel + frontAeroAccel + weightShift) / (0.482 * baseMechAccel));
+  const rearLoadNorm = Math.max(0.18, (0.518 * baseMechAccel + rearAeroAccel - weightShift) / (0.518 * baseMechAccel));
 
-  const frontCapRaw = 0.455 * baseMechAccel * loadSens(frontLoadNorm) * envGrip;
-  const rearCapRaw = 0.545 * baseMechAccel * loadSens(rearLoadNorm) * envGrip;
+  const frontCapRaw = 0.482 * baseMechAccel * loadSens(frontLoadNorm) * envGrip;
+  const rearCapRaw = 0.518 * baseMechAccel * loadSens(rearLoadNorm) * envGrip;
 
   // Quadratic Aero Drag + Rolling Resistance:
   // Active 2026 Straight Mode (SM) cuts drag by 21.5% -> natural +16-20 km/h Vmax gain!
@@ -569,7 +573,8 @@ function stepCarPhysicsSingle(
   const ackermannKinAngle = Math.atan((wheelbaseM * maxLatEstimate) / Math.max(32, speedMs * speedMs));
   const highSpeedTaper = 1.0 - 0.54 * smoothstep((speedMs - 36) / 48);
   const slipEnvelope = ALPHA_PEAK_F * (1.05 * highSpeedTaper + 0.18 * (steerSens - 1.0));
-  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope) * surfaceSteerAuth, 0.048, 0.48);
+  const lowSpeedLockBonus = 0.12 * (1 - smoothstep((speedMs - 16) / 16));
+  const maxFrontAngle = clamp((ackermannKinAngle + slipEnvelope + lowSpeedLockBonus) * surfaceSteerAuth, 0.048, 0.60);
 
   const frontWheelAngle = shapedSteer * maxFrontAngle;
   car.steerApplied = shapedSteer;
@@ -713,11 +718,11 @@ function stepCarPhysicsSingle(
     // Natural sideslip & yaw stability damping (strictly damps slip/excess yaw toward zero; ZERO spline auto-turn!)
     const slideRecoveryDamp = Math.max(0, Math.abs(car.slipAngle) - 0.04) * 6.5;
     const yawAeroDamp =
-      0.72 +
-      0.62 * speedRatio * speedRatio +
+      0.34 +
+      1.00 * speedRatio * speedRatio +
       offThrottleDiff +
       slideRecoveryDamp +
-      (assist === 'EASY' ? 0.55 : assist === 'BALANCED' ? 0.20 : 0.0);
+      (assist === 'EASY' ? 0.45 * speedRatio : assist === 'BALANCED' ? 0.16 * speedRatio : 0.0);
 
     const a11 = 1 + stepDt * ((Cf + Cr) / vEff);
     const a12 = stepDt * ((Cf * Lf - Cr * Lr) / vEff + car.vLong);
@@ -742,13 +747,15 @@ function stepCarPhysicsSingle(
         : car.surface === 'kerb' || car.surface === 'painted'
           ? (assist === 'SIM' ? 2.8 : 7.5)
           : (assist === 'SIM' ? 1.8 : 5.0);
-    car.vLat *= Math.exp(-latAlignRate * stepDt);
+    const lowSpeedAckWeight = 1 - smoothstep((vEff - 10) / 14); // 1.0 below 36 km/h -> 0 above 86 km/h
+    const vLatKin = clamp(Lr * car.yawRate * lowSpeedAckWeight, -vEff * 0.34, vEff * 0.34);
+    car.vLat = vLatKin + (car.vLat - vLatKin) * Math.exp(-latAlignRate * stepDt);
     if (assist !== 'SIM') {
       // Planted sideslip cap across all surfaces (4.0 deg tarmac, 5.2 deg kerb, 8.0 deg grass/gravel -> zero spinouts!)
       const maxSlipFrac =
         car.surface === 'asphalt' ? 0.070 : car.surface === 'kerb' || car.surface === 'painted' ? 0.090 : 0.140;
-      const maxPlantedVLat = vEff * maxSlipFrac;
-      car.vLat = clamp(car.vLat, -maxPlantedVLat, maxPlantedVLat);
+      const maxPlantedExcess = vEff * maxSlipFrac;
+      car.vLat = vLatKin + clamp(car.vLat - vLatKin, -maxPlantedExcess, maxPlantedExcess);
     }
 
     // Induced tire cornering scrub: pinching a tight angle or sliding wide scrubs real longitudinal speed!
@@ -802,7 +809,9 @@ function stepCarPhysicsSingle(
   car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
   car.speedMs = Math.abs(car.vLong);
   car.lateralVel = car.vLat;
-  car.slipAngle = Math.atan2(car.vLat, Math.max(2.0, car.speedMs));
+  const slipAckW = 1 - smoothstep((car.speedMs - 10) / 14);
+  const slipVLat = car.vLat - clamp(Lr * car.yawRate * slipAckW, -car.speedMs * 0.34, car.speedMs * 0.34);
+  car.slipAngle = Math.atan2(slipVLat, Math.max(2.0, car.speedMs));
 
   // Lap & continuous totalProgress tracking
   if (car.totalProgress < 0) {
@@ -1038,8 +1047,10 @@ function handlePitLaneStateMachine(
   if (car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED') {
     car.pitTurnInCountdownSec = null;
     const inEntryZone = isInRangeT(car.t, entryStartT, entryCaptureEndT);
-    const entryThreshold = car.pitState === 'REQUESTED' ? 0.25 : 1.35;
-    const onEntrySpur = car.lateralOffset * pitDir > halfW + entryThreshold;
+    const onEntrySpur =
+      car.pitState === 'REQUESTED'
+        ? car.lateralOffset * pitDir > halfW + 0.25
+        : Boolean(track.isPlayer) && car.speedMs < 52 && car.lateralOffset * pitDir > halfW + 2.15;
 
     if (inEntryZone && onEntrySpur) {
       car.pitState = 'ENTERING';
@@ -1204,20 +1215,29 @@ function handlePitLaneStateMachine(
       const crewErr = Math.random() < car.pitCrewErrorProb ? 1.1 + Math.random() * 1.5 : 0;
       const wingFix = car.frontWingDamage >= 0.25 ? 4.2 : 0;
       const bonus = track.rewardPitBonusSec ?? 0;
-      car.pitTimerSec = Math.max(
+      const penaltyWaitSec = car.timePenaltySec > 0 ? car.timePenaltySec : 0;
+      const serviceSec = Math.max(
         1.65,
         car.teamBaseStopSec + car.pitTurnInBonusSec + bonus + crewErr + wingFix
       );
+      car.pitPenaltyRemainingSec = penaltyWaitSec;
+      car.pitTimerSec = penaltyWaitSec + serviceSec;
     }
     return true;
   }
 
-  // 5. SERVICING: Stationary at 0.0 km/h while crew changes all 4 tyres & repairs front wing
+  // 5. SERVICING: Stationary at 0.0 km/h while serving any FIA penalty wait, then changing all 4 tyres & repairing front wing
   if (car.pitState === 'SERVICING') {
     car.speedMs = 0;
     car.vLong = 0;
     car.headingOffset *= Math.exp(-12 * dt);
     car.steerApplied = 0;
+    if (car.pitPenaltyRemainingSec > 0) {
+      car.pitPenaltyRemainingSec = Math.max(0, car.pitPenaltyRemainingSec - dt);
+      if (car.pitPenaltyRemainingSec <= 0) {
+        car.timePenaltySec = 0;
+      }
+    }
     car.pitTimerSec -= dt;
     if (car.pitTimerSec <= 0) {
       car.compound = car.nextCompound;
@@ -1365,6 +1385,7 @@ export function resetCarToTrack(car: CarState): void {
   car.drsActive = false;
   car.pitExitMergeTimer = 0;
   car.pitTurnInCountdownSec = null;
+  car.pitPenaltyRemainingSec = 0;
   car.pitTurnInQuality = 'NONE';
   car.pitTurnInFeedbackTimer = 0;
   car.tunnelYOffset = 0;
