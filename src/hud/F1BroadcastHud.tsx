@@ -330,7 +330,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <div className="f1-tower-hdr">
                 <span className="mr-brand-pill-sm" title="MR Mega Racer">MR</span>
                 <span className="f1-tower-mode">
-                  {snap.sessionMode === 'RACE' ? 'RACE' : snap.sessionMode === 'QUALIFYING' ? 'QUALI' : 'PRAC'}
+                  {snap.sessionMode === 'RACE'
+                    ? 'RACE'
+                    : snap.sessionMode === 'QUALIFYING'
+                      ? (snap.qualiPhase ?? 'Q1')
+                      : 'PRAC'}
                 </span>
                 <span className="f1-tower-lap">
                   L{snap.lap}/{snap.totalLaps}
@@ -343,21 +347,26 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                 const winStart = Math.max(0, Math.min(rows.length - 3, pIdx - 1));
                 const miniRows = rows.slice(winStart, winStart + 3);
                 const fmtRowVal = (row: typeof rows[number]) =>
-                  row.retired
-                    ? 'DNF'
-                    : row.inPit
-                      ? 'PIT'
-                      : row.outLap && snap.sessionMode !== 'RACE'
-                        ? 'OUT'
-                        : row.pos === 1 && row.bestLapSec !== null
-                          ? formatLapTime(row.bestLapSec)
-                          : row.gapSec !== null
-                            ? `+${row.gapSec.toFixed(1)}`
-                            : '--';
+                  row.eliminated
+                    ? 'OUT'
+                    : row.retired
+                      ? 'DNF'
+                      : row.inPit
+                        ? 'PIT'
+                        : row.outLap && snap.sessionMode !== 'RACE'
+                          ? 'OUT'
+                          : row.pos === 1 && row.bestLapSec !== null
+                            ? formatLapTime(row.bestLapSec)
+                            : row.gapSec !== null
+                              ? `+${row.gapSec.toFixed(1)}`
+                              : '--';
                 return (
                   <div className="f1-mini-tower" aria-label="Position tower">
                     {miniRows.map((row) => (
-                      <div key={row.code} className={`f1-mt-row ${row.isPlayer ? 'is-player' : ''}`}>
+                      <div
+                        key={row.code}
+                        className={`f1-mt-row ${row.isPlayer ? 'is-player' : ''} ${row.inDangerZone ? 'is-danger' : ''} ${row.eliminated ? 'is-eliminated' : ''}`}
+                      >
                         <span className="f1-mt-pos">{row.pos}</span>
                         <i className="f1-mt-bar" style={{ background: row.teamHex }} />
                         <span className="f1-mt-code">{row.code}</span>
@@ -425,31 +434,47 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <div className="f1-tt-header-dark">
                 <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
                 <span>
-                  {snap.sessionMode === 'QUALIFYING' ? 'P1' : 'FL'}{' '}
+                  {snap.sessionMode === 'QUALIFYING' ? `${snap.qualiPhase ?? 'Q1'} P1` : 'FL'}{' '}
                   {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
                 </span>
               </div>
-              {snap.timingTower.map((row, i, arr) => (
-                <React.Fragment key={row.code}>
-                  {i > 0 && row.pos - arr[i - 1].pos > 1 && <div className="f1-tt-sep-dark" />}
-                  <div className={`f1-tt-row-dark ${row.isPlayer ? 'is-player' : ''}`}>
-                    <span className="f1-tt-pos">{row.pos}</span>
-                    <i className="f1-tt-bar" style={{ background: row.teamHex }} />
-                    <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
-                    <span className="f1-tt-time">
-                      {row.retired
-                        ? 'DNF'
-                        : row.inPit
-                          ? 'PIT'
-                          : row.pos === 1 && row.bestLapSec !== null
-                            ? formatLapTime(row.bestLapSec)
-                            : row.gapSec !== null
-                              ? `+${row.gapSec.toFixed(1)}`
-                              : '--'}
-                    </span>
-                  </div>
-                </React.Fragment>
-              ))}
+              {snap.timingTower.map((row, i, arr) => {
+                const cutPos = snap.sessionMode === 'QUALIFYING' ? snap.qualiCutPosition ?? null : null;
+                const showCutLine =
+                  cutPos !== null &&
+                  row.pos > cutPos &&
+                  (i === 0 || arr[i - 1].pos <= cutPos);
+                return (
+                  <React.Fragment key={row.code}>
+                    {showCutLine && (
+                      <div className="f1-tt-cut-line">
+                        KNOCKOUT ZONE — TOP {cutPos}
+                      </div>
+                    )}
+                    {!showCutLine && i > 0 && row.pos - arr[i - 1].pos > 1 && <div className="f1-tt-sep-dark" />}
+                    <div
+                      className={`f1-tt-row-dark ${row.isPlayer ? 'is-player' : ''} ${row.inDangerZone ? 'is-danger' : ''} ${row.eliminated ? 'is-eliminated' : ''}`}
+                    >
+                      <span className="f1-tt-pos">{row.pos}</span>
+                      <i className="f1-tt-bar" style={{ background: row.teamHex }} />
+                      <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
+                      <span className="f1-tt-time">
+                        {row.eliminated
+                          ? 'OUT'
+                          : row.retired
+                            ? 'DNF'
+                            : row.inPit
+                              ? 'PIT'
+                              : row.pos === 1 && row.bestLapSec !== null
+                                ? formatLapTime(row.bestLapSec)
+                                : row.gapSec !== null
+                                  ? `+${row.gapSec.toFixed(1)}`
+                                  : '--'}
+                      </span>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
             </div>
           )}
         </div>

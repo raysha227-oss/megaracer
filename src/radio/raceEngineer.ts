@@ -17,25 +17,40 @@ export interface EngineerInitConfig {
   teamPitStopSec: number;
 }
 
-// Strictly prefer Natural / Neural / Online / Enhanced / Premium English voices (skip robotic espeak/festival!)
-const PREFERRED_VOICE_PATTERNS = [
-  /Microsoft Ryan Online \(Natural\)/i,
-  /Microsoft Thomas Online \(Natural\)/i,
-  /Microsoft Libby Online \(Natural\)/i,
-  /Google UK English Male/i,
-  /Jamie \(Premium\)/i,
-  /Oliver \(Enhanced\)/i,
-  /Daniel \(Enhanced\)/i,
-  /Arthur \(Enhanced\)/i,
-  /\(Natural\)|Neural|Enhanced|Premium/i,
-  /Microsoft Ryan/i,
-  /Microsoft Oliver/i,
-  /Microsoft Guy/i,
-  /Daniel/i,
-  /Oliver/i,
-  /Arthur/i,
-  /George/i,
-];
+const DRIVER_SURNAME_MAP: Record<string, string> = {
+  VER: 'Verstappen',
+  HAD: 'Hadjar',
+  NOR: 'Norris',
+  PIA: 'Piastri',
+  LEC: 'Leclerc',
+  HAM: 'Hamilton',
+  RUS: 'Russell',
+  ANT: 'Antonelli',
+  ALO: 'Alonso',
+  STR: 'Stroll',
+  ALB: 'Albon',
+  SAI: 'Sainz',
+  LAW: 'Lawson',
+  LIN: 'Lindblad',
+  OCO: 'Ocon',
+  BEA: 'Bearman',
+  HUL: 'Hulkenberg',
+  BOR: 'Bortoleto',
+  GAS: 'Gasly',
+  COL: 'Colapinto',
+  PER: 'Perez',
+  BOT: 'Bottas',
+};
+
+function driverSurname(code: string): string {
+  const upper = code.trim().toUpperCase();
+  return DRIVER_SURNAME_MAP[upper] ?? code;
+}
+
+function driverClipId(code: string): string | null {
+  const upper = code.trim().toUpperCase();
+  return DRIVER_SURNAME_MAP[upper] ? `drv_${upper.toLowerCase()}` : null;
+}
 
 function pickVariant(pool: readonly string[]): string {
   return pool[Math.floor(Math.random() * pool.length)];
@@ -79,49 +94,30 @@ export class RaceEngineer {
   private pitWindowAnnounced = false;
   private currentBaseStopSec = 2.5;
 
-  private selectedVoice: SpeechSynthesisVoice | null = null;
-  private voiceIsHighQuality = false;
-  private voiceListenerAttached = false;
   private audioCtx: AudioContext | null = null;
   private staticGainNode: GainNode | null = null;
   private readonly clipCache = new Map<string, AudioBuffer | null>();
-  private activeClipSource: AudioBufferSourceNode | null = null;
+  private activeClipSources: AudioBufferSourceNode[] = [];
   private waveShaperCurve: Float32Array<ArrayBuffer> | null = null;
+  private unlockAttached = false;
 
   constructor() {
-    this.ensureVoiceSelection();
+    this.attachAudioUnlockListeners();
   }
 
-  private ensureVoiceSelection(): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const pick = () => {
-      const voices = window.speechSynthesis.getVoices();
-      if (!voices || voices.length === 0) return;
-      const cleanEnglish = voices.filter(
-        (v) => /^en/i.test(v.lang) && !/espeak|festival|mbrola|compact|synth/i.test(v.name)
-      );
-      if (cleanEnglish.length === 0) {
-        this.selectedVoice = null;
-        this.voiceIsHighQuality = false;
-        return;
+  private attachAudioUnlockListeners(): void {
+    if (this.unlockAttached || typeof window === 'undefined') return;
+    this.unlockAttached = true;
+    const unlock = () => {
+      const ctx = this.getAudioCtx();
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
       }
-      for (const pat of PREFERRED_VOICE_PATTERNS) {
-        const found = cleanEnglish.find((v) => pat.test(v.name));
-        if (found) {
-          this.selectedVoice = found;
-          this.voiceIsHighQuality = true;
-          return;
-        }
-      }
-      const gb = cleanEnglish.find((v) => /en[-_]GB/i.test(v.lang));
-      this.selectedVoice = gb ?? cleanEnglish[0] ?? null;
-      this.voiceIsHighQuality = Boolean(this.selectedVoice);
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
     };
-    pick();
-    if (!this.voiceListenerAttached) {
-      this.voiceListenerAttached = true;
-      window.speechSynthesis.addEventListener?.('voiceschanged', pick);
-    }
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
   }
 
   private getAudioCtx(): AudioContext | null {
@@ -146,7 +142,6 @@ export class RaceEngineer {
     try {
       const now = ctx.currentTime;
       if (!isEnd) {
-        // Classic crisp dual-tone intro beep (1180 Hz -> 1480 Hz)
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
@@ -159,7 +154,6 @@ export class RaceEngineer {
         osc.start(now);
         osc.stop(now + 0.072);
 
-        // Subtle bandpass-filtered VHF static bed during speech
         if (!this.staticGainNode) {
           const bufLen = Math.floor(ctx.sampleRate * 1.5);
           const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
@@ -180,9 +174,8 @@ export class RaceEngineer {
           src.start();
           this.staticGainNode = g;
         }
-        this.staticGainNode.gain.setTargetAtTime(0.0045, now, 0.015);
+        this.staticGainNode.gain.setTargetAtTime(0.004, now, 0.015);
       } else {
-        // Crisp PTT squelch release click
         if (this.staticGainNode) {
           this.staticGainNode.gain.setTargetAtTime(0, now, 0.015);
         }
@@ -200,6 +193,20 @@ export class RaceEngineer {
       }
     } catch {
       // Ignore autoplay / sandbox audio restrictions
+    }
+  }
+
+  private stopActiveClips(): void {
+    for (const src of this.activeClipSources) {
+      try {
+        src.stop();
+      } catch {
+        // Already stopped
+      }
+    }
+    this.activeClipSources = [];
+    if (this.staticGainNode && this.audioCtx) {
+      this.staticGainNode.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.015);
     }
   }
 
@@ -247,20 +254,9 @@ export class RaceEngineer {
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted) {
-      if (this.activeClipSource) {
-        try {
-          this.activeClipSource.stop();
-        } catch {
-          // Already stopped
-        }
-        this.activeClipSource = null;
-      }
-      if (this.staticGainNode && this.audioCtx) {
-        this.staticGainNode.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.015);
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      this.stopActiveClips();
+    } else {
+      this.getAudioCtx();
     }
   }
 
@@ -302,7 +298,7 @@ export class RaceEngineer {
     }
 
     if (params.damage.breakdownLabel && params.damage.breakdownLabel !== this.prevBreakdown) {
-      this.enqueue('DAMAGE', 3, `Stop the car — ${params.damage.breakdownLabel.toLowerCase()}. Pull off the line.`, 'breakdown', nowMs, 15_000);
+      this.enqueue('DAMAGE', 3, `Stop the car — ${params.damage.breakdownLabel.toLowerCase()}. Pull off the line.`, 'breakdown', nowMs, 15_000, 'breakdown');
     }
     this.prevBreakdown = params.damage.breakdownLabel;
 
@@ -320,19 +316,19 @@ export class RaceEngineer {
     const spMax = Math.max(params.damage.sidepodDamageL ?? 0, params.damage.sidepodDamageR ?? 0);
     const spBad = spMax >= 0.35;
     if (spBad && !this.prevSidepodDamaged) {
-      this.enqueue('DAMAGE', 2, 'Cooling down slightly from sidepod damage. Mind the temps.', 'sidepod', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Cooling down slightly from sidepod damage. Mind the temps.', 'sidepod', nowMs, 25_000, 'sidepod');
     }
     this.prevSidepodDamaged = spBad;
 
     const rwBad = (params.damage.rearWingDamage ?? 0) >= 0.35;
     if (rwBad && !this.prevRearWingDamaged) {
-      this.enqueue('DAMAGE', 2, 'Lost a bit of rear load. Easy on entry.', 'rearwing', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Lost a bit of rear load. Easy on entry.', 'rearwing', nowMs, 25_000, 'rearwing');
     }
     this.prevRearWingDamaged = rwBad;
 
     const suspBad = Boolean(params.damage.suspensionDamage && Math.max(...params.damage.suspensionDamage) >= 0.45);
     if (suspBad && !this.prevSuspDamaged) {
-      this.enqueue('DAMAGE', 2, 'Suspension took a knock. Wheel might pull a touch.', 'susp', nowMs, 25_000);
+      this.enqueue('DAMAGE', 2, 'Suspension took a knock. Wheel might pull a touch.', 'susp', nowMs, 25_000, 'susp');
     }
     this.prevSuspDamaged = suspBad;
 
@@ -462,9 +458,20 @@ export class RaceEngineer {
   }
 
   public reportCarStopped(driverCode: string, reason: string, nowMs = performance.now(), sector?: 1 | 2 | 3): void {
+    const name = driverSurname(driverCode);
     const shortReason = reason.toLowerCase().includes('power') ? 'engine issue' : reason.toLowerCase().includes('gear') ? 'gearbox' : 'stopped';
     const secTxt = sector ? ` in Sector ${sector}` : '';
-    this.enqueue('FLAG', 2, `Yellow${secTxt} — ${driverCode} ${shortReason}, off the line.`, `ret_${driverCode}`, nowMs, 20_000);
+    const suffixClip = sector === 1 ? 'stopped_s1' : sector === 2 ? 'stopped_s2' : sector === 3 ? 'stopped_s3' : 'stopped_gen';
+    const drvClip = driverClipId(driverCode);
+    this.enqueue(
+      'FLAG',
+      2,
+      `Yellow${secTxt} — ${name} ${shortReason}, off the line.`,
+      `ret_${driverCode}`,
+      nowMs,
+      20_000,
+      drvClip ? [drvClip, suffixClip] : suffixClip
+    );
   }
 
   public reportNoOvertake(text: string, nowMs = performance.now()): void {
@@ -488,12 +495,38 @@ export class RaceEngineer {
     nowMs = performance.now()
   ): void {
     if (Math.abs(gapSec) > 5.0 && event !== 'FAKE_PIT') return;
+    const name = driverSurname(rivalCode);
+    const drvClip = driverClipId(rivalCode);
     if (event === 'FAKE_PIT') {
-      this.enqueue('RIVAL', 2, `${rivalCode} dummy stop — stayed out.`, `fake_${rivalCode}`, nowMs, 12_000);
+      this.enqueue(
+        'RIVAL',
+        2,
+        `${name} dummy stop — stayed out.`,
+        `fake_${rivalCode}`,
+        nowMs,
+        12_000,
+        drvClip ? [drvClip, 'rival_fake'] : 'rival_fake'
+      );
     } else if (event === 'BOXING') {
-      this.enqueue('RIVAL', 2, `${rivalCode} boxed. Push now.`, `box_${rivalCode}`, nowMs, 12_000);
+      this.enqueue(
+        'RIVAL',
+        2,
+        `${name} boxed. Push now.`,
+        `box_${rivalCode}`,
+        nowMs,
+        12_000,
+        drvClip ? [drvClip, 'rival_box'] : 'rival_box'
+      );
     } else {
-      this.enqueue('RIVAL', 1, `${rivalCode} back out on fresh tyres.`, `exit_${rivalCode}`, nowMs, 15_000);
+      this.enqueue(
+        'RIVAL',
+        1,
+        `${name} back out on fresh tyres.`,
+        `exit_${rivalCode}`,
+        nowMs,
+        15_000,
+        drvClip ? [drvClip, 'rival_exit'] : 'rival_exit'
+      );
     }
   }
 
@@ -545,115 +578,108 @@ export class RaceEngineer {
     return curve;
   }
 
-  private playFallbackSpeech(priority: RadioPriority, text: string): void {
-    this.ensureVoiceSelection();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.voiceIsHighQuality && this.selectedVoice) {
-      if (priority === 3) window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.voice = this.selectedVoice;
-      utter.rate = 1.08 + (Math.random() * 0.04 - 0.02);
-      utter.pitch = 0.98 + (Math.random() * 0.04 - 0.02);
-      utter.volume = 0.88;
-      utter.onstart = () => this.playRadioChirp(false);
-      utter.onend = () => this.playRadioChirp(true);
-      window.speechSynthesis.speak(utter);
-    } else {
-      this.playRadioChirp(false);
-      if (typeof window !== 'undefined') {
-        window.setTimeout(() => this.playRadioChirp(true), 220);
-      }
+  private async loadClipBuffer(ctx: AudioContext, clipId: string): Promise<AudioBuffer | null> {
+    if (this.clipCache.has(clipId)) {
+      return this.clipCache.get(clipId) ?? null;
+    }
+    try {
+      const baseUrl = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+      const res = await fetch(`${baseUrl}radio/${clipId}.mp3`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const arr = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arr);
+      this.clipCache.set(clipId, decoded);
+      return decoded;
+    } catch {
+      this.clipCache.set(clipId, null);
+      return null;
     }
   }
 
-  /** Play pre-rendered neural British F1 engineer MP3 through an authentic VHF radio DSP chain. */
-  private playNeuralClip(clipId: string, priority: RadioPriority, fallbackText: string): void {
+  /** Play 1 or 2 pre-rendered neural British F1 engineer MP3s seamlessly through an authentic VHF radio DSP chain. */
+  private async playNeuralClips(clipIds: string[], priority: RadioPriority): Promise<void> {
     const ctx = this.getAudioCtx();
     if (!ctx || typeof fetch === 'undefined') {
-      this.playFallbackSpeech(priority, fallbackText);
-      return;
-    }
-
-    const startPlayback = (buffer: AudioBuffer) => {
-      if (this.muted) return;
-      if (this.activeClipSource) {
-        if (priority < 3) return;
-        try {
-          this.activeClipSource.stop();
-        } catch {
-          // Ignore already stopped source
-        }
-        this.activeClipSource = null;
-      }
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 340;
-      hp.Q.value = 0.7;
-
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 3100;
-      lp.Q.value = 0.75;
-
-      const shaper = ctx.createWaveShaper();
-      shaper.curve = this.getWaveShaperCurve();
-      shaper.oversample = '2x';
-
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -18;
-      comp.knee.value = 8;
-      comp.ratio.value = 6;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.08;
-
-      const gain = ctx.createGain();
-      gain.gain.value = 0.95;
-
-      source.connect(hp);
-      hp.connect(lp);
-      lp.connect(shaper);
-      shaper.connect(comp);
-      comp.connect(gain);
-      gain.connect(ctx.destination);
-
-      this.activeClipSource = source;
       this.playRadioChirp(false);
-      source.onended = () => {
-        if (this.activeClipSource === source) this.activeClipSource = null;
-        this.playRadioChirp(true);
-      };
-      source.start();
-    };
-
-    const cached = this.clipCache.get(clipId);
-    if (cached) {
-      startPlayback(cached);
-      return;
-    }
-    if (cached === null) {
-      this.playFallbackSpeech(priority, fallbackText);
+      if (typeof window !== 'undefined') window.setTimeout(() => this.playRadioChirp(true), 220);
       return;
     }
 
-    const baseUrl = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
-    const url = `${baseUrl}radio/${clipId}.mp3`;
-    fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.arrayBuffer();
-      })
-      .then((arr) => ctx.decodeAudioData(arr))
-      .then((buf) => {
-        this.clipCache.set(clipId, buf);
-        startPlayback(buf);
-      })
-      .catch(() => {
-        this.clipCache.set(clipId, null);
-        this.playFallbackSpeech(priority, fallbackText);
-      });
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Autoplay may still be blocked until next gesture
+      }
+    }
+
+    const buffers: AudioBuffer[] = [];
+    for (const id of clipIds) {
+      const buf = await this.loadClipBuffer(ctx, id);
+      if (buf) buffers.push(buf);
+    }
+    if (this.muted) return;
+    if (buffers.length === 0) {
+      this.playRadioChirp(false);
+      if (typeof window !== 'undefined') window.setTimeout(() => this.playRadioChirp(true), 220);
+      return;
+    }
+
+    if (this.activeClipSources.length > 0) {
+      if (priority < 3) return;
+      this.stopActiveClips();
+    }
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 340;
+    hp.Q.value = 0.7;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 3100;
+    lp.Q.value = 0.75;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.getWaveShaperCurve();
+    shaper.oversample = '2x';
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 8;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.08;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 1.15;
+
+    hp.connect(lp);
+    lp.connect(shaper);
+    shaper.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+
+    this.playRadioChirp(false);
+    let startAt = ctx.currentTime + 0.03;
+    const sources: AudioBufferSourceNode[] = [];
+    buffers.forEach((buf, idx) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(hp);
+      if (idx === buffers.length - 1) {
+        src.onended = () => {
+          if (this.activeClipSources === sources) {
+            this.activeClipSources = [];
+          }
+          this.playRadioChirp(true);
+        };
+      }
+      src.start(startAt);
+      sources.push(src);
+      startAt += Math.max(0.05, buf.duration - 0.05);
+    });
+    this.activeClipSources = sources;
   }
 
   private enqueue(
@@ -663,7 +689,7 @@ export class RaceEngineer {
     cooldownKey: string,
     nowMs: number,
     cooldownMs: number,
-    clipId?: string
+    clipId?: string | string[]
   ): void {
     const lastCat = this.categoryCooldowns.get(cooldownKey) ?? -100_000;
     if (nowMs - lastCat < cooldownMs) return;
@@ -686,10 +712,12 @@ export class RaceEngineer {
     };
 
     if (!this.muted) {
-      if (clipId) {
-        this.playNeuralClip(clipId, priority, text);
+      const ids = clipId ? (Array.isArray(clipId) ? clipId : [clipId]) : [];
+      if (ids.length > 0) {
+        void this.playNeuralClips(ids, priority);
       } else {
-        this.playFallbackSpeech(priority, text);
+        this.playRadioChirp(false);
+        if (typeof window !== 'undefined') window.setTimeout(() => this.playRadioChirp(true), 220);
       }
     }
   }

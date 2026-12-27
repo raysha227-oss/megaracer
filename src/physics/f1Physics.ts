@@ -54,6 +54,7 @@ export interface TrackPhysicsContext {
   drsZoneActive?: boolean;
   overtakeEligible?: boolean;
   isRaceSession?: boolean;
+  isQualifyingSession?: boolean;
   fullGpDistM?: number;
   isPlayer?: boolean;
 }
@@ -475,8 +476,9 @@ function stepCarPhysicsSingle(
   const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
   const lowGearTorque = car.gear <= 2 ? 1.22 : car.gear === 3 ? 1.10 : 1.0;
   // Authentic 2026 power/drag curve: ~311-330 km/h Corner Mode | ~328-347 km/h Straight Mode | ~350-363 km/h SM+OT+tow
-  const wheelTorqueCap = 20.6 * lowGearTorque * puTorqueLow;
-  const powerCurveAccel = (468 * puPowerTrait + ersPowerBoost * 88) / Math.max(19.5, speedMs);
+  const qualiPowerMult = track.isQualifyingSession ? 1.045 : 1.0;
+  const wheelTorqueCap = 22.8 * lowGearTorque * puTorqueLow * qualiPowerMult;
+  const powerCurveAccel = ((615 * puPowerTrait + ersPowerBoost * 138) * qualiPowerMult) / Math.max(19.0, speedMs);
   const basePowerAccel = Math.min(wheelTorqueCap, powerCurveAccel) * overheatCut;
 
   // Base tyre & surface grip multiplier (pure physical — ZERO fake rails!)
@@ -492,11 +494,12 @@ function stepCarPhysicsSingle(
     track.weatherGripMult *
     suspPenalty *
     puncturePenalty *
-    lineGripMult;
+    lineGripMult *
+    (track.isQualifyingSession ? 1.032 : 1.0);
 
   // True 2026 Ground-Effect Downforce (referenced to V_AERO_REF = 75 m/s = 270 km/h):
   const aeroSpeedSq = Math.min(1.52, (speedMs / V_AERO_REF) * (speedMs / V_AERO_REF));
-  const totalAeroG = 3.32 * aeroDownforceTrait * aeroSpeedSq * floorSealMult * floorPenalty;
+  const totalAeroG = 3.88 * aeroDownforceTrait * aeroSpeedSq * floorSealMult * floorPenalty;
   // 2026 Active Aero Straight Mode (SM): BOTH front and rear wings flatten symmetrically!
   const smAeroScale = drsOpen ? 0.88 : 1.0;
   const frontAeroShare = clamp(0.43 * smAeroScale * wingPenalty + aeroBalanceFront, 0.28, 0.52);
@@ -523,7 +526,7 @@ function stepCarPhysicsSingle(
   const drsDragMult = drsOpen ? 0.785 : 1.0;
   const dmgDragMult = 1.0 + sidepodDmg * 0.14 + car.rearWingDamage * 0.08 + car.frontWingDamage * 0.06;
   const aeroDrag =
-    0.000558 *
+    0.000738 *
     aeroDragTrait *
     drsDragMult *
     dmgDragMult *
@@ -545,7 +548,7 @@ function stepCarPhysicsSingle(
   const frontBiasFrac = clamp(car.brakeBiasPct / 100, 0.48, 0.64);
   const brakeBiasEff = 1.0 - Math.abs(car.brakeBiasPct - 56) * 0.011;
   const maxBrakeDecel =
-    (18.2 + 4.5 * totalAeroG) *
+    (17.6 + 3.95 * totalAeroG) *
     Math.min(1.28, envGrip) *
     brakeBiasEff;
 
@@ -759,9 +762,10 @@ function stepCarPhysicsSingle(
     }
 
     // Induced tire cornering scrub: pinching a tight angle or sliding wide scrubs real longitudinal speed!
+    const pinchFactor = 0.42 + 0.78 * smoothstep((Math.abs(shapedSteer) - 0.42) / 0.48);
     cornerScrub =
-      Math.abs(Fyf * sinD) +
-      0.38 * (Math.abs(Fyf * Math.sin(alphaF)) + Math.abs(Fyr * Math.sin(alphaR)));
+      pinchFactor * Math.abs(Fyf * sinD) +
+      0.20 * (Math.abs(Fyf * Math.sin(alphaF)) + Math.abs(Fyr * Math.sin(alphaR)));
 
     // Slope gravity component (uphill Eau Rouge / Spielberg T1 / COTA T1 pulls back; downhill accelerates!)
     const slopeAccel = -GRAVITY * Math.sin(SCRATCH_SAMPLE.pitch) * Math.cos(car.headingOffset);

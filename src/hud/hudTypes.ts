@@ -77,6 +77,8 @@ export interface TimingTowerEntry {
   inPit: boolean;
   outLap: boolean;
   retired: boolean;
+  eliminated?: boolean;
+  inDangerZone?: boolean;
 }
 
 export interface MinimapDot {
@@ -129,6 +131,9 @@ export interface CalmHudSnapshot {
   sectorStatuses: [SectorStatus, SectorStatus, SectorStatus];
   fastestLapSec: number | null;
   fastestQualiSec: number | null;
+  qualiPhase?: 'Q1' | 'Q2' | 'Q3';
+  qualiCutPosition?: number | null;
+  qualiActiveCount?: number;
   timingTower?: TimingTowerEntry[];
   flag: RaceFlag;
   incidentSector?: 1 | 2 | 3 | null;

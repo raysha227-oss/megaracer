@@ -89,7 +89,7 @@ const SESSION_CARDS: Array<{
     mode: 'QUALIFYING',
     step: '2',
     title: 'Qualifying',
-    subtitle: 'Staggered flying laps set the provisional Race starting grid.',
+    subtitle: '3-stage F1 knockout (Q1 top 16 → Q2 top 10 → Q3 pole shootout).',
   },
   {
     mode: 'RACE',
@@ -184,7 +184,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
 
   const lapsToRun = useMemo(() => {
     if (sessionMode === 'PRACTICE') return 99;
-    if (sessionMode === 'QUALIFYING') return 3;
+    if (sessionMode === 'QUALIFYING') return 2;
     return Math.max(1, Math.min(selectedTrack.laps, Math.round(customLaps || 5)));
   }, [sessionMode, customLaps, selectedTrack]);
 

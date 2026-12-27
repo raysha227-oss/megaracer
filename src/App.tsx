@@ -11,7 +11,7 @@ import {
 import { F1BroadcastHud } from './hud/F1BroadcastHud';
 import { createHudBridge, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
-import type { FullTeamEntry } from './ai/raceControl';
+import type { FullTeamEntry, QualiStageSummary } from './ai/raceControl';
 import type { TrackData2026 } from './track/trackRuntime2026';
 
 const ALL_TRACKS = tracksJson.tracks as unknown as TrackData2026[];
@@ -29,8 +29,10 @@ interface FinishSummary {
     penaltySec?: number;
     retired: boolean;
     isPlayer: boolean;
+    qualiEliminatedIn?: 'Q1' | 'Q2' | null;
   }>;
   qualifyingGrid?: QualifyingGridSlot[];
+  qualiPlayerEliminated?: boolean;
   pointsMultiplier: number;
 }
 
@@ -170,6 +172,7 @@ const GameViewport: React.FC<{
   const [pointerLocked, setPointerLocked] = useState(false);
   const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(config.assistMode);
+  const [qualiStageModal, setQualiStageModal] = useState<QualiStageSummary | null>(null);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -187,6 +190,7 @@ const GameViewport: React.FC<{
       callbacks: {
         onPauseChange: (p) => setPaused(p),
         onPointerLockChange: (locked) => setPointerLocked(locked),
+        onQualiStageComplete: (summary) => setQualiStageModal(summary),
         onSessionFinish,
       },
     });
@@ -380,6 +384,66 @@ const GameViewport: React.FC<{
         </div>
       )}
 
+      {qualiStageModal && !finishSummary && (
+        <div className="f1-results-overlay" role="dialog" aria-modal="true" aria-label="Qualifying Stage Complete">
+          <div className="f1-modal-card">
+            <h2>
+              {qualiStageModal.completedPhase} Complete — Advanced to {qualiStageModal.nextPhase}!
+            </h2>
+            <p className="f1-modal-sub">
+              Your {qualiStageModal.completedPhase} result: P{qualiStageModal.playerPos} ({formatLap(qualiStageModal.playerBestLapSec)}). Eliminated: {qualiStageModal.eliminatedCodes.join(', ')}.
+            </p>
+            <div className="f1-results-scroll">
+              <table className="f1-results-table">
+                <thead>
+                  <tr>
+                    <th>Pos</th>
+                    <th>Driver</th>
+                    <th>Team</th>
+                    <th>Best Lap</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {qualiStageModal.standings.map((row) => (
+                    <tr
+                      key={row.code}
+                      className={row.isPlayer ? 'player-row' : row.eliminated ? 'is-eliminated' : ''}
+                    >
+                      <td>P{row.pos}</td>
+                      <td>
+                        {row.name}
+                        {row.eliminatedIn && (
+                          <span className="f1-q-badge">OUT {row.eliminatedIn}</span>
+                        )}
+                      </td>
+                      <td>{row.team}</td>
+                      <td>{formatLap(row.bestLap)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="f1-modal-actions">
+              <button
+                type="button"
+                className="f1-btn f1-btn-primary"
+                onClick={() => {
+                  setQualiStageModal(null);
+                  engineRef.current?.advanceQualiStage();
+                }}
+              >
+                {qualiStageModal.nextPhase === 'Q3'
+                  ? 'Start Q3 Shootout (Top 10) →'
+                  : 'Start Q2 (Top 16) →'}
+              </button>
+              <button type="button" className="f1-btn" onClick={onExitToHub}>
+                Return to Hub
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {finishSummary && (
         <div className="f1-results-overlay" role="dialog" aria-modal="true" aria-label="Session Results">
           <div className="f1-modal-card">
@@ -390,32 +454,48 @@ const GameViewport: React.FC<{
             </h2>
             <p className="f1-modal-sub">
               {finishSummary.sessionMode === 'QUALIFYING'
-                ? 'Grid locked for the Race.'
+                ? (() => {
+                    const pRow = finishSummary.standings.find((r) => r.isPlayer);
+                    if (finishSummary.qualiPlayerEliminated && pRow) {
+                      return `Knocked out in ${pRow.qualiEliminatedIn ?? 'Q1'} · Starting P${pRow.pos} on the Race Grid`;
+                    }
+                    return 'Grid locked for the Race.';
+                  })()
                 : `Points Multiplier: ${finishSummary.pointsMultiplier.toFixed(2)}×`}
             </p>
-            <table className="f1-results-table">
-              <thead>
-                <tr>
-                  <th>Pos</th>
-                  <th>Driver</th>
-                  <th>Team</th>
-                  <th>Best Lap</th>
-                </tr>
-              </thead>
-              <tbody>
-                {finishSummary.standings.slice(0, 10).map((row) => (
-                  <tr key={row.code} className={row.isPlayer ? 'player-row' : ''}>
-                    <td>P{row.pos}</td>
-                    <td>
-                      {row.name}
-                      {row.penaltySec && row.penaltySec > 0 ? ` (+${row.penaltySec}s)` : ''}
-                    </td>
-                    <td>{row.team}</td>
-                    <td>{row.retired ? 'RETIRED' : formatLap(row.bestLap)}</td>
+            <div className="f1-results-scroll">
+              <table className="f1-results-table">
+                <thead>
+                  <tr>
+                    <th>Pos</th>
+                    <th>Driver</th>
+                    <th>Team</th>
+                    <th>Best Lap</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(finishSummary.sessionMode === 'QUALIFYING'
+                    ? finishSummary.standings
+                    : finishSummary.standings.slice(0, 10)
+                  ).map((row) => (
+                    <tr key={row.code} className={row.isPlayer ? 'player-row' : ''}>
+                      <td>P{row.pos}</td>
+                      <td>
+                        {row.name}
+                        {finishSummary.sessionMode === 'QUALIFYING' && (
+                          <span className={`f1-q-badge ${row.qualiEliminatedIn ? '' : 'q3'}`}>
+                            {row.qualiEliminatedIn ?? 'Q3'}
+                          </span>
+                        )}
+                        {row.penaltySec && row.penaltySec > 0 ? ` (+${row.penaltySec}s)` : ''}
+                      </td>
+                      <td>{row.team}</td>
+                      <td>{row.retired ? 'RETIRED' : formatLap(row.bestLap)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <div className="f1-modal-actions">
               {finishSummary.sessionMode === 'QUALIFYING' && (
                 <button type="button" className="f1-btn f1-btn-primary" onClick={onStartRaceFromQuali}>

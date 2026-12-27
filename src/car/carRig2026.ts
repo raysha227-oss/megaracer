@@ -1275,7 +1275,7 @@ export class CarRig2026 {
     this.lcdTexture.generateMipmaps = false;
     this.lcdTexture.minFilter = THREE.LinearFilter;
     this.lcdTexture.magFilter = THREE.LinearFilter;
-    this.buildCockpitSubRig(carbonMat, secondaryMat);
+    this.buildCockpitSubRig(carbonMat);
     this.root.add(this.cockpitSubRig);
 
     // --- 10. OPTIONAL 3D REAR-VIEW MIRROR RENDER TARGET (strictly Sharp mode opt-in) ---
@@ -1322,7 +1322,7 @@ export class CarRig2026 {
     });
   }
 
-  private buildCockpitSubRig(carbonMat: THREE.Material, gloveMat: THREE.Material): void {
+  private buildCockpitSubRig(carbonMat: THREE.Material): void {
     // Positioned at (0, 0.652, -0.46), tilted back (-0.28 rad) so ALL 15 LEDs, LCD & 4 rotary dials fit cleanly!
     this.wheelTiltGroup.position.set(0.0, 0.652, -0.46);
     this.wheelTiltGroup.rotation.order = 'XYZ';
@@ -1459,41 +1459,6 @@ export class CarRig2026 {
       grip.position.set(s * 0.123, -0.008, 0.005);
       grip.rotation.z = s * -0.12;
       this.wheelSpinGroup.add(grip);
-
-      // Driver racing glove & wrapped fingers gripping the butterfly handle
-      const palm = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.032, 0.062, 0.026)),
-        gloveMat
-      );
-      palm.position.set(s * 0.128, -0.008, 0.008);
-      palm.rotation.set(0.10, s * -0.18, s * -0.12);
-      this.wheelSpinGroup.add(palm);
-
-      const knuckleGuard = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.024, 0.040, 0.008)),
-        carbonMat
-      );
-      knuckleGuard.position.set(s * 0.128, -0.004, 0.020);
-      knuckleGuard.rotation.set(0.10, s * -0.18, s * -0.12);
-      this.wheelSpinGroup.add(knuckleGuard);
-
-      const thumb = new THREE.Mesh(
-        this.trackGeo(new THREE.CapsuleGeometry(0.008, 0.024, 4, 8)),
-        gloveMat
-      );
-      thumb.position.set(s * 0.108, 0.014, 0.014);
-      thumb.rotation.set(0.22, 0, s * 0.72);
-      this.wheelSpinGroup.add(thumb);
-
-      // Compact Nomex wrist cuff tucked cleanly behind the handle
-      const wrist = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.016, 0.019, 0.042, 10)),
-        gloveMat
-      );
-      wrist.rotation.x = Math.PI * 0.5;
-      wrist.rotation.z = s * 0.15;
-      wrist.position.set(s * 0.132, -0.024, 0.026);
-      this.wheelSpinGroup.add(wrist);
 
       const tw = new THREE.Mesh(thumbWheelGeo, this.trackMat(new THREE.MeshLambertMaterial({ color: s < 0 ? 0xfacc15 : 0x38bdf8 })));
       tw.position.set(s * 0.104, 0.030, 0.010);

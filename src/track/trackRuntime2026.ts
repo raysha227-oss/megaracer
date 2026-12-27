@@ -1394,11 +1394,11 @@ export class TrackRuntime2026 {
       let outerExtra: number;
       if (frac < entryLineFrac) {
         const u = smoothstep(frac / entryLineFrac);
-        innerExtra = -0.25 + 2.10 * u;     // Peels cleanly off main track white line to dividing pit wall (+1.85m)
-        outerExtra = 0.65 + 10.80 * u;     // Widens smoothly into full two-lane pit complex (+11.45m)
+        innerExtra = -0.35;                  // Fully sealed onto main track asphalt before the dividing wall starts
+        outerExtra = 0.65 + 11.40 * u;       // Widens smoothly into full two-lane pit complex (+12.05m)
       } else if (frac <= exitLineFrac) {
-        innerExtra = 1.85;                 // Dividing pit wall edge
-        outerExtra = 11.45;                // Full Fast Lane + Painted Transition + Working Apron width!
+        innerExtra = 1.85;                   // Dividing pit wall edge
+        outerExtra = 12.05;                  // Full Fast Lane + Painted Transition + Working Apron width!
       } else {
         const exitU = (frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac);
         const u = smoothstep(exitU);
@@ -1406,7 +1406,7 @@ export class TrackRuntime2026 {
         const taperU = exitU < 0.55 ? 0 : smoothstep((exitU - 0.55) / 0.45);
         const apronFade = smoothstep(Math.min(1, exitU / 0.22));
         innerExtra = 1.85 * (1 - u) - 0.25 * u;
-        outerExtra = (11.45 - 5.85 * apronFade) * (1 - taperU) + 0.55 * taperU;
+        outerExtra = (12.05 - 6.45 * apronFade) * (1 - taperU) + 0.55 * taperU;
       }
 
       const edgeA = pitDir * (halfW + innerExtra);
@@ -1435,8 +1435,11 @@ export class TrackRuntime2026 {
       }
       blBase += 2;
 
-      // Iconic F1 25 Emerald/Cyan painted FIA transition strip separating Fast Lane (4.15m) from Working Pit Apron (8.95m)!
-      if (frac >= entryLineFrac && frac <= exitLineFrac) {
+      // Iconic FIA transition strip separating Fast Lane from Working Pit Apron (white at Monaco, magenta entry strip at Monza!)
+      if (
+        (frac >= entryLineFrac && frac <= exitLineFrac) ||
+        (this.data.id === 'monza' && frac < entryLineFrac && frac > entryLineFrac * 0.25)
+      ) {
         const sA = pitDir * (halfW + 6.05);
         const sB = pitDir * (halfW + 7.15);
         const sIn = Math.min(sA, sB);
@@ -1468,7 +1471,8 @@ export class TrackRuntime2026 {
       }
     }
 
-    const pitAsphaltTex = this.trackTex(createAsphaltTexture('#393f48', this.maxAniso));
+    const pitAsphaltColor = this.data.id === 'monaco' ? '#7b4742' : '#393f48';
+    const pitAsphaltTex = this.trackTex(createAsphaltTexture(pitAsphaltColor, this.maxAniso));
     const pitGeo = this.trackGeo(new THREE.BufferGeometry());
     pitGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
     pitGeo.setAttribute('uv', new THREE.Float32BufferAttribute(pUv, 2));
@@ -1495,9 +1499,11 @@ export class TrackRuntime2026 {
       const stripeGeo = this.trackGeo(new THREE.BufferGeometry());
       stripeGeo.setAttribute('position', new THREE.Float32BufferAttribute(stripePos, 3));
       stripeGeo.setIndex(stripeIdx);
+      const stripeColor =
+        this.data.id === 'monaco' ? 0xf8fafc : this.data.id === 'monza' ? 0xd946ef : 0x10b981;
       const stripeMesh = new THREE.Mesh(
         stripeGeo,
-        this.trackMat(new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide }))
+        this.trackMat(new THREE.MeshBasicMaterial({ color: stripeColor, side: THREE.DoubleSide }))
       );
       this.freezeStatic(stripeMesh);
       this.group.add(stripeMesh);
@@ -1589,14 +1595,14 @@ export class TrackRuntime2026 {
     const pitCueT = wrapT(entryStartT - 0.008);
     const pitCueHW = this.getHalfWidthAt(pitCueT);
     this.sampleAt(pitCueT, s);
-    const pitCueTex = this.trackTex(createSignTexture(pitDir > 0 ? 'PIT >' : '< PIT', '#facc15', '#0f172a', '#0f172a', this.maxAniso));
+    const pitCueTex = this.trackTex(createSignTexture(pitDir > 0 ? 'PIT ENTRY >' : '< PIT ENTRY', '#facc15', '#0f172a', '#0f172a', this.maxAniso));
     const pitCueGrp = new THREE.Group();
     pitCueGrp.position.set(s.px + s.rx * pitDir * (pitCueHW + 4.8), s.py, s.pz + s.rz * pitDir * (pitCueHW + 4.8));
     pitCueGrp.rotation.y = s.yaw;
     const pitCuePost = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 2.6, 0.18)), gateMat);
     pitCuePost.position.set(0, 1.3, 0);
     const pitCueBoard = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(2.6, 1.35, 0.16)),
+      this.trackGeo(new THREE.BoxGeometry(3.2, 1.35, 0.16)),
       this.trackMat(new THREE.MeshBasicMaterial({ map: pitCueTex }))
     );
     pitCueBoard.position.set(0, 2.65, 0);
@@ -1604,7 +1610,7 @@ export class TrackRuntime2026 {
     this.freezeStatic(pitCueGrp);
     this.group.add(pitCueGrp);
 
-    // Orange/white FIA safety bollard & green release lamp at pit exit (skip on Yas Marina tunnel mouth!)
+    // Orange/white FIA safety bollard, slashed end-of-speed-limit sign & green release lamp at pit exit (skip on Yas Marina tunnel mouth!)
     if (!isYasTunnel) {
       const exitHW = this.getHalfWidthAt(pit.exitLineT);
       this.sampleAt(pit.exitLineT, s);
@@ -1616,13 +1622,20 @@ export class TrackRuntime2026 {
       this.freezeStatic(exitBollard);
       this.group.add(exitBollard);
 
-      const exitPole = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 3.6, 0.24)), gateMat);
-      exitPole.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 1.8, s.pz + s.rz * pitDir * (exitHW + 2.0));
-      const exitLamp = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.34, 10)), this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide })));
-      exitLamp.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 3.4, s.pz + s.rz * pitDir * (exitHW + 2.0) + 0.14);
+      const exitPole = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 3.8, 0.24)), gateMat);
+      exitPole.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 1.9, s.pz + s.rz * pitDir * (exitHW + 2.0));
+      const exitLamp = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.32, 10)), this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide })));
+      exitLamp.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 3.55, s.pz + s.rz * pitDir * (exitHW + 2.0) + 0.14);
       exitLamp.rotation.y = s.yaw;
-      this.freezeStatic(exitPole); this.freezeStatic(exitLamp);
-      this.group.add(exitPole, exitLamp);
+      const endLimitTex = this.trackTex(createSignTexture(`${pit.speedLimitKmh}/`, '#f8fafc', '#0f172a', '#475569', this.maxAniso));
+      const endLimitMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.PlaneGeometry(1.15, 1.15)),
+        this.trackMat(new THREE.MeshBasicMaterial({ map: endLimitTex, side: THREE.DoubleSide }))
+      );
+      endLimitMesh.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 2.55, s.pz + s.rz * pitDir * (exitHW + 2.0) + 0.15);
+      endLimitMesh.rotation.y = s.yaw;
+      this.freezeStatic(exitPole); this.freezeStatic(exitLamp); this.freezeStatic(endLimitMesh);
+      this.group.add(exitPole, exitLamp, endLimitMesh);
     }
 
     // Full Multi-Story Pit Building + 11 Team Garages dynamically sized cleanly past entryLineT!

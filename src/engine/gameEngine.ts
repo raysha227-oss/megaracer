@@ -5,7 +5,7 @@ import { F1CameraController } from '../car/f1CameraController';
 import { TrackRuntime2026, forwardDeltaT, deltaT, type FrenetSample, type TrackData2026 } from '../track/trackRuntime2026';
 import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
-import { RaceControl2026, type FullTeamEntry } from '../ai/raceControl';
+import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
 import { resetCarToTrack } from '../physics/f1Physics';
 import type { CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
 import type { ProjectedDriverTag } from '../hud/driverTags2D';
@@ -52,10 +52,22 @@ declare global {
 export interface GameEngineCallbacks {
   onPauseChange: (paused: boolean) => void;
   onPointerLockChange?: (locked: boolean) => void;
+  onQualiStageComplete?: (summary: QualiStageSummary) => void;
   onSessionFinish: (data: {
     sessionMode: SessionLaunchConfig['sessionMode'];
-    standings: Array<{ pos: number; code: string; name: string; team: string; bestLap: number | null; penaltySec?: number; retired: boolean; isPlayer: boolean }>;
+    standings: Array<{
+      pos: number;
+      code: string;
+      name: string;
+      team: string;
+      bestLap: number | null;
+      penaltySec?: number;
+      retired: boolean;
+      isPlayer: boolean;
+      qualiEliminatedIn?: 'Q1' | 'Q2' | null;
+    }>;
     qualifyingGrid?: QualifyingGridSlot[];
+    qualiPlayerEliminated?: boolean;
     pointsMultiplier: number;
   }) => void;
 }
@@ -102,6 +114,7 @@ export class F1GameEngine {
   private disposed = false;
   private paused = false;
   private finishedEmitted = false;
+  private qualiStageNotified = false;
   private powerMode: PowerMode;
   private targetFps = 60;
   private currentDpr = 1.0;
@@ -403,6 +416,15 @@ export class F1GameEngine {
   public resetCar(): void {
     resetCarToTrack(this.raceCtrl.player.state);
     this.inputCtrl.resetSteering();
+  }
+
+  public advanceQualiStage(): void {
+    if (!this.raceCtrl.advanceToNextQualiStage()) return;
+    this.qualiStageNotified = false;
+    this.inputCtrl.onNewLap();
+    this.inputCtrl.resetSteering();
+    this.publishCalmSnapshot(performance.now());
+    this.setPaused(false);
   }
 
   private readonly onResize = (): void => {
@@ -746,22 +768,34 @@ export class F1GameEngine {
       this.publishCalmSnapshot(nowMs);
     }
 
+    if (
+      this.raceCtrl.qualiStageComplete &&
+      !this.qualiStageNotified &&
+      this.raceCtrl.qualiStageSummary
+    ) {
+      this.qualiStageNotified = true;
+      this.publishCalmSnapshot(nowMs);
+      this.callbacks.onQualiStageComplete?.(this.raceCtrl.qualiStageSummary);
+    }
+
     if (this.raceCtrl.raceFinished && !this.finishedEmitted) {
       this.finishedEmitted = true;
       const standings = this.raceCtrl.getStandings().map((r, i) => ({
-        pos: i + 1,
+        pos: this.config.sessionMode === 'QUALIFYING' && r.qualiLockedPos ? r.qualiLockedPos : i + 1,
         code: r.driverCode,
         name: r.driverName,
         team: r.teamShortName,
-        bestLap: r.state.bestLapSec,
+        bestLap: r.qualiEliminated ? (r.qualiLockedBestLapSec ?? r.state.bestLapSec) : r.state.bestLapSec,
         penaltySec: r.state.timePenaltySec,
         retired: r.state.retired,
         isPlayer: r.isPlayer,
+        qualiEliminatedIn: r.qualiEliminatedIn,
       }));
       this.callbacks.onSessionFinish({
         sessionMode: this.config.sessionMode,
         standings,
         qualifyingGrid: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.getQualifyingGrid() : undefined,
+        qualiPlayerEliminated: this.raceCtrl.qualiPlayerEliminated,
         pointsMultiplier: this.engineer.rewards.pointsMultiplier,
       });
     }
@@ -917,6 +951,12 @@ export class F1GameEngine {
       sectorStatuses: [...this.raceCtrl.playerSectorStatuses] as CalmHudSnapshot['sectorStatuses'],
       fastestLapSec: this.raceCtrl.fastestLapSec,
       fastestQualiSec: this.raceCtrl.fastestQualiSec,
+      qualiPhase: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiPhase : undefined,
+      qualiCutPosition: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiCutPosition : null,
+      qualiActiveCount:
+        this.config.sessionMode === 'QUALIFYING'
+          ? this.raceCtrl.racers.filter((r) => !r.qualiEliminated).length
+          : this.raceCtrl.racers.length,
       timingTower: this.raceCtrl.getTimingTower(),
       flag: this.raceCtrl.flag,
       incidentSector: this.raceCtrl.incidentSector,
