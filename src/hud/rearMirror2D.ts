@@ -43,14 +43,19 @@ export function drawRearMirror2D(
   const cy = height * 0.50;
   const rxMax = Math.min(width, height) * 0.45;
 
-  // Sleek ACC dark-tinted circular radar reticle
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  // Light circular radar reticle matching unified HUD
+  ctx.fillStyle = 'rgba(252, 253, 255, 0.90)';
   ctx.beginPath();
   ctx.arc(cx, cy, rxMax + 2, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.20)';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.20)';
   ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, rxMax + 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
   for (const r of [rxMax * 0.48, rxMax]) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -58,7 +63,7 @@ export function drawRearMirror2D(
   }
 
   // Subtle crosshairs
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
   ctx.beginPath();
   ctx.moveTo(cx, cy - rxMax);
   ctx.lineTo(cx, cy + rxMax);
@@ -96,8 +101,8 @@ export function drawRearMirror2D(
     ctx.fillRect(x - cw * 0.58, y - ch * 0.5, cw * 1.16, 1.8);
   };
 
-  // Player car (crisp white center silhouette)
-  drawF1Car(cx, cy, '#f8fafc', 'rgba(15,23,42,0.8)');
+  // Player car (crisp dark center silhouette on light radar)
+  drawF1Car(cx, cy, '#0f172a', '#ffffff');
 
   // Nearby rivals colored by overlap threat
   for (let i = 0; i < count; i++) {
@@ -113,7 +118,7 @@ export function drawRearMirror2D(
       ox,
       oy,
       isOverlap ? '#ef4444' : isClose ? '#f59e0b' : b.colorHex,
-      isOverlap ? '#ffffff' : 'rgba(15,23,42,0.65)'
+      isOverlap ? '#991b1b' : 'rgba(15, 23, 42, 0.45)'
     );
   }
   return true;

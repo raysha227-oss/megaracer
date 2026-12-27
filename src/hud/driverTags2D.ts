@@ -47,15 +47,18 @@ export function drawDriverTags2D(
     const alpha = t.distM > 70 ? Math.max(0.38, 1 - (t.distM - 70) / 110) : 1;
     ctx.globalAlpha = alpha;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.beginPath();
     ctx.roundRect(bx, by, w, h, 3);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.20)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     ctx.fillStyle = t.teamHex;
     ctx.fillRect(bx, by + 2, 3, h - 4);
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = '#0f172a';
     ctx.fillText(t.code, t.x + 1.5, by + h * 0.5 + 0.5);
   }
   ctx.globalAlpha = 1;

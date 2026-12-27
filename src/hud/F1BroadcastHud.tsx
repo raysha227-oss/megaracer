@@ -229,14 +229,14 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       const r = Math.min(w, h) * 0.40;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.32)';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
       ctx.lineWidth = 4;
       ctx.stroke();
       // Start/finish tick at top
       ctx.beginPath();
       ctx.moveTo(cx, cy - r - 5);
       ctx.lineTo(cx, cy - r + 5);
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 2;
       ctx.stroke();
       for (let i = 0; i < count; i++) {
@@ -249,7 +249,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
         ctx.fill();
         if (d.isPlayer) {
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = '#0f172a';
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
