@@ -601,11 +601,29 @@ function stepCarPhysicsSingle(
   }
 
   // Rear drive demand & Traction Control (default LOW/HIGH planted like GoRaceF1; OFF keeps clean controllable sensitivity!)
-  let driveAccel = car.inReverse ? 0 : effThrottle * basePowerAccel * bogPenalty;
-  const tcLongLimit = car.tcAbsLevel === 'HIGH' ? 0.76 : car.tcAbsLevel === 'LOW' ? 0.90 : 1.18;
+  let launchEffMult = 1.0;
+  if (!car.inReverse && car.launchEffectTimerSec > 0) {
+    car.launchEffectTimerSec = Math.max(0, car.launchEffectTimerSec - stepDt);
+    const timerFade = clamp(car.launchEffectTimerSec / 1.2, 0, 1);
+    const speedFade = 1 - smoothstep((speedMs - 34) / 14);
+    launchEffMult = 1 + (car.launchTorqueMult - 1) * timerFade * speedFade;
+    if (car.launchEffectTimerSec <= 0) {
+      car.launchTorqueMult = 1.0;
+    }
+  }
+  let driveAccel = car.inReverse ? 0 : effThrottle * basePowerAccel * bogPenalty * launchEffMult;
+  const baseTcLimit = car.tcAbsLevel === 'HIGH' ? 0.76 : car.tcAbsLevel === 'LOW' ? 0.90 : 1.18;
+  const tcLongLimit = launchEffMult > 1.0 ? baseTcLimit * launchEffMult : baseTcLimit;
   const rearLongCap = rearCapRaw * 1.12;
   if (!car.inReverse && driveAccel > rearLongCap * tcLongLimit && car.tcAbsLevel !== 'OFF') {
     driveAccel = rearLongCap * tcLongLimit;
+  }
+  if (!car.inReverse && car.launchWheelspin > 0.01) {
+    if (car.launchWheelspin > 0.25 && speedMs < 34 && input.throttle > 0.45) {
+      car.rearSlipRatio = Math.max(car.rearSlipRatio, 1.08 + 0.25 * car.launchWheelspin);
+      car.bumpIntensity = Math.max(car.bumpIntensity, 0.14 * car.launchWheelspin);
+    }
+    car.launchWheelspin = Math.max(0, car.launchWheelspin - 0.8 * stepDt);
   }
   const lowGearOversteerFactor = 1.0;
   const rearDriveDemand = clamp(

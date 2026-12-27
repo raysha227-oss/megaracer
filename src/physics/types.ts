@@ -21,6 +21,7 @@ export interface DriverInput {
   deploy: boolean;  // Space / E (Manual Override / Push)
   togglePit: boolean; // P (Request / Cancel Box / Pit Turn-In)
   toggleDrs?: boolean; // F (Manual FIA DRS toggle)
+  clutch?: boolean;    // Shift (Standing-start launch clutch)
 }
 
 export interface SurfacePhysics {
@@ -172,6 +173,9 @@ export interface CarState {
   pitExitMergeTimer: number;
   missedPitEntryTimer: number; // > 0 informs driver they stayed out past entry line
   tunnelYOffset: number;       // vertical dip in meters during Yas Marina underground pit-exit tunnel
+  launchTorqueMult: number;    // standing-start clutch launch torque multiplier (1.0 neutral)
+  launchEffectTimerSec: number;// remaining duration of clutch launch effect
+  launchWheelspin: number;     // 0..1 rear wheelspin intensity on over-revved start
 
   // Progress & Race Stats
   lap: number;
@@ -278,6 +282,9 @@ export function createInitialCarState(opts: {
     pitExitMergeTimer: 0,
     missedPitEntryTimer: 0,
     tunnelYOffset: 0,
+    launchTorqueMult: 1.0,
+    launchEffectTimerSec: 0,
+    launchWheelspin: 0,
     lap: 1,
     totalProgress: opts.t,
     lapTimeSec: 0,

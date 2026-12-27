@@ -398,9 +398,14 @@ export class RaceEngineer {
     return this.activeMessage;
   }
 
-  public reportCarStopped(driverCode: string, reason: string, nowMs = performance.now()): void {
+  public reportCarStopped(driverCode: string, reason: string, nowMs = performance.now(), sector?: 1 | 2 | 3): void {
     const shortReason = reason.toLowerCase().includes('power') ? 'engine issue' : reason.toLowerCase().includes('gear') ? 'gearbox' : 'stopped';
-    this.enqueue('FLAG', 2, `Yellow ahead — ${driverCode} ${shortReason}, off the line.`, `ret_${driverCode}`, nowMs, 20_000);
+    const secTxt = sector ? ` in Sector ${sector}` : '';
+    this.enqueue('FLAG', 2, `Yellow${secTxt} — ${driverCode} ${shortReason}, off the line.`, `ret_${driverCode}`, nowMs, 20_000);
+  }
+
+  public reportNoOvertake(text: string, nowMs = performance.now()): void {
+    this.enqueue('FLAG', 3, text, 'no_overtake', nowMs, 4_000);
   }
 
   public reportPenalty(sec: number, reason: string, nowMs = performance.now()): void {

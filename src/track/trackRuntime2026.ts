@@ -65,6 +65,7 @@ export interface TrackData2026 {
   cornerKerbs?: TrackKerbSpec[];
   brakingZones?: TrackBrakingZone[];
   drsZones?: Array<{ detectionT: number; startT: number; endT: number }>;
+  overtakeDetectionT?: number;
   trackLimits?: {
     whiteLineMarginMeters: number;
     warningsAllowed: number;
@@ -3031,8 +3032,20 @@ export class TrackRuntime2026 {
 
   private buildDrsMarshalAndSkidmarks(s: FrenetSample): void {
     const zones = this.data.drsZones ?? [];
+    const otDetT = this.data.overtakeDetectionT ?? zones[0]?.detectionT;
+    if (otDetT !== undefined) {
+      // Single 2026 FIA Overtake Mode detection line (emerald/white across asphalt — present even at Monaco!)
+      const detLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+      this.sampleAt(otDetT, s);
+      const detW = this.getHalfWidthAt(otDetT) * 2 - 0.8;
+      const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.32)), detLineMat);
+      detLine.position.set(s.px, s.py + 0.036, s.pz);
+      detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
+      this.freezeStatic(detLine);
+      this.group.add(detLine);
+    }
+
     if (zones.length > 0) {
-      const detLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
       const actLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
       const postMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
       const drsTex = this.trackTex(createSignTexture('SM', '#15803d', '#bbf7d0', '#ffffff', this.maxAniso));
@@ -3041,16 +3054,18 @@ export class TrackRuntime2026 {
       const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.85, 0.14));
 
       for (const z of zones) {
-        // White painted FIA DRS detection line across asphalt
-        this.sampleAt(z.detectionT, s);
-        const detW = this.getHalfWidthAt(z.detectionT) * 2 - 0.8;
-        const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.28)), detLineMat);
-        detLine.position.set(s.px, s.py + 0.036, s.pz);
-        detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
-        this.freezeStatic(detLine);
-        this.group.add(detLine);
+        if (this.data.overtakeDetectionT === undefined) {
+          const detLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+          this.sampleAt(z.detectionT, s);
+          const detW = this.getHalfWidthAt(z.detectionT) * 2 - 0.8;
+          const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.28)), detLineMat);
+          detLine.position.set(s.px, s.py + 0.036, s.pz);
+          detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
+          this.freezeStatic(detLine);
+          this.group.add(detLine);
+        }
 
-        // Crisp green-white FIA DRS activation line + trackside green DRS board
+        // Crisp green-white FIA Straight Mode (SM) activation line + trackside green SM board
         this.sampleAt(z.startT, s);
         const actHalfW = this.getHalfWidthAt(z.startT);
         const actLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(actHalfW * 2 - 0.8, 0.02, 0.42)), actLineMat);

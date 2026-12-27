@@ -110,6 +110,9 @@ export interface FastHudFrame {
   pitTurnInBonusSec?: number;
   pitTimerSec?: number;
   pitSpeedingPenalty?: boolean;
+  launchPhase?: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN';
+  launchRpmNorm?: number;
+  launchClutchHeld?: boolean;
 }
 
 export interface CalmHudSnapshot {
@@ -127,6 +130,9 @@ export interface CalmHudSnapshot {
   fastestQualiSec: number | null;
   timingTower?: TimingTowerEntry[];
   flag: RaceFlag;
+  incidentSector?: 1 | 2 | 3 | null;
+  scPhase?: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP';
+  noOvertakeWarning?: string | null;
   weather: WeatherState;
   autopilotActive: boolean;
   lapInvalidated: boolean;
@@ -166,7 +172,7 @@ export interface CalmHudSnapshot {
   frameMsDisplay: number;
   powerMode: PowerMode;
   steerSensitivity?: number;
-  startLightsState: { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null };
+  startLightsState: { phase: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null };
 }
 
 export interface RearMirrorBlip {

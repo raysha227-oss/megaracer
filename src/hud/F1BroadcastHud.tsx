@@ -72,6 +72,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const pitPodPromptRef = useRef<HTMLSpanElement | null>(null);
   const pitPodBarRef = useRef<HTMLDivElement | null>(null);
   const pitPodLimitRef = useRef<HTMLSpanElement | null>(null);
+  const launchRevWrapRef = useRef<HTMLDivElement | null>(null);
+  const launchRevFillRef = useRef<HTMLDivElement | null>(null);
+  const launchHintRef = useRef<HTMLSpanElement | null>(null);
   const rpmSegRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const rearMirrorWrapRef = useRef<HTMLDivElement | null>(null);
   const rearCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -193,6 +196,26 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         const seg = rpmSegRefs.current[i];
         if (!seg) continue;
         seg.dataset.lit = i < lit ? 'true' : 'false';
+      }
+
+      // Live 60Hz Clutch Launch Rev Bar (zero React re-renders!)
+      const lPhase = f.launchPhase;
+      const showLaunchBar = lPhase === 'COUNTDOWN' || lPhase === 'HOLD_CLUTCH';
+      if (launchRevWrapRef.current) {
+        launchRevWrapRef.current.style.display = showLaunchBar ? 'flex' : 'none';
+      }
+      if (showLaunchBar && launchRevFillRef.current) {
+        const lRpm = clamp01(f.launchRpmNorm ?? f.rpmNorm);
+        launchRevFillRef.current.style.transform = `scaleX(${lRpm})`;
+        launchRevFillRef.current.dataset.zone = lRpm > 0.85 ? 'red' : lRpm >= 0.62 ? 'opt' : 'low';
+      }
+      if (showLaunchBar && launchHintRef.current) {
+        launchHintRef.current.textContent =
+          lPhase === 'HOLD_CLUTCH'
+            ? 'RELEASE [SHIFT] + [W] NOW!'
+            : f.launchClutchHeld
+              ? 'CLUTCH HELD · RELEASE [SHIFT] + [W] ON GREEN'
+              : 'HOLD [SHIFT] TO REV · [W] + RELEASE ON GREEN';
       }
     });
 
@@ -348,7 +371,24 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
             {/* Compact Flag & Inline Penalty Badges tucked neatly beside the tower (zero top-center clutter!) */}
             <div className="f1-left-alerts">
-              {showFlag && <FlagBadge flag={snap.flag} />}
+              {showFlag && (
+                <FlagBadge
+                  flag={snap.flag}
+                  incidentSector={snap.incidentSector}
+                  scPhase={snap.scPhase}
+                />
+              )}
+              {snap.noOvertakeWarning && (
+                <span
+                  className={`f1-chip ${
+                    snap.noOvertakeWarning.includes('GIVE BACK') || snap.noOvertakeWarning.startsWith('DO NOT')
+                      ? 'chip-no-ot-crit'
+                      : 'chip-no-ot'
+                  }`}
+                >
+                  {snap.noOvertakeWarning}
+                </span>
+              )}
               {snap.timePenaltySec > 0 && (
                 <span className="f1-pen-pill">+{snap.timePenaltySec}s</span>
               )}
@@ -408,25 +448,50 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         {/* TOP CENTER: Completely Open Sky during normal driving (Start Lights / Pit Pod / Pit Banner only!) */}
         <div className="f1-hud-top-center">
           {snap.startLightsState.phase !== 'HIDDEN' && (
-            <div className={`f1-start-lights-pod ${snap.startLightsState.phase === 'GO' ? 'go' : ''}`}>
-              <span className="f1-start-bulbs" aria-hidden="true">
-                {[0, 1, 2, 3, 4].map((i) => {
-                  const cls =
-                    snap.startLightsState.phase === 'GO'
-                      ? 'green'
-                      : i < snap.startLightsState.redLit
-                        ? 'red'
-                        : '';
-                  return <i key={i} className={`f1-start-bulb ${cls}`} />;
-                })}
-              </span>
-              <span className="f1-start-text">
-                {snap.startLightsState.launchText
-                  ? snap.startLightsState.launchText
-                  : snap.startLightsState.phase === 'GO'
-                    ? 'GREEN — GO!'
-                    : `${snap.startLightsState.redLit} RED LIGHT${snap.startLightsState.redLit === 1 ? '' : 'S'}`}
-              </span>
+            <div
+              className={`f1-start-lights-pod ${
+                snap.startLightsState.phase === 'GO' || snap.startLightsState.phase === 'HOLD_CLUTCH' ? 'go' : ''
+              }`}
+            >
+              <div className="f1-start-row">
+                <span className="f1-start-bulbs" aria-hidden="true">
+                  {[0, 1, 2, 3, 4].map((i) => {
+                    const cls =
+                      snap.startLightsState.phase === 'GO' || snap.startLightsState.phase === 'HOLD_CLUTCH'
+                        ? 'green'
+                        : i < snap.startLightsState.redLit
+                          ? 'red'
+                          : '';
+                    return <i key={i} className={`f1-start-bulb ${cls}`} />;
+                  })}
+                </span>
+                <span className="f1-start-text">
+                  {snap.startLightsState.launchText
+                    ? snap.startLightsState.launchText
+                    : snap.startLightsState.phase === 'GO'
+                      ? 'GREEN — GO!'
+                      : `${snap.startLightsState.redLit} RED LIGHT${snap.startLightsState.redLit === 1 ? '' : 'S'}`}
+                </span>
+              </div>
+              <div
+                ref={launchRevWrapRef}
+                className="f1-launch-rev-wrap"
+                style={{
+                  display:
+                    snap.startLightsState.phase === 'COUNTDOWN' || snap.startLightsState.phase === 'HOLD_CLUTCH'
+                      ? 'flex'
+                      : 'none',
+                }}
+              >
+                <div className="f1-launch-rev-track">
+                  <span className="f1-launch-opt-zone" />
+                  <span className="f1-launch-red-zone" />
+                  <div ref={launchRevFillRef} className="f1-launch-rev-fill" data-zone="low" />
+                </div>
+                <span ref={launchHintRef} className="f1-launch-hint">
+                  HOLD [SHIFT] TO REV · [W] + RELEASE ON GREEN
+                </span>
+              </div>
             </div>
           )}
 
@@ -624,9 +689,20 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   );
 };
 
-const FlagBadge: React.FC<{ flag: RaceFlag }> = ({ flag }) => {
+const FlagBadge: React.FC<{
+  flag: RaceFlag;
+  incidentSector?: 1 | 2 | 3 | null;
+  scPhase?: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP';
+}> = ({ flag, incidentSector, scPhase }) => {
   if (flag === 'VSC' || flag === 'SC') {
-    return <span className="f1-flag-pill f1-flag-sc">{flag === 'VSC' ? 'VSC' : 'SC'}</span>;
+    const secTxt = incidentSector ? ` · S${incidentSector}` : '';
+    const label =
+      flag === 'VSC'
+        ? `VSC${secTxt}`
+        : scPhase === 'IN_THIS_LAP'
+          ? 'SC IN THIS LAP'
+          : `SC${secTxt}`;
+    return <span className="f1-flag-pill f1-flag-sc">{label}</span>;
   }
 
   return (
@@ -635,7 +711,9 @@ const FlagBadge: React.FC<{ flag: RaceFlag }> = ({ flag }) => {
         {flag === 'YELLOW' && (
           <>
             <rect width="36" height="22" rx="2" fill="#facc15" />
-            <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#713f12">YEL</text>
+            <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#713f12">
+              {incidentSector ? `YS${incidentSector}` : 'YEL'}
+            </text>
           </>
         )}
         {flag === 'BLUE' && (

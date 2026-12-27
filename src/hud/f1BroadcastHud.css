@@ -111,18 +111,20 @@
 .tone-green { background: #16a34a; color: #ffffff; border: 1px solid #15803d; }
 .f1-reward-toast { background: #15803d; color: #ffffff; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; padding: 5px 12px; border-radius: 8px; }
 
-/* Broadcast Start Lights Pod (5 Red -> 5 Green GO!) */
+/* Broadcast Start Lights Pod (5 Red -> 5 Green GO! + Light-Theme Clutch Launch Rev Bar) */
 .f1-start-lights-pod {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
+  gap: 6px;
+  padding: 7px 14px;
   border-radius: 10px;
   background: rgba(252, 253, 255, 0.96);
   border: 1.5px solid rgba(15, 23, 42, 0.16);
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
   color: #0f172a;
 }
+.f1-start-row { display: inline-flex; align-items: center; gap: 8px; }
 .f1-start-lights-pod.go {
   border-color: #16a34a;
   box-shadow: 0 6px 20px rgba(22, 163, 74, 0.25);
@@ -150,6 +152,59 @@
   text-transform: uppercase;
 }
 .f1-start-lights-pod.go .f1-start-text { color: #15803d; }
+
+.f1-launch-rev-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 268px;
+}
+.f1-launch-rev-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+.f1-launch-opt-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 62%;
+  width: 23%;
+  background: rgba(22, 163, 74, 0.28);
+  border-left: 1.5px solid #15803d;
+  border-right: 1.5px solid #15803d;
+}
+.f1-launch-red-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 85%;
+  width: 15%;
+  background: rgba(220, 38, 38, 0.20);
+}
+.f1-launch-rev-fill {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0.22);
+  background: #0284c7;
+  transition: background-color 80ms linear;
+}
+.f1-launch-rev-fill[data-zone='opt'] { background: #16a34a; }
+.f1-launch-rev-fill[data-zone='red'] { background: #dc2626; }
+.f1-launch-hint {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #334155;
+  text-transform: uppercase;
+}
 
 /* Targets & Component Damage Diagram */
 .f1-targets-card { padding: 8px 13px; min-width: 185px; display: flex; flex-direction: column; gap: 4px; }
@@ -370,6 +425,20 @@
   background: #fef9c3 !important;
   color: #854d0e !important;
   border-color: #eab308 !important;
+}
+
+.chip-no-ot {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border-color: #f59e0b !important;
+  font-weight: 900;
+}
+
+.chip-no-ot-crit {
+  background: #fee2e2 !important;
+  color: #b91c1c !important;
+  border-color: #ef4444 !important;
+  font-weight: 900;
 }
 
 /* F1 25 Light Broadcast PIT LANE Turn-In Countdown Pod */

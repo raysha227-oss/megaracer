@@ -79,6 +79,7 @@ export class F1InputController {
     deploy: false,
     togglePit: false,
     toggleDrs: false,
+    clutch: false,
   };
 
   constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}, options: InputOptions = {}) {
@@ -308,8 +309,9 @@ export class F1InputController {
     const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const kbSteer = kbRight - kbLeft;
-    // Hold Shift for precision 64% partial throttle modulation (corner-exit feathering on keyboard!)
-    const precisionMod = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 0.64 : 1.0;
+    // Hold Shift for precision 64% partial throttle modulation (corner-exit feathering) or launch clutch pre-start
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const precisionMod = shiftHeld ? 0.64 : 1.0;
 
     const targetThrottle = Math.max(kbThrottle * precisionMod, this.mouseLeftDown ? 1 : 0);
     const targetBrake = Math.max(kbBrake, this.mouseRightDown ? 1 : 0);
@@ -375,6 +377,7 @@ export class F1InputController {
     this.outInput.deploy = this.keys.has('Space') || this.keys.has('KeyE');
     this.outInput.togglePit = togglePit;
     this.outInput.toggleDrs = toggleDrs;
+    this.outInput.clutch = shiftHeld;
     return this.outInput;
   }
 

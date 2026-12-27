@@ -569,9 +569,23 @@ export class F1GameEngine {
 
     if (this.raceCtrl.scActive) {
       this.track.sampleAt(this.raceCtrl.scT, this.tmpSample);
-      this.aiBatch.updateSafetyCar(true, this.tmpSample.px, this.tmpSample.py, this.tmpSample.pz, this.tmpSample.yaw, nowMs);
+      const scX = this.tmpSample.px + this.tmpSample.rx * this.raceCtrl.scLatOffset;
+      const scZ = this.tmpSample.pz + this.tmpSample.rz * this.raceCtrl.scLatOffset;
+      const scY = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * this.raceCtrl.scLatOffset;
+      this.aiBatch.updateSafetyCar(
+        true,
+        scX,
+        scY,
+        scZ,
+        this.tmpSample.yaw,
+        this.tmpSample.pitch,
+        this.tmpSample.bankRad,
+        this.raceCtrl.scWheelSpin,
+        this.raceCtrl.scPhase !== 'IN_THIS_LAP',
+        nowMs
+      );
     } else {
-      this.aiBatch.updateSafetyCar(false, 0, -50, 0, 0, nowMs);
+      this.aiBatch.updateSafetyCar(false, 0, -50, 0, 0, 0, 0, 0, false, nowMs);
     }
 
     const rtPose = this.raceCtrl.getRecoveryTruckPose();
@@ -668,6 +682,9 @@ export class F1GameEngine {
     this.fastFrame.pitTurnInBonusSec = pState.pitTurnInBonusSec;
     this.fastFrame.pitTimerSec = pState.pitTimerSec;
     this.fastFrame.pitSpeedingPenalty = pState.pitSpeedingPenalty;
+    this.fastFrame.launchPhase = this.raceCtrl.launchPhase;
+    this.fastFrame.launchRpmNorm = this.raceCtrl.launchRpmNorm;
+    this.fastFrame.launchClutchHeld = this.raceCtrl.launchClutchHeld;
     this.bridge.publishFast(this.fastFrame);
 
     if (nowMs - this.lastMinimapMs >= 90) {
@@ -876,6 +893,9 @@ export class F1GameEngine {
       fastestQualiSec: this.raceCtrl.fastestQualiSec,
       timingTower: this.raceCtrl.getTimingTower(),
       flag: this.raceCtrl.flag,
+      incidentSector: this.raceCtrl.incidentSector,
+      scPhase: this.raceCtrl.scPhase,
+      noOvertakeWarning: this.raceCtrl.noOvertakeWarning,
       weather: this.raceCtrl.weather,
       autopilotActive: this.inputCtrl.isAutopilotActive(),
       lapInvalidated: p.lapInvalidated || this.inputCtrl.isLapInvalidatedByAutopilot(),

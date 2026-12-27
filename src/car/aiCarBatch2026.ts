@@ -318,7 +318,9 @@ export class AiCarBatch2026 {
   private readonly ersMesh: THREE.InstancedMesh;
 
   private readonly safetyCarGroup: THREE.Group;
-  private readonly scBeaconMat: THREE.MeshBasicMaterial;
+  private readonly scBeaconLeftMat: THREE.MeshBasicMaterial;
+  private readonly scBeaconRightMat: THREE.MeshBasicMaterial;
+  private readonly scWheels: THREE.Mesh[] = [];
   private readonly recoveryTruckGroup: THREE.Group;
   private readonly recoveryBeaconMat: THREE.MeshBasicMaterial;
 
@@ -562,24 +564,112 @@ export class AiCarBatch2026 {
       this.ersMesh
     );
 
-    // Physical Safety Car
+    // Physical Aston Martin Vantage GT3 FIA Safety Car (Racing Green + Lime Essence + swan-neck GT3 wing!)
     this.safetyCarGroup = new THREE.Group();
     this.safetyCarGroup.visible = false;
-    const scBodyMat = new THREE.MeshLambertMaterial({ color: 0x047857 });
-    const scGlassMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    this.scBeaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const scBase = new THREE.BoxGeometry(1.92, 0.56, 4.45);
-    scBase.translate(0, 0.52, 0);
-    const scCabin = new THREE.BoxGeometry(1.52, 0.44, 1.95);
-    scCabin.translate(0, 0.96, 0.12);
-    const scBeacon = new THREE.BoxGeometry(0.95, 0.12, 0.24);
-    scBeacon.translate(0, 1.24, 0.05);
-    this.geos.push(scBase, scCabin, scBeacon);
-    this.mats.push(scBodyMat, scGlassMat, this.scBeaconMat);
-    this.safetyCarGroup.add(
-      new THREE.Mesh(scBase, scBodyMat),
-      new THREE.Mesh(scCabin, scGlassMat),
-      new THREE.Mesh(scBeacon, this.scBeaconMat)
+    const scGreenMat = new THREE.MeshLambertMaterial({ color: 0x00594f });
+    const scLimeMat = new THREE.MeshBasicMaterial({ color: 0xcedc00 });
+    const scCarbonMat = new THREE.MeshLambertMaterial({ color: 0x14181f });
+    const scGlassMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const scHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const scTaillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const scTyreMat = new THREE.MeshLambertMaterial({ color: 0x18181b });
+    const scRimMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const scRoofTex = createSafetyCarRoofTexture();
+    const scRoofMat = new THREE.MeshBasicMaterial({ map: scRoofTex });
+    this.scBeaconLeftMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    this.scBeaconRightMat = new THREE.MeshBasicMaterial({ color: 0xa3e635 });
+
+    const scAdd = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+      this.geos.push(geo);
+      this.safetyCarGroup.add(new THREE.Mesh(geo, mat));
+    };
+    const mkScBox = (w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      if (rx) g.rotateX(rx);
+      if (ry) g.rotateY(ry);
+      g.translate(x, y, z);
+      return g;
+    };
+
+    // Main widebody GT3 fuselage + sculpted Vantage hood + flared fenders
+    scAdd(mkScBox(2.02, 0.46, 4.46, 0, 0.48, 0.0), scGreenMat);
+    scAdd(mkScBox(1.82, 0.22, 1.56, 0, 0.72, -1.32, 0.14), scGreenMat);
+    scAdd(mkScBox(1.94, 0.18, 1.02, 0, 0.76, 1.55, -0.05), scGreenMat);
+    for (const s of [-1, 1]) {
+      // Flared front & rear wheel-arch haunches
+      scAdd(mkScBox(0.22, 0.34, 1.12, s * 0.96, 0.50, -1.32), scGreenMat);
+      scAdd(mkScBox(0.26, 0.38, 1.24, s * 0.98, 0.52, 1.32), scGreenMat);
+      // Lime Essence side skirt GT3 stripe
+      scAdd(mkScBox(0.05, 0.06, 2.25, s * 1.02, 0.26, 0.0), scLimeMat);
+      // Carbon side vent strake
+      scAdd(mkScBox(0.06, 0.22, 0.55, s * 1.01, 0.52, -0.58), scCarbonMat);
+      // Front aero canards
+      scAdd(mkScBox(0.18, 0.03, 0.32, s * 0.98, 0.28, -2.02, 0.22, s * -0.18), scCarbonMat);
+      // GT3 LED headlights
+      scAdd(mkScBox(0.36, 0.09, 0.08, s * 0.66, 0.60, -2.23, 0.0, s * -0.12), scHeadlightMat);
+      // Side mirrors
+      scAdd(mkScBox(0.22, 0.09, 0.16, s * 0.92, 0.88, -0.54), scGreenMat);
+      // Rear GT3 swan-neck wing pylons & endplates
+      scAdd(mkScBox(0.05, 0.44, 0.28, s * 0.48, 0.98, 2.02, 0.18), scCarbonMat);
+      scAdd(mkScBox(0.04, 0.30, 0.46, s * 0.98, 1.16, 2.18), scCarbonMat);
+      scAdd(mkScBox(0.045, 0.06, 0.44, s * 0.99, 1.26, 2.18), scLimeMat);
+    }
+
+    // Fastback greenhouse cabin + roof stripe decal
+    scAdd(mkScBox(1.48, 0.40, 1.98, 0, 0.95, 0.20), scGlassMat);
+    scAdd(mkScBox(1.42, 0.06, 1.38, 0, 1.16, 0.24), scGreenMat);
+    const scRoofDecal = new THREE.PlaneGeometry(1.22, 1.24);
+    scRoofDecal.rotateX(-Math.PI / 2);
+    scRoofDecal.translate(0, 1.198, 0.24);
+    scAdd(scRoofDecal, scRoofMat);
+
+    // Signature wide Aston Martin slatted grille + front splitter + lime lip
+    scAdd(mkScBox(1.42, 0.24, 0.08, 0, 0.36, -2.24), scCarbonMat);
+    scAdd(mkScBox(1.32, 0.03, 0.09, 0, 0.40, -2.245), scLimeMat);
+    scAdd(mkScBox(2.08, 0.05, 0.56, 0, 0.16, -2.14), scCarbonMat);
+    scAdd(mkScBox(2.06, 0.035, 0.08, 0, 0.175, -2.41), scLimeMat);
+
+    // Rear full-width Vantage LED taillight bar + carbon diffuser + lime strakes
+    scAdd(mkScBox(1.76, 0.075, 0.08, 0, 0.68, 2.24), scTaillightMat);
+    scAdd(mkScBox(1.88, 0.18, 0.34, 0, 0.22, 2.16), scCarbonMat);
+    for (const fx of [-0.55, -0.18, 0.18, 0.55]) {
+      scAdd(mkScBox(0.035, 0.14, 0.30, fx, 0.20, 2.22), scLimeMat);
+    }
+
+    // Tall swan-neck GT3 rear wing mainplane + lime trim
+    scAdd(mkScBox(1.96, 0.055, 0.36, 0, 1.18, 2.18, -0.14), scCarbonMat);
+    scAdd(mkScBox(1.94, 0.025, 0.06, 0, 1.22, 2.34, -0.14), scLimeMat);
+
+    // Dual-LED FIA roof safety lightbar
+    scAdd(mkScBox(1.12, 0.08, 0.24, 0, 1.22, 0.12), scCarbonMat);
+    scAdd(mkScBox(0.46, 0.095, 0.22, -0.28, 1.255, 0.12), this.scBeaconLeftMat);
+    scAdd(mkScBox(0.46, 0.095, 0.22, 0.28, 1.255, 0.12), this.scBeaconRightMat);
+
+    // Grounded soft contact shadow
+    const scShadowGeo = new THREE.PlaneGeometry(2.7, 5.2);
+    scShadowGeo.rotateX(-Math.PI / 2);
+    scShadowGeo.translate(0, 0.03, 0);
+    scAdd(scShadowGeo, shadowMat);
+
+    // 4 rotating GT3 tyres & rims with lime brake-caliper accents
+    const scWheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.30, 12);
+    scWheelGeo.rotateZ(Math.PI / 2);
+    const scRimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.32, 8);
+    scRimGeo.rotateZ(Math.PI / 2);
+    this.geos.push(scWheelGeo, scRimGeo);
+    for (const [wx, wz] of [[-0.96, -1.32], [0.96, -1.32], [-0.98, 1.32], [0.98, 1.32]] as const) {
+      const wMesh = new THREE.Mesh(scWheelGeo, scTyreMat);
+      wMesh.position.set(wx, 0.34, wz);
+      wMesh.add(new THREE.Mesh(scRimGeo, scRimMat));
+      this.scWheels.push(wMesh);
+      this.safetyCarGroup.add(wMesh);
+    }
+
+    this.mats.push(
+      scGreenMat, scLimeMat, scCarbonMat, scGlassMat,
+      scHeadlightMat, scTaillightMat, scTyreMat, scRimMat,
+      scRoofMat, this.scBeaconLeftMat, this.scBeaconRightMat
     );
     this.group.add(this.safetyCarGroup);
 
@@ -711,12 +801,34 @@ export class AiCarBatch2026 {
     if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
   }
 
-  public updateSafetyCar(visible: boolean, x: number, y: number, z: number, yaw: number, nowMs: number): void {
+  public updateSafetyCar(
+    visible: boolean,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    pitch: number,
+    roll: number,
+    wheelSpin: number,
+    lightsOn: boolean,
+    nowMs: number
+  ): void {
     this.safetyCarGroup.visible = visible;
     if (!visible) return;
     this.safetyCarGroup.position.set(x, y, z);
-    this.safetyCarGroup.rotation.set(0, yaw, 0);
-    this.scBeaconMat.color.setHex((Math.floor(nowMs / 250) % 2) === 0 ? 0xf59e0b : 0x78350f);
+    this.safetyCarGroup.rotation.set(pitch, yaw, roll, 'YXZ');
+    for (let i = 0; i < this.scWheels.length; i++) {
+      this.scWheels[i].rotation.x = wheelSpin;
+    }
+    if (lightsOn) {
+      const alt = Math.floor(nowMs / 210) % 2 === 0;
+      this.scBeaconLeftMat.color.setHex(alt ? 0xf59e0b : 0xa3e635);
+      this.scBeaconRightMat.color.setHex(alt ? 0xa3e635 : 0xf59e0b);
+    } else {
+      // Lights out -> SC IN THIS LAP
+      this.scBeaconLeftMat.color.setHex(0x1e293b);
+      this.scBeaconRightMat.color.setHex(0x1e293b);
+    }
   }
 
   public updateRecoveryTruck(visible: boolean, x: number, y: number, z: number, yaw: number, nowMs: number): void {
@@ -732,6 +844,28 @@ export class AiCarBatch2026 {
     for (const m of this.mats) m.dispose();
     this.shadowTex.dispose();
   }
+}
+
+function createSafetyCarRoofTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#00594f';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#cedc00';
+  ctx.fillRect(0, 0, 22, 256);
+  ctx.fillRect(234, 0, 22, 256);
+  ctx.fillRect(120, 0, 16, 256);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SAFETY', 128, 178);
+  ctx.fillText('CAR', 128, 210);
+  const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
 }
 
 function createAiShadowTexture(): THREE.CanvasTexture {

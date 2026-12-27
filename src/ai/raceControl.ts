@@ -114,11 +114,26 @@ export class RaceControl2026 {
   public jumpStartPenalty = false;
   public playerReactionSec: number | null = null;
   public launchBannerTimerSec = 0;
+  public launchRpmNorm = 0.22;
+  public launchClutchHeld = false;
+  public launchPhase: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN' = 'HIDDEN';
+  private launchClutchEngaged = false;
+  private launchResolved = false;
+  private launchQuality: 'NONE' | 'OPTIMAL' | 'GOOD' | 'WHEELSPIN' | 'BOGGED' | 'JUMP' = 'NONE';
   public raceStarted = false;
   public raceFinished = false;
   public scActive = false;
   public scT = 0.05;
   public scTimerSec = 0;
+  public scLatOffset = 0;
+  public scSpeedMs = 46;
+  public scWheelSpin = 0;
+  public scPhase: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP' = 'NONE';
+  public incidentSector: 1 | 2 | 3 | null = null;
+  public noOvertakeWarning: string | null = null;
+  private neutralizedOrder = new Map<string, number>();
+  private illegalOvertakeGraceSec = 0;
+  private illegalOvertakeDriverId: string | null = null;
   public vscTimerSec = 0;
   public vscDeltaSec: number | null = null;
   public yellowTimerSec = 0;
@@ -384,16 +399,78 @@ export class RaceControl2026 {
       this.jumpStartPenalty = false;
       this.playerReactionSec = null;
       this.launchBannerTimerSec = 0;
+      this.launchRpmNorm = 0.22;
+      this.launchClutchHeld = false;
+      this.launchPhase = 'COUNTDOWN';
+      this.launchClutchEngaged = false;
+      this.launchResolved = false;
+      this.launchQuality = 'NONE';
       this.flag = 'NONE';
     } else {
       this.raceStarted = true;
       this.lightsLit = 0;
+      this.launchPhase = 'HIDDEN';
+      this.launchResolved = true;
       this.flag = 'GREEN';
     }
   }
 
   public getTrackLength(): number {
     return this.track.lengthMeters;
+  }
+
+  public getSectorForT(t: number): 1 | 2 | 3 {
+    const s1 = this.track.data.sectors[0];
+    const s2 = this.track.data.sectors[1];
+    if (t < s1) return 1;
+    if (t < s2) return 2;
+    return 3;
+  }
+
+  private captureNeutralizedOrder(): void {
+    this.neutralizedOrder.clear();
+    const standings = [...this.racers]
+      .filter((r) => !r.state.retired && !isInsidePitLane(r.state.pitState))
+      .sort((a, b) => b.state.totalProgress - a.state.totalProgress);
+    for (let i = 0; i < standings.length; i++) {
+      this.neutralizedOrder.set(standings[i].driverId, i + 1);
+    }
+  }
+
+  public deploySafetyCar(sector: 1 | 2 | 3, durationSec = 26, nowMs = performance.now()): void {
+    this.scTimerSec = durationSec;
+    this.scActive = true;
+    this.scPhase = 'DEPLOYED';
+    this.incidentSector = sector;
+    this.flag = 'SC';
+    this.vscTimerSec = 0;
+    this.vscDeltaSec = null;
+    this.scLatOffset = 0;
+    this.noOvertakeWarning = 'NO OVERTAKING';
+    this.illegalOvertakeDriverId = null;
+    this.illegalOvertakeGraceSec = 0;
+    const sorted = [...this.racers]
+      .filter((r) => !r.state.retired && !isInsidePitLane(r.state.pitState))
+      .sort((a, b) => b.state.totalProgress - a.state.totalProgress);
+    const playerRank = sorted.indexOf(this.player);
+    const anchor = playerRank >= 0 && playerRank < 6 ? this.player : sorted[0] ?? this.player;
+    this.scT = wrapT(anchor.state.t + (anchor.isPlayer ? 65 : 72) / this.track.lengthMeters);
+    this.scSpeedMs = 44;
+    this.captureNeutralizedOrder();
+    this.engineer.reportNoOvertake?.(`Safety car deployed — Sector ${sector}. No overtaking, form up behind the Aston Martin.`, nowMs);
+  }
+
+  public deployVsc(sector: 1 | 2 | 3, durationSec = 18, nowMs = performance.now()): void {
+    if (this.scActive) return;
+    this.vscTimerSec = durationSec;
+    this.vscDeltaSec = 0.45;
+    this.incidentSector = sector;
+    this.flag = 'VSC';
+    this.noOvertakeWarning = 'NO OVERTAKING';
+    this.illegalOvertakeDriverId = null;
+    this.illegalOvertakeGraceSec = 0;
+    this.captureNeutralizedOrder();
+    this.engineer.reportNoOvertake?.(`Virtual safety car — Sector ${sector}. Keep delta positive, no overtaking.`, nowMs);
   }
 
   public step(
@@ -406,35 +483,120 @@ export class RaceControl2026 {
   ): void {
     const stepDt = Math.min(dt, 0.05);
 
-    // 1. 5-red-light -> Random Hold -> GREEN GO! Race Start Procedure + Jump-Start Penalty
+    // 1. 5-red-light -> Random Hold -> Realistic Clutch Launch (Shift + W) -> GREEN GO!
     if (this.sessionMode === 'RACE') {
       this.lightsTimerSec += stepDt;
     }
     if (!this.raceStarted) {
       this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 0.45) + 1);
-      // Detect early jump-start if player accelerates during the final hold window before lights out
-      if (!autopilotActive && !this.jumpStartPenalty && this.lightsLit >= 4 && playerInput.throttle > 0.45) {
-        this.jumpStartPenalty = true;
-        this.player.state.timePenaltySec += 5;
-        this.launchBannerTimerSec = 4.2;
+      const clutchHeld = Boolean(playerInput.clutch);
+      const throttleHeld = playerInput.throttle > 0.08;
+      this.launchPhase = 'COUNTDOWN';
+      this.launchClutchHeld = clutchHeld;
+
+      if (clutchHeld) {
+        this.launchClutchEngaged = true;
+        if (throttleHeld) {
+          // Shift + W revs aggressively toward redline with subtle limiter bounce
+          const bounce = this.launchRpmNorm > 0.93 ? Math.sin(this.lightsTimerSec * 52) * 0.022 : 0;
+          this.launchRpmNorm = clamp(this.launchRpmNorm + (0.98 - this.launchRpmNorm) * Math.min(1, 2.15 * stepDt) + bounce * 0.25, 0.22, 0.99);
+        } else {
+          // Shift alone builds cleanly into the optimal bite-point window (~0.74 rpmNorm)
+          const flutter = Math.sin(this.lightsTimerSec * 28) * 0.008;
+          this.launchRpmNorm = clamp(this.launchRpmNorm + (0.74 - this.launchRpmNorm) * Math.min(1, 1.35 * stepDt) + flutter * 0.2, 0.22, 0.82);
+        }
+      } else {
+        this.launchRpmNorm = clamp(this.launchRpmNorm + (0.22 - this.launchRpmNorm) * Math.min(1, 2.6 * stepDt), 0.22, 1.0);
+        // Detect early jump-start if player mashes W WITHOUT holding the clutch before lights out
+        if (!autopilotActive && !this.jumpStartPenalty && this.lightsLit >= 3 && playerInput.throttle > 0.35) {
+          this.jumpStartPenalty = true;
+          this.launchQuality = 'JUMP';
+          this.player.state.timePenaltySec += 5;
+          this.launchBannerTimerSec = 4.2;
+        }
       }
+
+      // Live RPM LEDs + cockpit wheel vibration on the grid
+      this.player.state.rpmNorm = this.launchRpmNorm;
+      this.player.state.gear = clutchHeld ? 1 : 0;
+      this.player.state.bumpIntensity = clutchHeld ? 0.035 * this.launchRpmNorm : 0;
+
       if (this.lightsTimerSec >= this.lightsOutAtSec) {
         this.lightsLit = 0;
         this.raceStarted = true;
-        this.greenLightTimerSec = 2.8;
+        this.greenLightTimerSec = 3.2;
         this.flag = 'GREEN';
       }
       this.track.updateStartLights(this.lightsLit, this.raceStarted);
       return;
     }
-    if (this.sessionMode === 'RACE' && !autopilotActive && this.playerReactionSec === null && playerInput.throttle > 0.20) {
-      this.playerReactionSec = Math.max(0.05, this.lightsTimerSec - this.lightsOutAtSec);
-      this.launchBannerTimerSec = 4.0;
+
+    // Resolve standing-start clutch launch bite-point right after lights out
+    let playerHoldOnClutch = false;
+    if (this.sessionMode === 'RACE' && !this.launchResolved) {
+      const sinceGreen = Math.max(0, this.lightsTimerSec - this.lightsOutAtSec);
+      if (autopilotActive) {
+        this.launchResolved = true;
+        this.launchClutchHeld = false;
+        this.launchPhase = 'GO';
+      } else if (this.launchClutchEngaged && Boolean(playerInput.clutch) && sinceGreen < 1.15) {
+        // Still holding Shift clutch on green -> keep poised, revving, waiting for clutch release!
+        playerHoldOnClutch = true;
+        this.launchPhase = 'HOLD_CLUTCH';
+        this.launchClutchHeld = true;
+        if (playerInput.throttle > 0.08) {
+          const bounce = this.launchRpmNorm > 0.93 ? Math.sin(this.lightsTimerSec * 52) * 0.022 : 0;
+          this.launchRpmNorm = clamp(this.launchRpmNorm + (0.98 - this.launchRpmNorm) * Math.min(1, 2.15 * stepDt) + bounce * 0.25, 0.22, 0.99);
+        } else {
+          this.launchRpmNorm = clamp(this.launchRpmNorm + (0.74 - this.launchRpmNorm) * Math.min(1, 1.35 * stepDt), 0.22, 0.82);
+        }
+        this.player.state.rpmNorm = this.launchRpmNorm;
+        this.player.state.gear = 1;
+        this.player.state.bumpIntensity = 0.035 * this.launchRpmNorm;
+      } else if (this.launchClutchEngaged || playerInput.throttle > 0.12 || sinceGreen >= 1.15) {
+        this.launchResolved = true;
+        this.launchClutchHeld = false;
+        this.launchPhase = 'GO';
+        this.launchBannerTimerSec = 4.0;
+        const reaction = Math.max(0.05, sinceGreen);
+        this.playerReactionSec = reaction;
+        const ps = this.player.state;
+        if (!this.launchClutchEngaged) {
+          // Failed to engage Shift clutch to spin up engine -> sluggish anti-stall bog off the line!
+          this.launchQuality = 'BOGGED';
+          ps.launchTorqueMult = 0.36;
+          ps.launchEffectTimerSec = 2.6;
+          ps.launchWheelspin = 0;
+        } else if (this.launchRpmNorm >= 0.62 && this.launchRpmNorm <= 0.85) {
+          this.launchQuality = 'OPTIMAL';
+          ps.launchTorqueMult = reaction < 0.35 ? 1.24 : 1.16;
+          ps.launchEffectTimerSec = 1.65;
+          ps.launchWheelspin = 0.12;
+        } else if (this.launchRpmNorm > 0.85) {
+          this.launchQuality = 'WHEELSPIN';
+          ps.launchTorqueMult = 0.72;
+          ps.launchEffectTimerSec = 1.65;
+          ps.launchWheelspin = 0.88;
+        } else if (this.launchRpmNorm >= 0.46) {
+          this.launchQuality = 'GOOD';
+          ps.launchTorqueMult = 1.0;
+          ps.launchEffectTimerSec = 0.9;
+          ps.launchWheelspin = 0;
+        } else {
+          this.launchQuality = 'BOGGED';
+          ps.launchTorqueMult = 0.44;
+          ps.launchEffectTimerSec = 2.2;
+          ps.launchWheelspin = 0;
+        }
+      }
     }
     if (this.launchBannerTimerSec > 0) this.launchBannerTimerSec = Math.max(0, this.launchBannerTimerSec - stepDt);
     if (this.greenLightTimerSec > 0) {
       this.greenLightTimerSec = Math.max(0, this.greenLightTimerSec - stepDt);
       this.track.updateStartLights(0, this.greenLightTimerSec > 0);
+    }
+    if (this.launchResolved && this.greenLightTimerSec <= 0 && this.launchBannerTimerSec <= 0) {
+      this.launchPhase = 'HIDDEN';
     }
 
     // 2. Smooth Dynamic Weather Transitions (DRY -> DAMP -> WET)
@@ -446,17 +608,37 @@ export class RaceControl2026 {
     this.physicsCtx.weather = this.weather;
     this.physicsCtx.weatherGripMult = this.weather === 'WET' ? 0.64 : this.weather === 'DAMP' ? 0.80 : 1.0;
 
-    // 3. Flags, VSC Live Delta & Physical Safety Car Timers
+    // 3. Flags, VSC Live Delta & Physical Aston Martin Vantage GT3 Safety Car Timers
     let speedCap: number | undefined = undefined;
     if (this.scTimerSec > 0) {
       this.scTimerSec -= stepDt;
       this.scActive = true;
       this.flag = 'SC';
       this.vscDeltaSec = null;
-      this.scT = wrapT(this.scT + (38 / this.track.lengthMeters) * stepDt);
-      speedCap = 46;
+      this.track.sampleAt(this.scT, this.tmpSample);
+      this.scSpeedMs = clamp(54 - Math.abs(this.tmpSample.curv) * 620, 24, 52);
+      this.scT = wrapT(this.scT + (this.scSpeedMs / this.track.lengthMeters) * stepDt);
+      this.scWheelSpin -= (this.scSpeedMs / 0.34) * stepDt;
+      if (this.scTimerSec <= 5.5) {
+        this.scPhase = 'IN_THIS_LAP';
+        const pitDir = this.track.data.pitLane.side === 'right' ? 1 : -1;
+        const scHalfW = this.track.getHalfWidthAt(this.scT);
+        const targetLat = pitDir * scHalfW * 0.48;
+        this.scLatOffset += (targetLat - this.scLatOffset) * Math.min(1, 0.8 * stepDt);
+      } else {
+        this.scPhase = 'DEPLOYED';
+        this.scLatOffset += (0 - this.scLatOffset) * Math.min(1, 1.5 * stepDt);
+      }
+      speedCap = 54;
       if (this.scTimerSec <= 0) {
         this.scActive = false;
+        this.scPhase = 'NONE';
+        this.scLatOffset = 0;
+        this.incidentSector = null;
+        this.noOvertakeWarning = null;
+        this.neutralizedOrder.clear();
+        this.illegalOvertakeDriverId = null;
+        this.illegalOvertakeGraceSec = 0;
         this.flag = 'GREEN';
       }
     } else if (this.vscTimerSec > 0) {
@@ -475,18 +657,30 @@ export class RaceControl2026 {
           this.player.state.timePenaltySec += 5;
         }
         this.vscDeltaSec = null;
+        this.incidentSector = null;
+        this.noOvertakeWarning = null;
+        this.neutralizedOrder.clear();
+        this.illegalOvertakeDriverId = null;
+        this.illegalOvertakeGraceSec = 0;
         this.flag = 'GREEN';
       }
     } else if (this.yellowTimerSec > 0) {
       this.yellowTimerSec -= stepDt;
       this.vscDeltaSec = null;
+      this.noOvertakeWarning = 'NO OVERTAKING';
       this.flag = 'YELLOW';
-      if (this.yellowTimerSec <= 0) this.flag = 'GREEN';
+      if (this.yellowTimerSec <= 0) {
+        this.incidentSector = null;
+        this.noOvertakeWarning = null;
+        this.flag = 'GREEN';
+      }
     } else if (this.raceFinished) {
       this.vscDeltaSec = null;
+      this.noOvertakeWarning = null;
       this.flag = 'CHEQUERED';
     } else {
       this.vscDeltaSec = null;
+      this.noOvertakeWarning = null;
       if (this.flag !== 'BLACK_WHITE' && this.flag !== 'BLUE') {
         this.flag = 'GREEN';
       }
@@ -495,6 +689,7 @@ export class RaceControl2026 {
 
     // 4. Advance Every Car (Player + 21 AI)
     const drsZones = this.track.data.drsZones ?? [];
+    const otDetT = this.track.data.overtakeDetectionT ?? drsZones[0]?.detectionT;
     for (let i = 0; i < this.racers.length; i++) {
       const r = this.racers[i];
       const prevT = r.state.t;
@@ -509,10 +704,9 @@ export class RaceControl2026 {
       // Decrement FIA stewards collision penalty cooldown
       r.state.collisionPenaltyCooldownSec = Math.max(0, (r.state.collisionPenaltyCooldownSec ?? 0) - stepDt);
 
-      // 2026 FIA Active Aero Straight Mode (SM): active on ALL designated zones AND open straights for every car, every lap!
+      // 2026 FIA Active Aero Straight Mode (SM): STRICTLY inside published FIA zones only!
       const drsZone = this.track.getDrsZoneAt(r.state.t);
-      const onOpenStraight = Math.abs(this.tmpSample.curv) < 0.0042 && r.state.speedMs > 38;
-      const smZone = Boolean(drsZone || onOpenStraight);
+      const smZone = Boolean(drsZone);
       const canUseSm = this.weather !== 'WET' && this.flag === 'GREEN' && (r.state.pitState === 'ON_TRACK' || r.state.pitState === 'REQUESTED');
       if (smZone && canUseSm) {
         r.state.drsAvailable = true;
@@ -520,6 +714,10 @@ export class RaceControl2026 {
         r.state.drsAvailable = false;
         r.state.drsActive = false;
         if (!smZone && r.isPlayer) this.playerManualDrsClosedZone = -1;
+      }
+      if (this.flag === 'SC' || this.flag === 'VSC' || this.weather === 'WET') {
+        r.state.overtakeEligible = false;
+        r.state.overtakeActive = false;
       }
       this.physicsCtx.drsZoneActive = r.state.drsAvailable;
       this.physicsCtx.overtakeEligible = r.state.overtakeEligible;
@@ -543,7 +741,16 @@ export class RaceControl2026 {
         ) {
           r.state.drsActive = true;
         }
-        stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
+        if (playerHoldOnClutch) {
+          const prevRpm = r.state.rpmNorm;
+          const prevGear = r.state.gear;
+          const holdInput: DriverInput = { ...playerInput, throttle: 0, brake: 1 };
+          stepCarPhysics(r.state, holdInput, this.physicsCtx, stepDt);
+          r.state.rpmNorm = prevRpm;
+          r.state.gear = prevGear;
+        } else {
+          stepCarPhysics(r.state, playerInput, this.physicsCtx, stepDt);
+        }
         if (autopilotInvalidated) r.state.lapInvalidated = true;
       } else {
         this.physicsCtx.assistMode = 'BALANCED';
@@ -556,15 +763,12 @@ export class RaceControl2026 {
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
       }
 
-      // 2026 FIA Overtake Mode Detection Line Check (<= 1.0s chasing car gets +0.5 MJ/lap & 350 kW up to 337 km/h)
-      for (let zi = 0; zi < drsZones.length; zi++) {
-        const z = drsZones[zi];
-        if (this.crossedT(prevT, r.state.t, z.detectionT)) {
-          if (this.weather !== 'WET' && this.flag === 'GREEN' && this.sessionMode === 'RACE' && r.state.lap >= 1 && r.state.totalRaceTimeSec > 10) {
-            r.state.overtakeEligible = this.getGapToAheadSec(r) <= 1.0;
-          } else {
-            r.state.overtakeEligible = false;
-          }
+      // 2026 FIA Overtake Mode single Detection Line Check (<= 1.0s chasing car gets +0.5 MJ/lap & 350 kW up to 337 km/h)
+      if (otDetT !== undefined && this.crossedT(prevT, r.state.t, otDetT)) {
+        if (this.weather !== 'WET' && this.flag === 'GREEN' && this.sessionMode === 'RACE' && r.state.lap >= 1 && r.state.totalRaceTimeSec > 10) {
+          r.state.overtakeEligible = this.getGapToAheadSec(r) <= 1.0;
+        } else {
+          r.state.overtakeEligible = false;
         }
       }
 
@@ -666,9 +870,32 @@ export class RaceControl2026 {
         r.state.retiredCleared = false;
         const roll = Math.random();
         r.state.breakdownLabel = roll < 0.55 ? 'POWER UNIT FAILURE' : roll < 0.82 ? 'HYDRAULIC FAILURE' : 'GEARBOX FAILURE';
-        this.yellowTimerSec = Math.max(this.yellowTimerSec, 11);
-        if (Math.random() < 0.25 && this.scTimerSec <= 0) this.vscTimerSec = 14;
-        this.engineer.reportCarStopped?.(r.driverCode, r.state.breakdownLabel, nowMs);
+        const sec = this.getSectorForT(r.state.t);
+        const tid = this.track.data.id;
+        const isNarrowStreet =
+          tid === 'monaco' || tid === 'baku' || tid === 'singapore' || tid === 'lasvegas' ||
+          tid === 'melbourne' || tid === 'montreal' || tid === 'miami';
+        const hw = this.track.getHalfWidthAt(r.state.t);
+        const onLine = Math.abs(r.state.lateralOffset) < hw * 0.72;
+        const incidentRoll = Math.random();
+        if (isNarrowStreet || onLine) {
+          if (!this.scActive && incidentRoll < 0.55) {
+            this.deploySafetyCar(sec, 26, nowMs);
+          } else {
+            this.deployVsc(sec, 18, nowMs);
+          }
+        } else {
+          if (!this.scActive && incidentRoll < 0.30) {
+            this.deploySafetyCar(sec, 24, nowMs);
+          } else if (incidentRoll < 0.85) {
+            this.deployVsc(sec, 18, nowMs);
+          } else {
+            this.incidentSector = sec;
+            this.yellowTimerSec = Math.max(this.yellowTimerSec, 13);
+            this.noOvertakeWarning = 'NO OVERTAKING';
+          }
+        }
+        this.engineer.reportCarStopped?.(r.driverCode, r.state.breakdownLabel, nowMs, sec);
       }
 
       // Player Mechanical Breakdowns in RACE (overheat failure in all modes; rare reliability failure in BALANCED/SIM)
@@ -679,6 +906,7 @@ export class RaceControl2026 {
             if (this.playerOverheatSec >= 3.0) {
               r.state.retired = true;
               r.state.breakdownLabel = 'POWER UNIT FAILURE';
+              this.incidentSector = this.getSectorForT(r.state.t);
               this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
             }
           } else {
@@ -693,6 +921,7 @@ export class RaceControl2026 {
           ) {
             r.state.retired = true;
             r.state.breakdownLabel = Math.random() < 0.6 ? 'POWER UNIT FAILURE' : 'HYDRAULIC FAILURE';
+            this.incidentSector = this.getSectorForT(r.state.t);
             this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
           }
         } else if (!this.raceFinished) {
@@ -708,8 +937,84 @@ export class RaceControl2026 {
     // 4b. Trackside Recovery Flatbed Tow Truck hauling retired cars off-circuit
     this.updateRecoverySequence(stepDt);
 
+    // 4c. Strict FIA VSC / Safety Car NO-OVERTAKING Enforcement
+    this.enforceNoOvertaking(stepDt, autopilotActive, nowMs);
+
     // 5. Car-to-Car Solid Collisions (skip ghosted/pit/cleared retired cars)
     this.resolveCollisions();
+  }
+
+  private enforceNoOvertaking(stepDt: number, autopilotActive: boolean, nowMs: number): void {
+    if (this.flag !== 'SC' && this.flag !== 'VSC') {
+      this.illegalOvertakeDriverId = null;
+      this.illegalOvertakeGraceSec = 0;
+      return;
+    }
+    if (autopilotActive || this.player.state.retired || isInsidePitLane(this.player.state.pitState)) {
+      this.noOvertakeWarning = 'NO OVERTAKING';
+      return;
+    }
+    const lenM = this.track.lengthMeters;
+    let illegalId: string | null = null;
+    let illegalCode = '';
+
+    // 1. Never overtake the Aston Martin Vantage GT3 Safety Car while deployed
+    if (this.scActive && this.scPhase === 'DEPLOYED') {
+      const aheadOfSc = deltaT(this.scT, this.player.state.t) * lenM;
+      if (aheadOfSc > 3.0 && aheadOfSc < 120) {
+        illegalId = '__SC__';
+        illegalCode = 'SAFETY CAR';
+      }
+    }
+
+    // 2. Never overtake cars that were ahead when VSC/SC neutralized the race
+    if (!illegalId) {
+      const playerRank = this.neutralizedOrder.get(this.player.driverId);
+      if (playerRank !== undefined) {
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o.isPlayer || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const oRank = this.neutralizedOrder.get(o.driverId);
+          if (oRank === undefined || oRank >= playerRank) continue;
+          if ((this.player.state.totalProgress - o.state.totalProgress) * lenM > 4.5 && o.state.speedMs > 14) {
+            illegalId = o.driverId;
+            illegalCode = o.driverCode;
+            break;
+          }
+        }
+      }
+    }
+
+    if (illegalId) {
+      this.noOvertakeWarning =
+        illegalId === '__SC__' ? 'DO NOT PASS SAFETY CAR' : `NO OVERTAKING · GIVE BACK TO ${illegalCode}`;
+      if (this.illegalOvertakeDriverId !== illegalId) {
+        this.illegalOvertakeDriverId = illegalId;
+        this.illegalOvertakeGraceSec = 4.5;
+        this.engineer.reportNoOvertake?.(
+          illegalId === '__SC__'
+            ? 'Do not pass the safety car — drop back immediately.'
+            : `No overtaking under the flag — give the place back to ${illegalCode}.`,
+          nowMs
+        );
+      }
+      this.illegalOvertakeGraceSec -= stepDt;
+      if (this.illegalOvertakeGraceSec <= 0) {
+        this.player.state.timePenaltySec += 5;
+        this.engineer.reportPenalty(
+          5,
+          illegalId === '__SC__' ? 'PASSING THE SAFETY CAR' : 'OVERTAKING UNDER SAFETY CAR',
+          nowMs
+        );
+        this.captureNeutralizedOrder();
+        this.illegalOvertakeDriverId = null;
+        this.illegalOvertakeGraceSec = 0;
+      }
+    } else {
+      this.illegalOvertakeDriverId = null;
+      this.illegalOvertakeGraceSec = 0;
+      this.noOvertakeWarning = 'NO OVERTAKING';
+    }
   }
 
   private updateRecoverySequence(stepDt: number): void {
@@ -985,6 +1290,13 @@ export class RaceControl2026 {
     }
     if (this.physicsCtx.speedCapMs !== undefined) {
       targetSpeed = Math.min(targetSpeed, this.physicsCtx.speedCapMs);
+    }
+    if (this.scActive && this.scPhase === 'DEPLOYED' && !r.isPlayer) {
+      const scDist = deltaT(r.state.t, this.scT) * lenM;
+      if (scDist > 0 && scDist < 95) {
+        const scFactor = scDist < 16 ? 0.65 : scDist < 28 ? 0.90 : 1.02;
+        targetSpeed = Math.min(targetSpeed, this.scSpeedMs * scFactor);
+      }
     }
 
     // Determine AI state
@@ -1553,7 +1865,7 @@ export class RaceControl2026 {
     }));
   }
 
-  public getStartLightsHud(): { phase: 'COUNTDOWN' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null } {
+  public getStartLightsHud(): { phase: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN'; redLit: number; launchText?: string | null } {
     if (this.sessionMode !== 'RACE') return { phase: 'HIDDEN', redLit: 0, launchText: null };
     if (!this.raceStarted) {
       return {
@@ -1562,12 +1874,24 @@ export class RaceControl2026 {
         launchText: this.jumpStartPenalty ? 'FALSE START — +5s PENALTY' : null,
       };
     }
+    if (this.launchPhase === 'HOLD_CLUTCH') {
+      return {
+        phase: 'HOLD_CLUTCH',
+        redLit: 0,
+        launchText: 'RELEASE [SHIFT] + [W] NOW!',
+      };
+    }
     if (this.greenLightTimerSec > 0 || this.launchBannerTimerSec > 0) {
       let launchText: string | null = null;
-      if (this.jumpStartPenalty) launchText = 'FALSE START — +5s PENALTY';
-      else if (this.playerReactionSec !== null) {
-        const s = this.playerReactionSec.toFixed(3);
-        launchText = this.playerReactionSec < 0.28 ? `GREAT LAUNCH · ${s}s` : `REACTION · ${s}s`;
+      if (this.jumpStartPenalty || this.launchQuality === 'JUMP') {
+        launchText = 'FALSE START — +5s PENALTY';
+      } else if (this.playerReactionSec !== null) {
+        const s = this.playerReactionSec.toFixed(2);
+        if (this.launchQuality === 'OPTIMAL') launchText = `OPTIMAL CLUTCH · ${s}s`;
+        else if (this.launchQuality === 'GOOD') launchText = `GOOD LAUNCH · ${s}s`;
+        else if (this.launchQuality === 'WHEELSPIN') launchText = `WHEELSPIN · ${s}s`;
+        else if (this.launchQuality === 'BOGGED') launchText = 'BOGGED — HOLD [SHIFT] NEXT START';
+        else launchText = `REACTION · ${s}s`;
       }
       return { phase: 'GO', redLit: 0, launchText };
     }
