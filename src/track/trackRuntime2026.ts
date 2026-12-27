@@ -612,9 +612,15 @@ export class TrackRuntime2026 {
         return halfW + 12.2; // Full Two-Lane FIA Pit Complex (Fast Lane + Working Apron)
       }
       if (isInRangeT(wt, entryStartT, pit.entryLineT)) {
-        const uRaw = Math.max(0, Math.min(1, forwardDeltaT(entryStartT, wt) / Math.max(1e-4, forwardDeltaT(entryStartT, pit.entryLineT))));
-        const u = uRaw * uRaw * (3 - 2 * uRaw);
-        return normalOff + (halfW + 12.2 - normalOff) * u; // Smoothly flared Pit Entry barrier (no step jump!)
+        const entryWide = Math.max(normalOff, halfW + 7.4);
+        if (isInRangeT(wt, entryStartT, pit.entryT)) {
+          const u0 = Math.max(0, Math.min(1, forwardDeltaT(entryStartT, wt) / Math.max(1e-4, forwardDeltaT(entryStartT, pit.entryT))));
+          const s0 = u0 * u0 * (3 - 2 * u0);
+          return normalOff + (entryWide - normalOff) * s0;
+        }
+        const u1 = Math.max(0, Math.min(1, forwardDeltaT(pit.entryT, wt) / Math.max(1e-4, forwardDeltaT(pit.entryT, pit.entryLineT))));
+        const s1 = u1 * u1 * (3 - 2 * u1);
+        return entryWide + (halfW + 12.2 - entryWide) * s1;
       }
       // Smoothly tapered outer pit-exit barrier so exiting cars NEVER slam into an inward step!
       const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));

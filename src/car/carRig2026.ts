@@ -533,12 +533,12 @@ export class CarRig2026 {
   private readonly lcdCanvas: HTMLCanvasElement;
   private readonly lcdCtx: CanvasRenderingContext2D;
   private readonly lcdTexture: THREE.CanvasTexture;
-  private readonly mirrorCanvasL: HTMLCanvasElement;
-  private readonly mirrorCanvasR: HTMLCanvasElement;
-  private readonly mirrorCtxL: CanvasRenderingContext2D;
-  private readonly mirrorCtxR: CanvasRenderingContext2D;
-  private readonly mirrorTexL: THREE.CanvasTexture;
-  private readonly mirrorTexR: THREE.CanvasTexture;
+  private readonly mirrorRtL: THREE.WebGLRenderTarget;
+  private readonly mirrorRtR: THREE.WebGLRenderTarget;
+  private readonly mirrorCamL: THREE.PerspectiveCamera;
+  private readonly mirrorCamR: THREE.PerspectiveCamera;
+  private mirrorGlassL: THREE.Mesh | null = null;
+  private mirrorGlassR: THREE.Mesh | null = null;
   private lcdTimer = 0;
   private deltaTimer = 0;
   private cachedDeltaText = '--.--';
@@ -1151,30 +1151,33 @@ export class CarRig2026 {
     this.haloPillarMesh.name = 'haloCenterPillar';
     this.root.add(this.haloPillarMesh);
 
-    // --- 7. FLUSH CONTOURED 2026 F1 BLADE WING MIRRORS (NO square TV box corners!) ---
-    this.mirrorCanvasL = document.createElement('canvas');
-    this.mirrorCanvasL.width = 96;
-    this.mirrorCanvasL.height = 32;
-    this.mirrorCtxL = this.mirrorCanvasL.getContext('2d')!;
-    this.mirrorTexL = new THREE.CanvasTexture(this.mirrorCanvasL);
-    this.mirrorTexL.colorSpace = THREE.SRGBColorSpace;
-    this.mirrorTexL.generateMipmaps = false;
-    this.mirrorTexL.minFilter = THREE.LinearFilter;
-    this.mirrorTexL.magFilter = THREE.LinearFilter;
+    // Live 3D WebGLRenderTarget wing mirrors (alternating 192x64 pass per frame in Cockpit/T-Cam!)
+    this.mirrorRtL = new THREE.WebGLRenderTarget(192, 64, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.mirrorRtL.texture.colorSpace = THREE.SRGBColorSpace;
+    this.mirrorRtR = new THREE.WebGLRenderTarget(192, 64, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this.mirrorRtR.texture.colorSpace = THREE.SRGBColorSpace;
 
-    this.mirrorCanvasR = document.createElement('canvas');
-    this.mirrorCanvasR.width = 96;
-    this.mirrorCanvasR.height = 32;
-    this.mirrorCtxR = this.mirrorCanvasR.getContext('2d')!;
-    this.mirrorTexR = new THREE.CanvasTexture(this.mirrorCanvasR);
-    this.mirrorTexR.colorSpace = THREE.SRGBColorSpace;
-    this.mirrorTexR.generateMipmaps = false;
-    this.mirrorTexR.minFilter = THREE.LinearFilter;
-    this.mirrorTexR.magFilter = THREE.LinearFilter;
+    this.mirrorCamL = new THREE.PerspectiveCamera(26, 192 / 64, 0.35, 340);
+    this.mirrorCamL.position.set(-0.42, 0.67, -0.52);
+    this.mirrorCamL.rotation.set(-0.02, Math.PI + 0.14, 0);
+    this.mirrorCamR = new THREE.PerspectiveCamera(26, 192 / 64, 0.35, 340);
+    this.mirrorCamR.position.set(0.42, 0.67, -0.52);
+    this.mirrorCamR.rotation.set(-0.02, Math.PI - 0.14, 0);
+    this.root.add(this.mirrorCamL, this.mirrorCamR);
 
     const bladeShape = new THREE.Shape();
-    const mw = 0.060;
-    const mh = 0.019;
+    const mw = 0.065;
+    const mh = 0.025;
     bladeShape.moveTo(-mw + 0.012, mh);
     bladeShape.lineTo(mw - 0.012, mh);
     bladeShape.quadraticCurveTo(mw, mh, mw, 0);
@@ -1189,8 +1192,8 @@ export class CarRig2026 {
     );
     mirrorShellGeo.translate(0, 0, -0.022);
     const mirrorGlassShape = new THREE.Shape();
-    const gw = 0.053;
-    const gh = 0.0145;
+    const gw = 0.058;
+    const gh = 0.0185;
     mirrorGlassShape.moveTo(-gw + 0.009, gh);
     mirrorGlassShape.lineTo(gw - 0.009, gh);
     mirrorGlassShape.quadraticCurveTo(gw, gh, gw, 0);
@@ -1200,11 +1203,11 @@ export class CarRig2026 {
     mirrorGlassShape.quadraticCurveTo(-gw, gh, -gw + 0.009, gh);
     mirrorGlassShape.closePath();
     const mirrorGlassGeo = this.trackGeo(new THREE.ShapeGeometry(mirrorGlassShape));
-    // Normalize UVs [0..1] cleanly for ShapeGeometry
+    // Optically flip horizontal UVs [1..0] for true mirror reflection (left stays left, right stays right!)
     const mgPos = mirrorGlassGeo.attributes.position;
     const mgUv = new Float32Array(mgPos.count * 2);
     for (let i = 0; i < mgPos.count; i++) {
-      mgUv[i * 2] = (mgPos.getX(i) + gw) / (gw * 2);
+      mgUv[i * 2] = 1 - (mgPos.getX(i) + gw) / (gw * 2);
       mgUv[i * 2 + 1] = (mgPos.getY(i) + gh) / (gh * 2);
     }
     mirrorGlassGeo.setAttribute('uv', new THREE.BufferAttribute(mgUv, 2));
@@ -1217,10 +1220,12 @@ export class CarRig2026 {
 
       const shell = new THREE.Mesh(mirrorShellGeo, secondaryMat);
       const glassMat = this.trackMat(
-        new THREE.MeshBasicMaterial({ map: s < 0 ? this.mirrorTexL : this.mirrorTexR })
+        new THREE.MeshBasicMaterial({ map: s < 0 ? this.mirrorRtL.texture : this.mirrorRtR.texture })
       );
       const glass = new THREE.Mesh(mirrorGlassGeo, glassMat);
       glass.position.z = 0.0195;
+      if (s < 0) this.mirrorGlassL = glass;
+      else this.mirrorGlassR = glass;
       mGroup.add(shell, glass);
       this.root.add(mGroup);
 
@@ -1228,7 +1233,6 @@ export class CarRig2026 {
       this.trackStrut(new THREE.Vector3(s * 0.24, 0.57, -0.59), new THREE.Vector3(s * 0.33, 0.625, -0.59), 0.0055, carbonMat, 'mirrorStalkInner');
       this.trackStrut(new THREE.Vector3(s * 0.39, 0.54, -0.60), new THREE.Vector3(s * 0.39, 0.618, -0.59), 0.0045, carbonMat, 'mirrorStalkOuter');
     }
-    this.updateWingMirrors([], 0, '#3d85c6', '#edf4fb', false);
 
     this.helmetMesh = new THREE.Mesh(
       this.trackGeo(new THREE.SphereGeometry(0.114, 18, 12)),
@@ -1661,88 +1665,38 @@ export class CarRig2026 {
     this.cockpitSubRig.visible = isCockpit || isTCam;
   }
 
-  /** Paints live reflective F1 blade wing mirrors (zero extra WebGL pass — tiny 96x32 canvas @ 12 Hz). */
-  public updateWingMirrors(
-    blips: Array<{ relDistM: number; relLatM: number; colorHex: string }>,
-    count: number,
-    skyTop: string,
-    skyHoriz: string,
-    isNight: boolean
+  /** Renders alternating left/right real 3D rearview wing mirror reflections (0 cost in FOLLOW cam). */
+  public renderRealMirrors(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    activeCameraMode: string,
+    frameIdx: number
   ): void {
-    const drawSide = (ctx: CanvasRenderingContext2D, tex: THREE.CanvasTexture, side: -1 | 1): void => {
-      const w = 96;
-      const h = 32;
-      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.56);
-      sky.addColorStop(0, skyTop);
-      sky.addColorStop(1, skyHoriz);
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h * 0.56);
+    if (activeCameraMode === 'FOLLOW') return;
+    const renderLeft = frameIdx % 2 === 0;
+    const rt = renderLeft ? this.mirrorRtL : this.mirrorRtR;
+    const cam = renderLeft ? this.mirrorCamL : this.mirrorCamR;
+    const prevL = this.mirrorGlassL?.visible ?? true;
+    const prevR = this.mirrorGlassR?.visible ?? true;
+    if (this.mirrorGlassL) this.mirrorGlassL.visible = false;
+    if (this.mirrorGlassR) this.mirrorGlassR.visible = false;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, cam);
+    renderer.setRenderTarget(prevTarget);
+    if (this.mirrorGlassL) this.mirrorGlassL.visible = prevL;
+    if (this.mirrorGlassR) this.mirrorGlassR.visible = prevR;
+  }
 
-      ctx.fillStyle = isNight ? '#333a44' : '#565d68';
-      ctx.fillRect(0, h * 0.56, w, h * 0.44);
-
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      if (side < 0) {
-        ctx.moveTo(w * 0.86, h * 0.56);
-        ctx.lineTo(w * 0.22, h);
-      } else {
-        ctx.moveTo(w * 0.14, h * 0.56);
-        ctx.lineTo(w * 0.78, h);
-      }
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.fillRect(0, h * 0.54, w, 1.5);
-      ctx.fillStyle = 'rgba(255,255,255,0.10)';
-      ctx.beginPath();
-      ctx.moveTo(w * 0.12, 0);
-      ctx.lineTo(w * 0.34, 0);
-      ctx.lineTo(w * 0.20, h);
-      ctx.lineTo(w * 0.04, h);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(15,23,42,0.45)';
-      if (side < 0) {
-        ctx.fillRect(w - 9, h * 0.30, 9, h * 0.70);
-      } else {
-        ctx.fillRect(0, h * 0.30, 9, h * 0.70);
-      }
-
-      for (let i = 0; i < count; i++) {
-        const b = blips[i];
-        const distAbs = -b.relDistM;
-        if (distAbs < 1.2 || distAbs > 75) continue;
-        if (side < 0 && b.relLatM > 2.2) continue;
-        if (side > 0 && b.relLatM < -2.2) continue;
-
-        const horiz = side < 0
-          ? 0.54 + (b.relLatM + 3.5) * 0.075
-          : 0.46 + (b.relLatM - 3.5) * 0.075;
-        const cx = Math.max(8, Math.min(w - 8, horiz * w));
-        const scale = Math.max(0.24, Math.min(1.5, 16 / distAbs));
-        const cy = h * 0.56 + scale * 4.2;
-        const cw = 15 * scale;
-        const ch = 6.5 * scale;
-
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(cx - cw * 0.62, cy - ch * 0.18, cw * 1.24, ch * 0.52);
-        ctx.fillStyle = b.colorHex;
-        ctx.fillRect(cx - cw * 0.34, cy - ch * 0.52, cw * 0.68, ch * 0.80);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.fillRect(cx - cw * 0.24, cy - ch * 0.46, cw * 0.48, 1.2);
-      }
-
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
-      tex.needsUpdate = true;
-    };
-
-    drawSide(this.mirrorCtxL, this.mirrorTexL, -1);
-    drawSide(this.mirrorCtxR, this.mirrorTexR, 1);
+  /** Kept as a safe no-op; mirrors are now rendered live in 3D via renderRealMirrors(). */
+  public updateWingMirrors(
+    _blips: Array<{ relDistM: number; relLatM: number; colorHex: string }>,
+    _count: number,
+    _skyTop: string,
+    _skyHoriz: string,
+    _isNight: boolean
+  ): void {
+    // Live 3D WebGLRenderTarget mirrors active
   }
 
   public update(telemetry: CarTelemetrySnapshot, dt: number): void {
@@ -2030,8 +1984,8 @@ export class CarRig2026 {
     this.clayMat.dispose();
     this.clayEdgeMat.dispose();
     this.lcdTexture.dispose();
-    this.mirrorTexL.dispose();
-    this.mirrorTexR.dispose();
+    this.mirrorRtL.dispose();
+    this.mirrorRtR.dispose();
     this.carbonTex.dispose();
     this.liveryTex.dispose();
     this.contactShadowTex.dispose();

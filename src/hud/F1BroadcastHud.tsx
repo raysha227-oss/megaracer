@@ -396,6 +396,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                   scPhase={snap.scPhase}
                 />
               )}
+              {snap.greenClearActive && snap.flag === 'GREEN' && (
+                <span className="f1-chip chip-green-clear">GREEN · TRACK CLEAR</span>
+              )}
+              {snap.lappingCarAheadCode && snap.flag === 'GREEN' && (
+                <span className="f1-chip chip-blue-ahead">BLUE · LAPPING {snap.lappingCarAheadCode}</span>
+              )}
               {snap.noOvertakeWarning && (
                 <span
                   className={`f1-chip ${

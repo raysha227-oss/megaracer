@@ -9,7 +9,7 @@ import {
   type TeamIdentity,
 } from './hub/SessionHub';
 import { F1BroadcastHud } from './hud/F1BroadcastHud';
-import { createHudBridge, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
+import { createHudBridge, type AiDifficulty, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
 import type { FullTeamEntry, QualiStageSummary } from './ai/raceControl';
 import type { TrackData2026 } from './track/trackRuntime2026';
@@ -57,13 +57,14 @@ export function App() {
       haloMode: 'solid',
       powerMode: 'BALANCED',
       assistMode: 'BALANCED',
+      aiDifficulty: 'REAL',
       mouseSteering: false,
       engineerMuted: true,
     };
   });
 
   const [sessionNonce, setSessionNonce] = useState(0);
-  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'mouseSteering' | 'engineerMuted'> | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'aiDifficulty' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -82,6 +83,7 @@ export function App() {
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
         defaultAssistMode={lastPrefs?.assistMode ?? 'BALANCED'}
+        defaultAiDifficulty={lastPrefs?.aiDifficulty ?? 'REAL'}
         defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
         defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
@@ -98,6 +100,7 @@ export function App() {
             haloMode: cfg.haloMode,
             powerMode: cfg.powerMode,
             assistMode: cfg.assistMode,
+            aiDifficulty: cfg.aiDifficulty,
             mouseSteering: cfg.mouseSteering,
             engineerMuted: cfg.engineerMuted,
           });
@@ -172,6 +175,7 @@ const GameViewport: React.FC<{
   const [pointerLocked, setPointerLocked] = useState(false);
   const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(config.assistMode);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(config.aiDifficulty ?? 'REAL');
   const [qualiStageModal, setQualiStageModal] = useState<QualiStageSummary | null>(null);
 
   useEffect(() => {
@@ -210,6 +214,10 @@ const GameViewport: React.FC<{
   const handleAssistMode = (am: 'EASY' | 'BALANCED' | 'SIM') => {
     setAssistMode(am);
     engineRef.current?.setAssistMode(am);
+  };
+  const handleAiDifficulty = (diff: AiDifficulty) => {
+    setAiDifficulty(diff);
+    engineRef.current?.setAiDifficulty(diff);
   };
 
   return (
@@ -304,6 +312,28 @@ const GameViewport: React.FC<{
                       type="button"
                       className={assistMode === am ? 'active' : ''}
                       onClick={() => handleAssistMode(am)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  AI PACE
+                </span>
+                <div className="hub-segmented">
+                  {([
+                    ['INTERMEDIATE', 'Intermediate'],
+                    ['PRO', 'Pro'],
+                    ['REAL', 'Real F1'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={aiDifficulty === val ? 'active' : ''}
+                      onClick={() => handleAiDifficulty(val)}
                     >
                       {label}
                     </button>

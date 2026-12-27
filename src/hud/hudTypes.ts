@@ -4,6 +4,7 @@ import type { PitState, PitTurnInQuality } from '../physics/types';
 export type SessionMode = 'PRACTICE' | 'QUALIFYING' | 'RACE';
 export type PowerMode = 'SILENT' | 'BALANCED' | 'SHARP';
 export type AssistMode = 'EASY' | 'BALANCED' | 'SIM';
+export type AiDifficulty = 'INTERMEDIATE' | 'PRO' | 'REAL';
 export type RaceFlag =
   | 'NONE'
   | 'GREEN'
@@ -136,6 +137,9 @@ export interface CalmHudSnapshot {
   qualiActiveCount?: number;
   timingTower?: TimingTowerEntry[];
   flag: RaceFlag;
+  greenClearActive?: boolean;
+  lappingCarAheadCode?: string | null;
+  aiDifficulty?: AiDifficulty;
   incidentSector?: 1 | 2 | 3 | null;
   scPhase?: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP';
   noOvertakeWarning?: string | null;

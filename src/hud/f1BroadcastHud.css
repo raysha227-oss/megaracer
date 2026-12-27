@@ -926,5 +926,15 @@
   background: #dcfce7;
   color: #15803d;
 }
+.f1-chip.chip-green-clear {
+  background: #16a34a;
+  color: #ffffff;
+  border-color: #15803d;
+}
+.f1-chip.chip-blue-ahead {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
 
 

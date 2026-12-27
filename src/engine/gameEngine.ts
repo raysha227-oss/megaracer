@@ -7,7 +7,7 @@ import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
 import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
 import { resetCarToTrack } from '../physics/f1Physics';
-import type { CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
+import type { AiDifficulty, CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
 import type { ProjectedDriverTag } from '../hud/driverTags2D';
 import type { QualifyingGridSlot, SessionLaunchConfig } from '../hub/SessionHub';
 
@@ -221,6 +221,7 @@ export class F1GameEngine {
       customGridPosition: opts.config.customGridPosition,
       engineer: this.engineer,
       assistMode: opts.config.assistMode ?? 'BALANCED',
+      aiDifficulty: opts.config.aiDifficulty ?? 'REAL',
     });
     this.track.configurePlayerPitBox(this.raceCtrl.player.state.teamPitBoxT);
 
@@ -377,6 +378,11 @@ export class F1GameEngine {
     const tc = mode === 'SIM' ? 'OFF' : mode === 'EASY' ? 'HIGH' : 'LOW';
     this.inputCtrl.setTcAbsLevel(tc);
     this.raceCtrl.player.state.tcAbsLevel = tc;
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public setAiDifficulty(diff: AiDifficulty): void {
+    this.raceCtrl.aiDifficulty = diff;
     this.publishCalmSnapshot(performance.now());
   }
 
@@ -658,6 +664,9 @@ export class F1GameEngine {
       slipAngle: pState.slipAngle,
       longitudinalG: pState.longitudinalG,
     });
+
+    // Render live alternating 3D rearview wing mirrors (0 cost in FOLLOW cam)
+    this.playerRig.renderRealMirrors(this.renderer, this.scene, this.camCtrl.mode, this.renderCount);
 
     // Separate timing: renderer.render() vs full rAF callback!
     const renderStart = performance.now();
@@ -959,6 +968,9 @@ export class F1GameEngine {
           : this.raceCtrl.racers.length,
       timingTower: this.raceCtrl.getTimingTower(),
       flag: this.raceCtrl.flag,
+      greenClearActive: this.raceCtrl.greenClearTimerSec > 0,
+      lappingCarAheadCode: this.raceCtrl.lappingCarAheadCode,
+      aiDifficulty: this.raceCtrl.aiDifficulty,
       incidentSector: this.raceCtrl.incidentSector,
       scPhase: this.raceCtrl.scPhase,
       noOvertakeWarning: this.raceCtrl.noOvertakeWarning,

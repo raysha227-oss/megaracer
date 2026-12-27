@@ -55,6 +55,8 @@ export interface TrackPhysicsContext {
   overtakeEligible?: boolean;
   isRaceSession?: boolean;
   isQualifyingSession?: boolean;
+  realF1GripMult?: number;
+  realF1PowerMult?: number;
   fullGpDistM?: number;
   isPlayer?: boolean;
 }
@@ -476,7 +478,7 @@ function stepCarPhysicsSingle(
   const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
   const lowGearTorque = car.gear <= 2 ? 1.22 : car.gear === 3 ? 1.10 : 1.0;
   // Authentic 2026 power/drag curve: ~311-330 km/h Corner Mode | ~328-347 km/h Straight Mode | ~350-363 km/h SM+OT+tow
-  const qualiPowerMult = track.isQualifyingSession ? 1.045 : 1.0;
+  const qualiPowerMult = (track.isQualifyingSession ? 1.045 : 1.0) * (track.realF1PowerMult ?? 1.0);
   const wheelTorqueCap = 22.8 * lowGearTorque * puTorqueLow * qualiPowerMult;
   const powerCurveAccel = ((615 * puPowerTrait + ersPowerBoost * 138) * qualiPowerMult) / Math.max(19.0, speedMs);
   const basePowerAccel = Math.min(wheelTorqueCap, powerCurveAccel) * overheatCut;
@@ -495,7 +497,8 @@ function stepCarPhysicsSingle(
     suspPenalty *
     puncturePenalty *
     lineGripMult *
-    (track.isQualifyingSession ? 1.032 : 1.0);
+    (track.isQualifyingSession ? 1.032 : 1.0) *
+    (track.realF1GripMult ?? 1.0);
 
   // True 2026 Ground-Effect Downforce (referenced to V_AERO_REF = 75 m/s = 270 km/h):
   const aeroSpeedSq = Math.min(1.52, (speedMs / V_AERO_REF) * (speedMs / V_AERO_REF));
@@ -550,6 +553,7 @@ function stepCarPhysicsSingle(
   const maxBrakeDecel =
     (17.6 + 3.95 * totalAeroG) *
     Math.min(1.28, envGrip) *
+    Math.min(1.18, track.realF1GripMult ?? 1.0) *
     brakeBiasEff;
 
   // 4. Direct, Responsive WASD Steering Geometry (ZERO Self-Steering / ZERO Steering Assist!)
@@ -1325,9 +1329,9 @@ function handlePitLaneStateMachine(
     const tunnelLenM = pit.tunnelLengthM ?? 185;
     const puPower = car.teamPerf.straightLine ?? 1.0;
     const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
-    const driveAccel = effThrottle * Math.min(20.6, (468 * puPower) / Math.max(19.5, car.speedMs));
+    const driveAccel = effThrottle * Math.min(22.8, (615 * puPower) / Math.max(19.0, car.speedMs));
     const brakeDecel = clamp(input.brake, 0, 1) * 28.0;
-    const aLong = driveAccel - brakeDecel - 0.00055 * car.speedMs * car.speedMs - 0.14;
+    const aLong = driveAccel - brakeDecel - 0.000738 * car.speedMs * car.speedMs - 0.14;
     car.speedMs = clamp(car.speedMs + aLong * dt, 0, 78.0);
     car.longitudinalG = aLong / GRAVITY;
     car.vLong = car.speedMs;

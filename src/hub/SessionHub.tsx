@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import type { PowerMode, SessionMode } from '../hud/hudTypes';
+import type { AiDifficulty, PowerMode, SessionMode } from '../hud/hudTypes';
 import type { HaloMode } from '../car/carRig2026';
 import {
   CIRCUITS_2026,
@@ -49,6 +49,7 @@ export interface SessionLaunchConfig {
   haloMode: HaloMode;
   powerMode: PowerMode;
   assistMode: 'EASY' | 'BALANCED' | 'SIM';
+  aiDifficulty: AiDifficulty;
   mouseSteering: boolean;
   engineerMuted: boolean;
 }
@@ -67,6 +68,7 @@ export interface SessionHubProps {
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
   defaultAssistMode?: 'EASY' | 'BALANCED' | 'SIM';
+  defaultAiDifficulty?: AiDifficulty;
   defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
@@ -127,6 +129,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultHaloMode = 'translucent',
   defaultPowerMode = 'BALANCED',
   defaultAssistMode = 'BALANCED',
+  defaultAiDifficulty = 'REAL',
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
@@ -158,6 +161,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(defaultAssistMode);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(defaultAiDifficulty);
   const [mouseSteering, setMouseSteering] = useState<boolean>(defaultMouseSteering);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
 
@@ -221,6 +225,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       haloMode,
       powerMode,
       assistMode,
+      aiDifficulty,
       mouseSteering,
       engineerMuted,
     });
@@ -275,6 +280,28 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                 type="button"
                 className={assistMode === val ? 'active' : ''}
                 onClick={() => setAssistMode(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="hub-segmented"
+            role="group"
+            aria-label="AI pace level"
+            title="Intermediate: relaxed (~91%) · Pro: 100% equal physics · Real F1: authentic real-world F1 lap times"
+          >
+            {([
+              ['INTERMEDIATE', 'AI: Intermediate'],
+              ['PRO', 'AI: Pro'],
+              ['REAL', 'AI: Real F1'],
+            ] as const).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className={aiDifficulty === val ? 'active' : ''}
+                onClick={() => setAiDifficulty(val)}
               >
                 {label}
               </button>
