@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { PitState, PitTurnInQuality, SurfaceType } from '../physics/types';
+import {
+  getPitFastLaneExtra,
+  getPitBoxLaneExtra,
+  getPitBoxTurnDir,
+  INVERTED_PIT_OUTER_EXTRA,
+} from '../physics/f1Physics';
 
 export interface TrackSpinePoint {
   x: number;
@@ -59,6 +65,7 @@ export interface TrackData2026 {
     blendLineColor?: 'white' | 'yellow_white';
     tunnelLengthM?: number;
     exitRejoinSide?: 'left' | 'right';
+    garagesTrackSide?: boolean;
   };
   segments: TrackSegmentSpec[];
   landmarks: string[];
@@ -135,7 +142,7 @@ const SILVERSTONE_CENTER_SLOTS = [5, 4, 6, 3, 7, 2, 8, 1, 9, 0, 10];
 export function getTeamGarageFrac(trackId: string, teamIdx: number, numTeams: number): number {
   if (numTeams <= 1) return 0.48;
   const idx = Math.max(0, Math.min(numTeams - 1, teamIdx));
-  if (trackId === 'melbourne' || trackId === 'montreal' || trackId === 'suzuka') {
+  if (trackId === 'melbourne' || trackId === 'montreal' || trackId === 'suzuka' || trackId === 'lasvegas') {
     return 0.88 - (idx / (numTeams - 1)) * 0.80;
   }
   if (trackId === 'silverstone') {
@@ -636,8 +643,17 @@ export class TrackRuntime2026 {
     }
 
     if (side === pitDir && isInRangeT(wt, entryStartT, exitMergeT)) {
+      const pitComplexOuter = pit.garagesTrackSide ? INVERTED_PIT_OUTER_EXTRA + 0.2 : 12.2;
       if (isInRangeT(wt, pit.entryLineT, pit.exitLineT)) {
-        return halfW + 12.2; // Full Two-Lane FIA Pit Complex (Fast Lane + Working Apron)
+        if (pit.garagesTrackSide) {
+          const remExitM = forwardDeltaT(wt, pit.exitLineT) * this.lengthMeters;
+          if (remExitM >= 0 && remExitM < 38.0) {
+            const u = Math.max(0, Math.min(1, 1.0 - remExitM / 38.0));
+            const sT = u * u * (3 - 2 * u);
+            return halfW + pitComplexOuter * (1 - sT) + 6.4 * sT;
+          }
+        }
+        return halfW + pitComplexOuter; // Full Two-Lane FIA Pit Complex (or inverted Monaco harbour Fast Lane!)
       }
       if (isInRangeT(wt, entryStartT, pit.entryLineT)) {
         const entryWide = Math.max(normalOff, halfW + 7.4);
@@ -648,11 +664,12 @@ export class TrackRuntime2026 {
         }
         const u1 = Math.max(0, Math.min(1, forwardDeltaT(pit.entryT, wt) / Math.max(1e-4, forwardDeltaT(pit.entryT, pit.entryLineT))));
         const s1 = u1 * u1 * (3 - 2 * u1);
-        return entryWide + (halfW + 12.2 - entryWide) * s1;
+        return entryWide + (halfW + pitComplexOuter - entryWide) * s1;
       }
       // Smoothly tapered outer pit-exit barrier so exiting cars NEVER slam into an inward step!
       const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));
-      const exitOuter = u < 0.25 ? 12.2 - (u / 0.25) * 4.8 : u < 0.65 ? 7.4 : 7.4 * (1 - (u - 0.65) / 0.35) + Math.max(tightOff, 2.2) * ((u - 0.65) / 0.35);
+      const exitStartOuter = pit.garagesTrackSide ? 6.4 : 12.2;
+      const exitOuter = u < 0.25 ? exitStartOuter - (u / 0.25) * (exitStartOuter - 6.4) : u < 0.65 ? 6.4 : 6.4 * (1 - (u - 0.65) / 0.35) + Math.max(tightOff, 2.2) * ((u - 0.65) / 0.35);
       return Math.max(normalOff, halfW + exitOuter);
     }
     return normalOff;
@@ -693,7 +710,7 @@ export class TrackRuntime2026 {
         const exitAsphaltOuter = u < 0.55 ? 5.8 : 5.8 * (1 - (u - 0.55) / 0.45) + 0.55;
         if (signedLat >= halfW - 0.25 && signedLat <= halfW + exitAsphaltOuter) return 'asphalt';
         if (signedLat > halfW + exitAsphaltOuter) return 'gravel';
-      } else if (signedLat >= halfW - 0.25 && signedLat <= halfW + 11.8) {
+      } else if (signedLat >= halfW - 0.25 && signedLat <= halfW + (pit.garagesTrackSide ? INVERTED_PIT_OUTER_EXTRA : 11.8)) {
         return 'asphalt';
       }
     }
@@ -833,7 +850,7 @@ export class TrackRuntime2026 {
     const s: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
     this.sampleAt(turnInT, s);
     const hw = this.getHalfWidthAt(turnInT);
-    const lat = pitDir * (hw + 4.15);
+    const lat = pitDir * (hw + getPitFastLaneExtra(pit));
     this.pitTurnInGroup.position.set(
       s.px + s.rx * lat,
       s.py + Math.sin(s.bankRad) * lat + 0.04,
@@ -1419,6 +1436,9 @@ export class TrackRuntime2026 {
     const exitLineFrac = isYasTunnel ? 1.0 : Math.max(entryLineFrac + 0.1, Math.min(0.92, forwardDeltaT(entryStartT, pit.exitLineT) / Math.max(0.01, totalSpanT)));
     const wallEndFrac = exitLineFrac - (0.0008 / Math.max(0.01, totalSpanT));
     const isMonacoYellow = pit.blendLineColor === 'yellow_white';
+    const isTrackSideGarages = Boolean(pit.garagesTrackSide);
+    const totalSpanM = Math.max(1, totalSpanT * this.lengthMeters);
+    const exitTaperStartFrac = Math.max(entryLineFrac + 0.08, exitLineFrac - 38.0 / totalSpanM);
     const steps = 144;
     const smoothstep = (x: number) => {
       const c = Math.max(0, Math.min(1, x));
@@ -1431,6 +1451,9 @@ export class TrackRuntime2026 {
     const wPos: number[] = [];
     const wUv: number[] = [];
     const wIdx: number[] = [];
+    const owPos: number[] = [];
+    const owUv: number[] = [];
+    const owIdx: number[] = [];
     const blendPos: number[] = [];
     const blendIdx: number[] = [];
     const stripePos: number[] = [];
@@ -1448,7 +1471,30 @@ export class TrackRuntime2026 {
       // Compute authentic inner & outer asphalt edges across Entry Spur -> Two-Lane Complex -> Dedicated Exit Merge Road
       let innerExtra: number;
       let outerExtra: number;
-      if (frac < entryLineFrac) {
+      if (isTrackSideGarages) {
+        if (frac < entryLineFrac) {
+          const u = frac / entryLineFrac;
+          const su = smoothstep(u);
+          // Curves outward smoothly around the entry end of the track-side garages!
+          innerExtra = u < 0.45 ? -0.35 : -0.35 + 9.15 * smoothstep((u - 0.45) / 0.55);
+          outerExtra = 0.65 + (INVERTED_PIT_OUTER_EXTRA - 0.65) * su;
+        } else if (frac <= exitLineFrac) {
+          if (frac < exitTaperStartFrac) {
+            innerExtra = 8.80;
+            outerExtra = INVERTED_PIT_OUTER_EXTRA;
+          } else {
+            const tu = smoothstep((frac - exitTaperStartFrac) / Math.max(1e-4, exitLineFrac - exitTaperStartFrac));
+            innerExtra = 8.80 * (1 - tu) + 1.85 * tu;
+            outerExtra = INVERTED_PIT_OUTER_EXTRA * (1 - tu) + 6.20 * tu;
+          }
+        } else {
+          const exitU = (frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac);
+          const u = smoothstep(exitU);
+          const taperU = exitU < 0.55 ? 0 : smoothstep((exitU - 0.55) / 0.45);
+          innerExtra = 1.85 * (1 - u) - 0.25 * u;
+          outerExtra = 6.20 * (1 - taperU) + 0.55 * taperU;
+        }
+      } else if (frac < entryLineFrac) {
         const u = smoothstep(frac / entryLineFrac);
         innerExtra = -0.35;                  // Fully sealed onto main track asphalt before the dividing wall starts
         outerExtra = 0.65 + 11.40 * u;       // Widens smoothly into full two-lane pit complex (+12.05m)
@@ -1481,7 +1527,7 @@ export class TrackRuntime2026 {
       }
 
       // Crisp white (or Monaco yellow+white!) FIA pit entry / exit blend line along inner pit edge
-      const ln = pitDir * (halfW + Math.max(0.15, innerExtra + 0.22));
+      const ln = pitDir * (halfW + Math.max(0.15, (isTrackSideGarages && frac < exitLineFrac ? 1.85 : innerExtra) + 0.22));
       blendPos.push(
         s.px + s.rx * (ln - 0.16), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln - 0.16),
         s.px + s.rx * (ln + 0.16), s.py + bankSin * ln + 0.036, s.pz + s.rz * (ln + 0.16)
@@ -1493,11 +1539,13 @@ export class TrackRuntime2026 {
 
       // Iconic FIA transition strip separating Fast Lane from Working Pit Apron (white at Monaco, magenta entry strip at Monza!)
       if (
-        (frac >= entryLineFrac && frac <= exitLineFrac) ||
-        (this.data.id === 'monza' && frac < entryLineFrac && frac > entryLineFrac * 0.25)
+        (isTrackSideGarages
+          ? frac >= entryLineFrac && frac <= exitTaperStartFrac
+          : (frac >= entryLineFrac && frac <= exitLineFrac) ||
+            (this.data.id === 'monza' && frac < entryLineFrac && frac > entryLineFrac * 0.25))
       ) {
-        const sA = pitDir * (halfW + 6.05);
-        const sB = pitDir * (halfW + 7.15);
+        const sA = pitDir * (halfW + (isTrackSideGarages ? 13.0 : 6.05));
+        const sB = pitDir * (halfW + (isTrackSideGarages ? 13.85 : 7.15));
         const sIn = Math.min(sA, sB);
         const sOut = Math.max(sA, sB);
         stripePos.push(
@@ -1524,6 +1572,21 @@ export class TrackRuntime2026 {
           s.px + s.rx * wallOutOff, yOut, s.pz + s.rz * wallOutOff
         );
         wUv.push(frac * 28, 0, frac * 28, 1, frac * 28, 0, frac * 28, 1);
+      }
+
+      // Outer harbour retaining wall on Monaco inverted pit lane (frames the outer Fast Lane!)
+      if (isTrackSideGarages && frac >= entryLineFrac && frac <= exitTaperStartFrac) {
+        const oInOff = pitDir * (halfW + INVERTED_PIT_OUTER_EXTRA + 0.05);
+        const oOutOff = pitDir * (halfW + INVERTED_PIT_OUTER_EXTRA + 0.55);
+        const oyIn = s.py + bankSin * oInOff;
+        const oyOut = s.py + bankSin * oOutOff;
+        owPos.push(
+          s.px + s.rx * oInOff, oyIn, s.pz + s.rz * oInOff,
+          s.px + s.rx * oInOff, oyIn + 1.15, s.pz + s.rz * oInOff,
+          s.px + s.rx * oOutOff, oyOut + 1.15, s.pz + s.rz * oOutOff,
+          s.px + s.rx * oOutOff, oyOut, s.pz + s.rz * oOutOff
+        );
+        owUv.push(frac * 28, 0, frac * 28, 1, frac * 28, 0, frac * 28, 1);
       }
     }
 
@@ -1576,8 +1639,8 @@ export class TrackRuntime2026 {
       // Outer pit-side face
       wIdx.push(b + 2, b + 3, n + 2, b + 3, n + 3, n + 2);
     }
+    const pitWallTex = this.trackTex(createPitWallTexture(this.maxAniso));
     if (wIdx.length > 0) {
-      const pitWallTex = this.trackTex(createPitWallTexture(this.maxAniso));
       const wallGeo = this.trackGeo(new THREE.BufferGeometry());
       wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
       wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
@@ -1590,6 +1653,27 @@ export class TrackRuntime2026 {
       this.freezeStatic(wallMesh);
       this.group.add(wallMesh);
     }
+    const outerSlices = owPos.length / 12;
+    for (let i = 0; i < outerSlices - 1; i++) {
+      const b = i * 4;
+      const n = b + 4;
+      owIdx.push(b, b + 1, n, b + 1, n + 1, n);
+      owIdx.push(b + 1, b + 2, n + 1, b + 2, n + 2, n + 1);
+      owIdx.push(b + 2, b + 3, n + 2, b + 3, n + 3, n + 2);
+    }
+    if (owIdx.length > 0) {
+      const outerWallGeo = this.trackGeo(new THREE.BufferGeometry());
+      outerWallGeo.setAttribute('position', new THREE.Float32BufferAttribute(owPos, 3));
+      outerWallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(owUv, 2));
+      outerWallGeo.setIndex(owIdx);
+      outerWallGeo.computeVertexNormals();
+      const outerWallMesh = new THREE.Mesh(
+        outerWallGeo,
+        this.trackMat(new THREE.MeshLambertMaterial({ map: pitWallTex, side: THREE.DoubleSide }))
+      );
+      this.freezeStatic(outerWallMesh);
+      this.group.add(outerWallMesh);
+    }
 
     if (isYasTunnel) {
       this.buildYasMarinaTunnel(s, pitAsphaltTex);
@@ -1600,12 +1684,15 @@ export class TrackRuntime2026 {
     for (const lineT of [pit.entryLineT, pit.exitLineT]) {
       this.sampleAt(lineT, s);
       const lHW = this.getHalfWidthAt(lineT);
-      const bar = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(9.2, 0.52)), lineMat);
+      const isEntry = lineT === pit.entryLineT;
+      const barWidth = isTrackSideGarages ? (isEntry ? 9.4 : 4.6) : 9.2;
+      const barOff = isTrackSideGarages ? (isEntry ? 13.5 : 4.0) : 6.5;
+      const bar = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(barWidth, 0.52)), lineMat);
       bar.rotation.set(-Math.PI / 2, s.yaw, 0, 'YXZ');
       bar.position.set(
-        s.px + s.rx * pitDir * (lHW + 6.5),
+        s.px + s.rx * pitDir * (lHW + barOff),
         s.py + 0.042,
-        s.pz + s.rz * pitDir * (lHW + 6.5)
+        s.pz + s.rz * pitDir * (lHW + barOff)
       );
       this.freezeStatic(bar);
       this.group.add(bar);
@@ -1647,7 +1734,8 @@ export class TrackRuntime2026 {
       this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex }))
     );
     this.sampleAt(pit.entryLineT, s);
-    speedBoard.position.set(s.px + s.rx * pitDir * (entryHW + 6.45), s.py + 0.62, s.pz + s.rz * pitDir * (entryHW + 6.45));
+    const signOff = isTrackSideGarages ? INVERTED_PIT_OUTER_EXTRA + 0.2 : 6.45;
+    speedBoard.position.set(s.px + s.rx * pitDir * (entryHW + signOff), s.py + 0.62, s.pz + s.rz * pitDir * (entryHW + signOff));
     speedBoard.rotation.set(0, s.yaw, 0);
     this.freezeStatic(speedBoard);
     this.group.add(speedBoard);
@@ -1718,11 +1806,13 @@ export class TrackRuntime2026 {
     // Full Multi-Story Pit Building + 11 Team Garages dynamically sized cleanly past entryLineT!
     const entryPadT = Math.min(0.015, 34 / Math.max(500, this.lengthMeters));
     const garageStartT = wrapT(pit.entryLineT + entryPadT);
-    const spanT = Math.max(0.012, forwardDeltaT(garageStartT, pit.exitLineT) - 0.008);
+    const spanT = Math.max(0.012, forwardDeltaT(garageStartT, pit.exitLineT) - (isTrackSideGarages ? 42 / this.lengthMeters : 0.008));
     const numGarages = 11;
     const garageLen = Math.max(8.5, Math.min(21.0, (spanT * this.lengthMeters * 0.80) / numGarages - 1.0));
     const pitBuildingTex = this.trackTex(createPitBuildingTexture(this.maxAniso));
-    const bGeo = this.trackGeo(new THREE.BoxGeometry(10.0, 9.8, garageLen));
+    const bWidth = isTrackSideGarages ? 6.2 : 10.0;
+    const bHeight = isTrackSideGarages ? 8.6 : 9.8;
+    const bGeo = this.trackGeo(new THREE.BoxGeometry(bWidth, bHeight, garageLen));
     const bMat = this.trackMat(new THREE.MeshLambertMaterial({ map: pitBuildingTex, color: 0xffffff }));
     const aGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.55, garageLen * 0.88));
     const aMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
@@ -1736,6 +1826,8 @@ export class TrackRuntime2026 {
     const canopyGeo = this.trackGeo(new THREE.BoxGeometry(1.85, 0.18, Math.min(12.0, garageLen * 0.9)));
     const canopyMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
     const canopyLegGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 2.35, 0.14));
+    const boxLaneExtra = getPitBoxLaneExtra(pit);
+    const boxTurnDir = getPitBoxTurnDir(pit);
 
     const validGarages: Array<{ g: number; bx: number; bz: number; ax: number; az: number; px: number; pz: number; wx: number; wz: number; py: number; yaw: number; hex: number; rx: number; rz: number; hasBuilding: boolean }> = [];
     for (let g = 0; g < numGarages; g++) {
@@ -1743,15 +1835,17 @@ export class TrackRuntime2026 {
       const t = wrapT(garageStartT + frac * spanT);
       this.sampleAt(t, s);
       const gh = this.getHalfWidthAt(t);
-      const bx = s.px + s.rx * pitDir * (gh + 16.6);
-      const bz = s.pz + s.rz * pitDir * (gh + 16.6);
-      const hasBuilding = this.isClearOfTrack(bx, s.py, bz, 8.2, t);
+      const bOff = isTrackSideGarages ? 5.45 : 16.6;
+      const aOff = isTrackSideGarages ? 9.0 : 11.4;
+      const bx = s.px + s.rx * pitDir * (gh + bOff);
+      const bz = s.pz + s.rz * pitDir * (gh + bOff);
+      const hasBuilding = this.isClearOfTrack(bx, s.py, bz, isTrackSideGarages ? 4.8 : 8.2, t);
       validGarages.push({
         g, bx, bz, hasBuilding,
-        ax: s.px + s.rx * pitDir * (gh + 11.4),
-        az: s.pz + s.rz * pitDir * (gh + 11.4),
-        px: s.px + s.rx * pitDir * (gh + 8.95),
-        pz: s.pz + s.rz * pitDir * (gh + 8.95),
+        ax: s.px + s.rx * pitDir * (gh + aOff),
+        az: s.pz + s.rz * pitDir * (gh + aOff),
+        px: s.px + s.rx * pitDir * (gh + boxLaneExtra),
+        pz: s.pz + s.rz * pitDir * (gh + boxLaneExtra),
         wx: s.px + s.rx * pitDir * (gh + 1.85),
         wz: s.pz + s.rz * pitDir * (gh + 1.85),
         py: s.py, yaw: s.yaw,
@@ -1767,8 +1861,8 @@ export class TrackRuntime2026 {
       const boxMesh = new THREE.InstancedMesh(boxGeo, boxMat, validGarages.length);
       const boomMesh = new THREE.InstancedMesh(boomGeo, gateMat, validGarages.length);
       const crewMesh = new THREE.InstancedMesh(crewGeo, crewMat, validGarages.length * 4);
-      const canopyMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, Math.min(6, validGarages.length));
-      const canopyLegMesh = new THREE.InstancedMesh(canopyLegGeo, gateMat, Math.min(6, validGarages.length) * 2);
+      const canopyMesh = !isTrackSideGarages ? new THREE.InstancedMesh(canopyGeo, canopyMat, Math.min(6, validGarages.length)) : null;
+      const canopyLegMesh = !isTrackSideGarages ? new THREE.InstancedMesh(canopyLegGeo, gateMat, Math.min(6, validGarages.length) * 2) : null;
       const dummy = new THREE.Object3D();
       const col = new THREE.Color();
       let bi = 0;
@@ -1779,7 +1873,7 @@ export class TrackRuntime2026 {
       for (let i = 0; i < validGarages.length; i++) {
         const vg = validGarages[i];
         if (bMesh && vg.hasBuilding) {
-          dummy.position.set(vg.bx, vg.py + 4.9, vg.bz);
+          dummy.position.set(vg.bx, vg.py + bHeight * 0.5, vg.bz);
           dummy.rotation.set(0, vg.yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
@@ -1798,12 +1892,12 @@ export class TrackRuntime2026 {
         dummy.updateMatrix();
         boxMesh.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(vg.px + vg.rx * pitDir * 1.6, vg.py + 3.45, vg.pz + vg.rz * pitDir * 1.6);
+        dummy.position.set(vg.px + vg.rx * boxTurnDir * 1.6, vg.py + 3.45, vg.pz + vg.rz * boxTurnDir * 1.6);
         dummy.rotation.set(0, vg.yaw, 0);
         dummy.updateMatrix();
         boomMesh.setMatrixAt(i, dummy.matrix);
 
-        if (i % 2 === 0 && canI < 6) {
+        if (canopyMesh && canopyLegMesh && i % 2 === 0 && canI < 6) {
           dummy.position.set(vg.wx, vg.py + 3.45, vg.wz);
           dummy.rotation.set(0, vg.yaw, 0);
           dummy.updateMatrix();
@@ -1819,9 +1913,9 @@ export class TrackRuntime2026 {
         for (let m = 0; m < 4; m++) {
           const latShift = (m - 1.5) * 1.4;
           dummy.position.set(
-            vg.ax - vg.rx * pitDir * 0.8 + Math.sin(vg.yaw) * latShift,
+            vg.ax - vg.rx * boxTurnDir * 0.8 + Math.sin(vg.yaw) * latShift,
             vg.py + 0.74,
-            vg.az - vg.rz * pitDir * 0.8 + Math.cos(vg.yaw) * latShift
+            vg.az - vg.rz * boxTurnDir * 0.8 + Math.cos(vg.yaw) * latShift
           );
           dummy.rotation.set(0, vg.yaw, 0);
           dummy.updateMatrix();
@@ -1830,9 +1924,12 @@ export class TrackRuntime2026 {
           ci++;
         }
       }
-      canopyMesh.count = canI;
-      canopyLegMesh.count = legI;
-      const toFreeze = [aMesh, boxMesh, boomMesh, crewMesh, canopyMesh, canopyLegMesh];
+      const toFreeze: THREE.InstancedMesh[] = [aMesh, boxMesh, boomMesh, crewMesh];
+      if (canopyMesh && canopyLegMesh) {
+        canopyMesh.count = canI;
+        canopyLegMesh.count = legI;
+        toFreeze.push(canopyMesh, canopyLegMesh);
+      }
       if (bMesh) toFreeze.unshift(bMesh);
       for (const m of toFreeze) {
         m.instanceMatrix.needsUpdate = true;
@@ -1857,7 +1954,7 @@ export class TrackRuntime2026 {
         depthWrite: false,
       })
     );
-    const chevTex = this.trackTex(createPitHoloChevronTexture(pitDir > 0 ? 'right' : 'left', this.maxAniso));
+    const chevTex = this.trackTex(createPitHoloChevronTexture(boxTurnDir > 0 ? 'right' : 'left', this.maxAniso));
     const holoChevMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: chevTex,
@@ -1890,8 +1987,8 @@ export class TrackRuntime2026 {
     frontChevrons.position.set(0, gateH * 0.52, gateD * 0.48);
     // Diagonal ground guide strip pointing from the Fast Lane into the player's pit box!
     const diagArrow = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(2.6, 5.4)), holoWallMat);
-    diagArrow.rotation.set(-Math.PI / 2, 0, pitDir * -0.45);
-    diagArrow.position.set(pitDir * 2.2, 0.035, -gateD * 0.65);
+    diagArrow.rotation.set(-Math.PI / 2, 0, boxTurnDir * -0.45);
+    diagArrow.position.set(boxTurnDir * 2.2, 0.035, -gateD * 0.65);
 
     // 4 high-visibility glowing corner light-pillars anchoring the holographic box
     const pillarGeo = this.trackGeo(new THREE.BoxGeometry(0.14, gateH + 0.35, 0.14));

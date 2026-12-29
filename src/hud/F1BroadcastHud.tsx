@@ -160,8 +160,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         pitPodRef.current.dataset.active = showPitPod ? 'true' : 'false';
         if (showPitPod) {
           const limit = f.pitSpeedLimitKmh ?? 80;
-          const sideKey = f.pitSide === 'left' ? 'A' : 'D';
-          const sideArrow = f.pitSide === 'left' ? '<<<' : '>>>';
+          const boxSide = f.pitBoxSide ?? f.pitSide;
+          const sideKey = boxSide === 'left' ? 'A' : 'D';
+          const sideArrow = boxSide === 'left' ? '<<<' : '>>>';
           if (pitPodLimitRef.current) {
             pitPodLimitRef.current.textContent = f.pitSpeedingPenalty
               ? `SPEEDING +5s · LIMIT ${limit}`

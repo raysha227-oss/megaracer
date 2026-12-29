@@ -109,6 +109,7 @@ export interface FastHudFrame {
   upcomingCorner?: UpcomingCornerCue | null;
   pitState?: PitState;
   pitSide?: 'left' | 'right';
+  pitBoxSide?: 'left' | 'right';
   pitSpeedLimitKmh?: number;
   pitTurnInCountdownSec?: number | null;
   pitTurnInQuality?: PitTurnInQuality;

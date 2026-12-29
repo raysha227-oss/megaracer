@@ -1,7 +1,7 @@
 import type { AiDifficulty, AssistMode, RaceFlag, SectorStatus, SessionMode, TimingTowerEntry, WeatherState } from '../hud/hudTypes';
 import type { CarState, DriverInput, PitState, TeamPerfTraits } from '../physics/types';
 import { createInitialCarState } from '../physics/types';
-import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, type TrackPhysicsContext } from '../physics/f1Physics';
+import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, getPitFastLaneExtra, getPitBoxTurnDir, type TrackPhysicsContext } from '../physics/f1Physics';
 import { deltaT, forwardDeltaT, getTeamGarageFrac, isInRangeT, wrapT, type FrenetSample, type TrackData2026, type TrackRuntime2026 } from '../track/trackRuntime2026';
 import type { RaceEngineer } from '../radio/raceEngineer';
 import type { QualifyingGridSlot } from '../hub/SessionHub';
@@ -1216,7 +1216,7 @@ export class RaceControl2026 {
     // Spawn Aston Martin Vantage GT3 Safety Car inside the pit fast lane before the exit line
     this.scT = wrapT(pit.exitLineT - Math.min(75, Math.max(25, lenM * 0.014)) / lenM);
     const scHW = this.track.getHalfWidthAt(this.scT);
-    this.scLatOffset = pitDir * (scHW + 4.15);
+    this.scLatOffset = pitDir * (scHW + getPitFastLaneExtra(pit));
     this.scSpeedMs = Math.min(22, pit.speedLimitKmh / 3.6);
     this.captureNeutralizedOrder();
     this.engineer.reportNoOvertake?.(`Safety car deployed — Sector ${sector}. No overtaking, form up behind the Aston Martin.`, nowMs);
@@ -1403,7 +1403,16 @@ export class RaceControl2026 {
         const inFastLane = forwardDeltaT(this.scT, pit.exitLineT) > 0 && forwardDeltaT(this.scT, pit.exitLineT) < 0.15;
         if (inFastLane) {
           this.scSpeedMs = pitLimitMs;
-          this.scLatOffset = pitDir * (scHW + 4.15);
+          let scFastExtra = getPitFastLaneExtra(pit);
+          if (pit.garagesTrackSide) {
+            const remExitM = forwardDeltaT(this.scT, pit.exitLineT) * lenM;
+            if (remExitM >= 0 && remExitM < 38.0) {
+              const u = clamp(1.0 - remExitM / 38.0, 0, 1);
+              const su = u * u * (3 - 2 * u);
+              scFastExtra = scFastExtra * (1 - su) + 4.0 * su;
+            }
+          }
+          this.scLatOffset = pitDir * (scHW + scFastExtra);
           this.scTunnelYOffset = 0;
         } else if (isYasTun && isInRangeT(this.scT, pit.exitLineT, yasTunEndT)) {
           const u = clamp((forwardDeltaT(pit.exitLineT, this.scT) * lenM) / yasTunLenM, 0, 1);
@@ -1426,7 +1435,7 @@ export class RaceControl2026 {
       } else if (this.scPitSubPhase === 'PIT_ENTRY') {
         this.scPhase = 'IN_THIS_LAP';
         this.scTunnelYOffset = 0;
-        const targetLat = pitDir * (scHW + 4.15);
+        const targetLat = pitDir * (scHW + getPitFastLaneExtra(pit));
         this.scLatOffset += (targetLat - this.scLatOffset) * Math.min(1, 2.8 * stepDt);
         this.scSpeedMs = Math.max(pitLimitMs, this.scSpeedMs - 11.5 * stepDt);
         const pastEntryLine = isInRangeT(this.scT, pit.entryLineT, wrapT(pit.exitLineT - 0.004));
@@ -2968,7 +2977,13 @@ export class RaceControl2026 {
       const approachStartT = wrapT(pit.entryT - 145 / lenM);
       const diveStartT = wrapT(pit.entryT - 18 / lenM);
       if (isInRangeT(r.state.t, diveStartT, pit.entryLineT)) {
-        steerTargetLat = pitDir * (halfW + 3.8);
+        if (pit.garagesTrackSide) {
+          const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
+          const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
+          steerTargetLat = pitDir * (halfW + 4.5 + (15.0 - 4.5) * u);
+        } else {
+          steerTargetLat = pitDir * (halfW + 3.8);
+        }
         targetSpeed = Math.min(targetSpeed, pitLimitMs * 0.98);
       } else if (isInRangeT(r.state.t, approachStartT, diveStartT)) {
         if (Math.abs(curvNow) < 0.024) {
@@ -2982,7 +2997,7 @@ export class RaceControl2026 {
     // AI & Autopilot timed turn-in inside FAST_LANE when reaching their team pit box!
     if (r.state.pitState === 'FAST_LANE') {
       if (!this.physicsCtx.pitBoxOccupied && r.state.pitTurnInCountdownSec !== null && r.state.pitTurnInCountdownSec <= 0.14) {
-        inp.steer = pitDir * 0.85;
+        inp.steer = getPitBoxTurnDir(pit) * 0.85;
       } else {
         inp.steer = 0;
       }

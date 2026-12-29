@@ -6,7 +6,7 @@ import { TrackRuntime2026, forwardDeltaT, deltaT, type FrenetSample, type TrackD
 import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
 import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
-import { resetCarToTrack } from '../physics/f1Physics';
+import { resetCarToTrack, getPitBoxTurnDir } from '../physics/f1Physics';
 import type { AiDifficulty, CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
 import type { ProjectedDriverTag } from '../hud/driverTags2D';
 import type { QualifyingGridSlot, SessionLaunchConfig } from '../hub/SessionHub';
@@ -814,6 +814,7 @@ export class F1GameEngine {
     this.fastFrame.upcomingCorner = null;
     this.fastFrame.pitState = pState.pitState;
     this.fastFrame.pitSide = pit.side;
+    this.fastFrame.pitBoxSide = getPitBoxTurnDir(pit) > 0 ? 'right' : 'left';
     this.fastFrame.pitSpeedLimitKmh = pit.speedLimitKmh;
     this.fastFrame.pitTurnInCountdownSec = pState.pitTurnInCountdownSec;
     this.fastFrame.pitTurnInQuality = pState.pitTurnInQuality;

@@ -835,7 +835,7 @@ export const CIRCUITS_2026: CircuitPreview2026[] = [
     "lengthKm": 5.281,
     "laps": 58,
     "direction": "CCW",
-    "pitSide": "left",
+    "pitSide": "right",
     "pitSpeedLimitKmh": 80,
     "sky": [
       "#1E293B",

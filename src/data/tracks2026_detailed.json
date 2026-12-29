@@ -24632,15 +24632,16 @@
       ],
       "pitLane": {
         "side": "right",
-        "entryT": 0.9,
-        "entryLineT": 0.922,
-        "boxStopT": 0.972,
+        "entryT": 0.904,
+        "entryLineT": 0.93,
+        "boxStopT": 0.976,
         "exitLineT": 0.024,
         "speedLimitKmh": 60,
         "optimalTurnInSpeedKmh": 95,
         "exitMergeM": 225,
         "exitStyle": "monaco_ste_devote",
-        "blendLineColor": "yellow_white"
+        "blendLineColor": "yellow_white",
+        "garagesTrackSide": true
       },
       "segments": [
         {

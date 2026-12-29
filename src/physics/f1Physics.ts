@@ -40,6 +40,7 @@ export interface TrackPhysicsContext {
     blendLineColor?: string;
     tunnelLengthM?: number;
     exitRejoinSide?: 'left' | 'right';
+    garagesTrackSide?: boolean;
   };
   weather: 'DRY' | 'DAMP' | 'WET';
   weatherGripMult: number; // 1.0 dry, 0.78 damp, 0.62 wet
@@ -77,7 +78,28 @@ export const PIT_WALL_OFFSET_EXTRA = 1.85;
 export const PIT_WALL_HALF_THICKNESS = 0.28;
 export const PIT_FAST_LANE_EXTRA = 4.15;
 export const PIT_BOX_LANE_EXTRA = 8.95;
+export const INVERTED_PIT_BOX_LANE_EXTRA = 11.15;
+export const INVERTED_PIT_FAST_LANE_EXTRA = 15.80;
+export const INVERTED_PIT_OUTER_EXTRA = 18.20;
 export const PIT_EXIT_MERGE_METERS = 165;
+
+export function getPitFastLaneExtra(pit: TrackPhysicsContext['pitLane']): number {
+  return pit.garagesTrackSide ? INVERTED_PIT_FAST_LANE_EXTRA : PIT_FAST_LANE_EXTRA;
+}
+
+export function getPitBoxLaneExtra(pit: TrackPhysicsContext['pitLane']): number {
+  return pit.garagesTrackSide ? INVERTED_PIT_BOX_LANE_EXTRA : PIT_BOX_LANE_EXTRA;
+}
+
+export function getPitOuterExtra(pit: TrackPhysicsContext['pitLane']): number {
+  return pit.garagesTrackSide ? INVERTED_PIT_OUTER_EXTRA : 12.05;
+}
+
+/** Direction to steer from the Fast Lane into the team pit box (-1 left / +1 right). */
+export function getPitBoxTurnDir(pit: TrackPhysicsContext['pitLane']): -1 | 1 {
+  const pitDir = pit.side === 'right' ? 1 : -1;
+  return (pit.garagesTrackSide ? -pitDir : pitDir) as -1 | 1;
+}
 
 export function getPitExitMergeMeters(pit: TrackPhysicsContext['pitLane']): number {
   return pit.exitMergeM ?? PIT_EXIT_MERGE_METERS;
@@ -247,7 +269,8 @@ export function isOnPitRoadSurface(
   }
 
   const signedLat = lateralOffset * pitDir;
-  return signedLat >= halfW - 0.3 && signedLat <= halfW + 12.2;
+  const maxOuter = pit.garagesTrackSide ? 18.6 : 12.2;
+  return signedLat >= halfW - 0.3 && signedLat <= halfW + maxOuter;
 }
 
 function stepCarPhysicsSingle(
@@ -1088,8 +1111,9 @@ function handlePitLaneStateMachine(
   const entryStartT = wrapT(pit.entryT - 0.014);
   const boxT = car.teamPitBoxT >= 0 ? car.teamPitBoxT : pit.boxStopT;
   const turnInT = wrapT(boxT - 18.0 / track.lengthMeters);
-  const fastLaneOff = pitDir * (halfW + PIT_FAST_LANE_EXTRA);
-  const boxLaneOff = pitDir * (halfW + PIT_BOX_LANE_EXTRA);
+  const fastLaneOff = pitDir * (halfW + getPitFastLaneExtra(pit));
+  const boxLaneOff = pitDir * (halfW + getPitBoxLaneExtra(pit));
+  const boxTurnDir = getPitBoxTurnDir(pit);
 
   // 1. Pre-pit entry: 100% manual world-space driving & braking onto Pit Entry Road!
   const entryCaptureEndT = wrapT(pit.entryLineT + 0.008);
@@ -1224,7 +1248,7 @@ function handlePitLaneStateMachine(
     car.pitTurnInCountdownSec = clamp(countdown, -1.0, 9.9);
 
     const postWaitRollIn = (wasWaiting || car.speedMs < 9.0) && deltaT(car.t, boxT) * track.lengthMeters <= 13.5 && deltaT(car.t, boxT) * track.lengthMeters > 0;
-    const steerIntoBox = input.steer * pitDir > 0.20;
+    const steerIntoBox = input.steer * boxTurnDir > 0.20;
     const wantsTurnIn = postWaitRollIn || (countdown <= 2.0 && (steerIntoBox || pitTurnInPressed));
 
     if (wantsTurnIn) {
@@ -1393,10 +1417,19 @@ function handlePitLaneStateMachine(
     const drivenM = forwardDeltaT(car.pitBoxStartT, car.t) * track.lengthMeters;
     const progress = clamp(drivenM / mergeDistM, 0, 1);
     const sCurve = smoothstep(progress);
-    car.lateralOffset = car.pitBoxStartLat + (fastLaneOff - car.pitBoxStartLat) * sCurve;
+    let releaseTargetLat = fastLaneOff;
+    if (pit.garagesTrackSide) {
+      const remExitM = deltaT(car.t, pit.exitLineT) * track.lengthMeters;
+      if (remExitM < 38.0) {
+        const taperU = smoothstep(1.0 - Math.max(0, remExitM) / 38.0);
+        const exitLaneOff = pitDir * (halfW + 4.0);
+        releaseTargetLat = fastLaneOff + (exitLaneOff - fastLaneOff) * taperU;
+      }
+    }
+    car.lateralOffset = car.pitBoxStartLat + (releaseTargetLat - car.pitBoxStartLat) * sCurve;
 
     const dSdP = progress < 1 ? 6 * progress * (1 - progress) : 0;
-    const dLatDs = ((fastLaneOff - car.pitBoxStartLat) * dSdP) / mergeDistM;
+    const dLatDs = ((releaseTargetLat - car.pitBoxStartLat) * dSdP) / mergeDistM;
     const targetHdg = clamp(Math.atan(dLatDs), -0.44, 0.44);
     car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
     car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
