@@ -204,7 +204,10 @@ export class RaceControl2026 {
   private readonly idealCurv = new Float32Array(1024);
   private readonly idealSlopeRad = new Float32Array(1024);
   private readonly idealSpeedBase = new Float32Array(1024);
+  private readonly safeMinLatLut = new Float32Array(1024);
+  private readonly safeMaxLatLut = new Float32Array(1024);
   private readonly tmpIdeal = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpBounds = { minLat: -4.0, maxLat: 4.0 };
   public qualiPhase: 'Q1' | 'Q2' | 'Q3' = 'Q1';
   public qualiCutPosition: number | null = null;
   public qualiStageComplete = false;
@@ -480,17 +483,17 @@ export class RaceControl2026 {
       const surfFar = this.track.getSurfaceAt(wt, s * (hw + 0.92));
       let bound: number;
       if (bSide - hw < 2.4 || hw < 5.2) {
-        bound = Math.min(hw - 1.24, wallSafe);
+        bound = Math.min(hw - 1.28, wallSafe);
       } else if (
         (surfEdge === 'kerb' || surfEdge === 'painted') &&
         (surfOuter === 'kerb' || surfOuter === 'painted') &&
         (surfFar === 'kerb' || surfFar === 'painted')
       ) {
-        bound = Math.min(hw - 0.52, wallSafe);
+        bound = Math.min(hw - 0.65, wallSafe);
       } else if (surfEdge === 'kerb' || surfEdge === 'painted') {
-        bound = Math.min(hw - 0.78, wallSafe);
+        bound = Math.min(hw - 0.95, wallSafe);
       } else {
-        bound = Math.min(hw - 1.22, wallSafe);
+        bound = Math.min(hw - 1.38, wallSafe);
       }
       bound = Math.max(0.8, bound);
       if (s < 0) mn = -bound;
@@ -514,6 +517,10 @@ export class RaceControl2026 {
     const czM = new Float64Array(M);
     const rxM = new Float64Array(M);
     const rzM = new Float64Array(M);
+    const trkCurvM = new Float64Array(M);
+    const wLenM = new Float64Array(M);
+    const boundL = new Float64Array(M);
+    const boundR = new Float64Array(M);
     const minLatM = new Float64Array(M);
     const maxLatM = new Float64Array(M);
 
@@ -524,12 +531,43 @@ export class RaceControl2026 {
       czM[i] = this.tmpSample.pz;
       rxM[i] = this.tmpSample.rx;
       rzM[i] = this.tmpSample.rz;
+      trkCurvM[i] = Math.abs(this.tmpSample.curv);
       const b = this.getSafeLatBoundsAt(t);
-      minLatM[i] = b.minLat;
-      maxLatM[i] = b.maxLat;
+      boundL[i] = -b.minLat;
+      boundR[i] = b.maxLat;
     }
 
-    // Exact multi-chord Menger minimum-curvature + subtle arc-length FISTA solver with restart
+    for (let i = 0; i < M; i++) {
+      const smC =
+        (trkCurvM[(i - 2 + M) % M] +
+          trkCurvM[(i - 1 + M) % M] +
+          trkCurvM[i] +
+          trkCurvM[(i + 1) % M] +
+          trkCurvM[(i + 2) % M]) *
+        0.2;
+      wLenM[i] = 0.000015 + (smC > 0.030 ? 0.0022 * clamp((smC - 0.030) / 0.018, 0, 1) : 0);
+    }
+
+    // 2-pass inward ramp-rate smoothing: eliminates kerb step-cliffs without ever expanding into grass/gravel!
+    const maxStep = 0.045 * ds0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < M; i++) {
+        const p = (i - 1 + M) % M;
+        boundL[i] = Math.min(boundL[i], boundL[p] + maxStep);
+        boundR[i] = Math.min(boundR[i], boundR[p] + maxStep);
+      }
+      for (let i = M - 1; i >= 0; i--) {
+        const n = (i + 1) % M;
+        boundL[i] = Math.min(boundL[i], boundL[n] + maxStep);
+        boundR[i] = Math.min(boundR[i], boundR[n] + maxStep);
+      }
+    }
+    for (let i = 0; i < M; i++) {
+      minLatM[i] = -boundL[i];
+      maxLatM[i] = boundR[i];
+    }
+
+    // Exact multi-chord Menger minimum-curvature + curvature-gated hairpin apex pull FISTA solver with restart
     const latM = new Float64Array(M);
     const yLat = new Float64Array(M);
     const prevLat = new Float64Array(M);
@@ -540,13 +578,13 @@ export class RaceControl2026 {
     const grad = new Float64Array(M);
     const strides: ReadonlyArray<readonly [number, number]> = [
       [1, 1.0],
-      [2, 0.75],
-      [4, 0.45],
+      [2, 0.85],
+      [4, 0.65],
+      [8, 0.45],
     ];
-    const wLen = 0.00015;
-    const step = 4500 * Math.pow(ds0 / 10, 4);
+    const step = 6000 * Math.pow(ds0 / 10, 4);
 
-    for (let it = 0; it < 180; it++) {
+    for (let it = 0; it < 200; it++) {
       for (let i = 0; i < M; i++) {
         pxM[i] = cxM[i] + rxM[i] * yLat[i];
         pzM[i] = czM[i] + rzM[i] * yLat[i];
@@ -575,7 +613,7 @@ export class RaceControl2026 {
           const D = lu * lv * lw;
           const k = (2 * (ux * vz - uz * vx)) / D;
           const k2 = k * k;
-          const dJdk = w * (2 * k + 320 * k * k2);
+          const dJdk = w * (2 * k + 180 * k * k2);
           const invD2 = (2 * dJdk) / D;
           const ku = (dJdk * k) / lu2;
           const kv = (dJdk * k) / lv2;
@@ -594,14 +632,15 @@ export class RaceControl2026 {
           gz[c] += gvz + gwz;
         }
       }
-      // Subtle shortest-path arc-length gradient for true F1 apex-clipping
+      // Curvature-gated arc-length gradient: keeps fast sweepers out-in-out while pulling 180° hairpins to inside apex
       for (let i = 0; i < M; i++) {
         const nxt = (i + 1) % M;
         const dx = pxM[nxt] - pxM[i];
         const dz = pzM[nxt] - pzM[i];
         const l = Math.max(0.5, Math.hypot(dx, dz));
-        const fx = (wLen * dx) / l;
-        const fz = (wLen * dz) / l;
+        const wl = 0.5 * (wLenM[i] + wLenM[nxt]);
+        const fx = (wl * dx) / l;
+        const fz = (wl * dz) / l;
         gx[i] -= fx;
         gz[i] -= fz;
         gx[nxt] += fx;
@@ -623,14 +662,14 @@ export class RaceControl2026 {
       }
       let dot = 0;
       for (let i = 0; i < M; i++) dot += (yLat[i] - latM[i]) * (latM[i] - prevLat[i]);
-      const beta = dot > 0 ? 0 : 0.82;
+      const beta = dot > 0 ? 0 : 0.85;
       for (let i = 0; i < M; i++) {
         const y = latM[i] + beta * (latM[i] - prevLat[i]);
         yLat[i] = y < minLatM[i] ? minLatM[i] : y > maxLatM[i] ? maxLatM[i] : y;
       }
     }
 
-    // Upsample solved M=512 line smoothly to idealN=1024 and clamp to exact local safe bounds
+    // Periodic Catmull-Rom cubic upsampling M=512 -> idealN=1024 clamped to smooth ramped bounds
     const px = new Float64Array(N);
     const pz = new Float64Array(N);
     const txArr = new Float64Array(N);
@@ -638,14 +677,29 @@ export class RaceControl2026 {
     const rxArr = new Float64Array(N);
     const rzArr = new Float64Array(N);
     const bank = new Float64Array(N);
+    const trkCurvN = new Float64Array(N);
     const ds = new Float64Array(N);
+    const rawCurv = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       const f = (i / N) * M;
-      const i0 = Math.floor(f) % M;
-      const i1 = (i0 + 1) % M;
-      const a = f - Math.floor(f);
-      const b = this.getSafeLatBoundsAt(i / N);
-      const lat = clamp(latM[i0] + (latM[i1] - latM[i0]) * a, b.minLat, b.maxLat);
+      const i1 = Math.floor(f) % M;
+      const i0 = (i1 - 1 + M) % M;
+      const i2 = (i1 + 1) % M;
+      const i3 = (i1 + 2) % M;
+      const u = f - Math.floor(f);
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const cat =
+        0.5 *
+        (2 * latM[i1] +
+          (-latM[i0] + latM[i2]) * u +
+          (2 * latM[i0] - 5 * latM[i1] + 4 * latM[i2] - latM[i3]) * u2 +
+          (-latM[i0] + 3 * latM[i1] - 3 * latM[i2] + latM[i3]) * u3);
+      const mn = minLatM[i1] + (minLatM[i2] - minLatM[i1]) * u;
+      const mx = maxLatM[i1] + (maxLatM[i2] - maxLatM[i1]) * u;
+      this.safeMinLatLut[i] = mn;
+      this.safeMaxLatLut[i] = mx;
+      const lat = clamp(cat, mn, mx);
       this.idealLat[i] = lat;
       this.track.sampleAt(i / N, this.tmpSample);
       txArr[i] = this.tmpSample.tx;
@@ -653,15 +707,16 @@ export class RaceControl2026 {
       rxArr[i] = this.tmpSample.rx;
       rzArr[i] = this.tmpSample.rz;
       bank[i] = this.tmpSample.bankRad;
+      trkCurvN[i] = this.tmpSample.curv;
       px[i] = this.tmpSample.px + this.tmpSample.rx * lat;
       pz[i] = this.tmpSample.pz + this.tmpSample.rz * lat;
     }
 
     // World driven segment lengths, signed chord curvature & exact path tangent slope
     const dsNom = Math.max(1.0, lenM / N);
-    const spanWide = Math.max(2, Math.round(14.0 / dsNom));
-    const spanMed = Math.max(2, Math.round(9.0 / dsNom));
-    const spanTight = Math.max(1, Math.round(5.0 / dsNom));
+    const spanWide = Math.max(2, Math.round(15.0 / dsNom));
+    const spanMed = Math.max(2, Math.round(10.0 / dsNom));
+    const spanTight = Math.max(1, Math.round(6.0 / dsNom));
     const calcChordCurv = (i: number, sp: number): number => {
       const a = (i - sp + N) % N;
       const b = (i + sp) % N;
@@ -683,9 +738,13 @@ export class RaceControl2026 {
       const kw = calcChordCurv(i, spanWide);
       const km = calcChordCurv(i, spanMed);
       const kt = calcChordCurv(i, spanTight);
-      const blend = clamp((Math.abs(km) - 0.018) / 0.014, 0, 1);
-      const cEff = kw * (1 - blend) + kt * blend;
-      this.idealCurv[i] = clamp(cEff, -0.14, 0.14);
+      const absTrkC = Math.abs(trkCurvN[i]);
+      const blend = clamp(Math.max((Math.abs(km) - 0.018) / 0.014, (absTrkC - 0.044) / 0.012), 0, 1);
+      rawCurv[i] = kw * (1 - blend) + kt * blend;
+    }
+    for (let i = 0; i < N; i++) {
+      const cSm = 0.25 * rawCurv[(i - 1 + N) % N] + 0.5 * rawCurv[i] + 0.25 * rawCurv[(i + 1) % N];
+      this.idealCurv[i] = clamp(cSm, -0.14, 0.14);
       const m2 = (i - 2 + N) % N;
       const p2 = (i + 2) % N;
       const dpx = px[p2] - px[m2];
@@ -693,15 +752,33 @@ export class RaceControl2026 {
       this.idealSlopeRad[i] = clamp(Math.atan2(dpx * rxArr[i] + dpz * rzArr[i], dpx * txArr[i] + dpz * tzArr[i]), -0.28, 0.28);
     }
 
-    // 2-Pass Forward-Backward Optimal Velocity Profile matching f1Physics.ts load sensitivity (loadRatio^0.90)
+    const spanChicane = Math.max(2, Math.round(35.0 / dsNom));
+    const chicaneGuard = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const c0 = trkCurvN[i];
+      if (Math.abs(c0) <= 0.046) continue;
+      for (let d = 1; d <= spanChicane; d++) {
+        const j = (i + d) % N;
+        const c1 = trkCurvN[j];
+        if (c0 * c1 < 0 && Math.abs(c1) > 0.046) {
+          for (let k = 0; k <= d; k++) chicaneGuard[(i + k) % N] = 1;
+          break;
+        }
+      }
+    }
+
+    // 2-Pass Forward-Backward Optimal Velocity Profile matching f1Physics.ts 1.00G baseline (zero double-counting!)
     const v = new Float64Array(N);
-    const envG = 1.045;
+    const envG = 1.00;
     const m = 18.4;
     for (let i = 0; i < N; i++) {
       let absC = Math.abs(this.idealCurv[i]);
       const nxtC = this.idealCurv[(i + spanTight) % N];
-      if (this.idealCurv[i] * nxtC < 0 && absC > 0.032 && Math.abs(nxtC) > 0.032) {
-        absC = Math.max(absC, Math.abs(this.idealCurv[i]) * 1.10);
+      if (this.idealCurv[i] * nxtC < 0 && absC > 0.025 && Math.abs(nxtC) > 0.025) {
+        absC = Math.max(absC, absC * 1.15);
+      }
+      if (chicaneGuard[i]) {
+        absC = Math.max(absC, Math.abs(rawCurv[i]) * 1.15, 0.030);
       }
       if (absC < 0.001) {
         v[i] = 99;
@@ -725,12 +802,12 @@ export class RaceControl2026 {
         const hwHere = this.track.getHalfWidthAt(i / N);
         const margin =
           hwHere < 5.2 && absC > 0.022
-            ? 0.84
-            : absC > 0.045
-              ? 0.95
-              : absC > 0.028
-                ? 0.97
-                : 1.00;
+            ? 0.85
+            : absC > 0.038
+              ? 0.92
+              : absC > 0.024
+                ? 0.96
+                : 0.995;
         v[i] = vc * margin;
       }
     }
@@ -738,7 +815,7 @@ export class RaceControl2026 {
       for (let i = N - 1; i >= 0; i--) {
         const nxt = (i + 1) % N;
         const aeroSq = Math.min(1.52, (v[nxt] / 75) * (v[nxt] / 75));
-        const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.95;
+        const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.93;
         v[i] = Math.min(v[i], Math.sqrt(v[nxt] * v[nxt] + 2 * aBrk * ds[i]));
       }
       for (let i = 0; i < N; i++) {
@@ -755,10 +832,21 @@ export class RaceControl2026 {
     }
     // Mild equal Real-F1 calibration ONLY if GeoJSON track geometry is slightly slow vs official 2026 F1 pole
     const poleSec = REAL_F1_POLE_SEC[this.track.data.id] ?? 85;
-    const qualiEst = optLapSec * 0.97;
+    const qualiEst = optLapSec * 0.945;
     const ratio = qualiEst / poleSec;
-    this.realTrackGripComp = clamp(ratio > 0.96 ? 1 + (ratio - 0.96) * 1.45 : 1.0, 1.0, 1.16);
-    this.realTrackPowerComp = clamp(ratio > 0.96 ? 1 + (ratio - 0.96) * 0.75 : 1.0, 1.0, 1.08);
+    this.realTrackGripComp = clamp(ratio > 0.97 ? 1 + (ratio - 0.97) * 1.35 : 1.0, 1.0, 1.16);
+    this.realTrackPowerComp = clamp(ratio > 0.97 ? 1 + (ratio - 0.97) * 0.75 : 1.0, 1.0, 1.08);
+  }
+
+  private sampleSafeBounds(t: number): { minLat: number; maxLat: number } {
+    const N = this.idealN;
+    const f = wrapT(t) * N;
+    const i0 = Math.floor(f) % N;
+    const i1 = (i0 + 1) % N;
+    const a = f - Math.floor(f);
+    this.tmpBounds.minLat = this.safeMinLatLut[i0] + (this.safeMinLatLut[i1] - this.safeMinLatLut[i0]) * a;
+    this.tmpBounds.maxLat = this.safeMaxLatLut[i0] + (this.safeMaxLatLut[i1] - this.safeMaxLatLut[i0]) * a;
+    return this.tmpBounds;
   }
 
   private sampleIdealLine(t: number): { lat: number; curv: number; slope: number; speed: number } {
@@ -1169,7 +1257,7 @@ export class RaceControl2026 {
         this.lightsLit = 0;
         this.raceStarted = true;
         this.greenLightTimerSec = 3.2;
-        this.flag = 'GREEN';
+        if (!this.scActive && this.vscTimerSec <= 0) this.flag = 'GREEN';
         for (const r of this.racers) {
           if (r.isPlayer) continue;
           r.state.launchTorqueMult = clamp(1.21 + (r.paceMult - 1.005) * 1.6 + (Math.random() - 0.5) * 0.04, 1.18, 1.26);
@@ -1260,7 +1348,7 @@ export class RaceControl2026 {
 
     // 3. Flags, VSC Live Delta & Physical Aston Martin Vantage GT3 Safety Car Timers
     let speedCap: number | undefined = undefined;
-    if (this.scActive && this.flag === 'SC') {
+    if (this.scActive) {
       const pit = this.track.data.pitLane;
       const pitDir = pit.side === 'right' ? 1 : -1;
       const lenM = this.track.lengthMeters;
@@ -2166,9 +2254,9 @@ export class RaceControl2026 {
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.74 * r.wetSkill : this.weather === 'DAMP' ? 0.87 * r.wetSkill : 1.0;
-    const basePace = r.isPlayer ? 1.035 : clamp(1.00 + (r.paceMult - 1.0) * 0.85, 0.992, 1.045) * weatherPace;
-    const diffCorner = this.aiDifficulty === 'INTERMEDIATE' ? 0.92 : this.aiDifficulty === 'REAL' ? 1.02 : 1.012;
-    const diffBrake = this.aiDifficulty === 'INTERMEDIATE' ? 0.89 : this.aiDifficulty === 'REAL' ? 1.00 : 0.99;
+    const basePace = r.isPlayer ? 1.00 : clamp(0.986 + (r.paceMult - 1.0) * 0.85, 0.976, 1.005) * weatherPace;
+    const diffCorner = this.aiDifficulty === 'INTERMEDIATE' ? 0.915 : this.aiDifficulty === 'REAL' ? 1.004 : 0.978;
+    const diffBrake = this.aiDifficulty === 'INTERMEDIATE' ? 0.89 : this.aiDifficulty === 'REAL' ? 0.99 : 0.955;
     const diffGrip = this.aiDifficulty === 'REAL' ? this.realTrackGripComp : 1.0;
     const inYellowSectorAi =
       this.flag === 'YELLOW' &&
@@ -2197,7 +2285,7 @@ export class RaceControl2026 {
           ? idNowCurv * 0.55 + idFfRaw.curv * 0.45
           : idNowCurv * 0.82 + idFfRaw.curv * 0.18;
 
-    // Precomputed optimal velocity profile scaled to current tyre/damage/weather/team grip + 9-point dynamic braking guard
+    // Precomputed optimal velocity profile scaled strictly to physical tire grip + 9-point dynamic braking guard
     const qualiGripBonus = this.sessionMode === 'QUALIFYING' ? 1.032 : 1.0;
     const teamLat =
       0.52 * (r.state.teamPerf.aeroDownforce ?? r.state.teamPerf.highSpeedCorner) +
@@ -2218,36 +2306,31 @@ export class RaceControl2026 {
       teamLat *
       dmgGrip *
       (Math.abs(r.state.lateralOffset) > halfW + 0.65 ? 0.72 : 1.0);
-    const speedScale = Math.sqrt(Math.max(0.40, gripRatio)) * clamp(basePace * diffCorner, 0.86, 1.045);
+    const speedScale = Math.sqrt(Math.max(0.40, gripRatio)) * clamp(basePace * diffCorner, 0.84, 1.008);
     let targetSpeed = Math.min(108, idNowSpeedBase * speedScale);
-    if (Math.abs(r.state.lateralOffset - idNowLat) > 2.6 && Math.abs(idNowCurv) > 0.025) {
-      targetSpeed *= 0.97;
+    const latOffIdeal = Math.abs(r.state.lateralOffset - idNowLat);
+    if (latOffIdeal > 2.0 && (Math.abs(idNowCurv) > 0.014 || Math.abs(curvNow) > 0.016 || Math.abs(curvAhead36) > 0.020)) {
+      targetSpeed *= clamp(1.0 - (latOffIdeal - 1.5) * 0.032, 0.84, 0.95);
     }
-    const lookDist = [8, 18, 32, 50, 72, 98, 130, 168, 210];
-    for (let h = 0; h < lookDist.length; h++) {
-      const dm = lookDist[h];
-      const vAhead = this.sampleIdealLine(wrapT(r.state.t + dm / lenM)).speed * speedScale;
-      const vMid = 0.5 * (r.state.speedMs + vAhead);
-      const aeroMid = Math.min(1.52, (vMid / 75) * (vMid / 75));
-      const aBrk = clamp((17.6 + 3.95 * 3.88 * aeroMid) * Math.min(1.26, gripRatio) * diffBrake, 17.5, 56.0);
-      const entryAllowance = Math.sqrt(vAhead * vAhead + 2 * aBrk * Math.max(0, dm - 2.0));
-      targetSpeed = Math.min(targetSpeed, entryAllowance);
-    }
-    if (this.physicsCtx.speedCapMs !== undefined) {
-      targetSpeed = Math.min(targetSpeed, this.physicsCtx.speedCapMs);
-    }
-    if (this.scActive && this.scPhase === 'DEPLOYED' && this.scPitSubPhase === 'ON_TRACK' && !r.isPlayer) {
-      const scDist = deltaT(r.state.t, this.scT) * lenM;
-      if (scDist > 0 && scDist < 95) {
-        const scFactor = scDist < 16 ? 0.65 : scDist < 28 ? 0.90 : 1.02;
-        targetSpeed = Math.min(targetSpeed, this.scSpeedMs * scFactor);
+
+    // Determine AI state & smooth ramp-rate-limited safe corner bounds (shared with Menger optimizer!)
+    const distFromStart = r.state.totalProgress * lenM;
+    const edgePad = halfW < 5.0 ? 1.25 : 1.35;
+    const sb = this.sampleSafeBounds(r.state.t);
+    let safeMinLat = sb.minLat;
+    let safeMaxLat = sb.maxLat;
+
+    // FIA Track-Limits driver caution: tighten line & corner pace progressively after 1 / 2 / 3+ warnings
+    if (!r.isPlayer && this.sessionMode === 'RACE' && r.state.trackLimitWarnings >= 1) {
+      const w = r.state.trackLimitWarnings;
+      const shrink = w >= 3 ? 0.92 : w === 2 ? 0.58 : 0.28;
+      safeMinLat = Math.min(-0.8, safeMinLat + shrink);
+      safeMaxLat = Math.max(0.8, safeMaxLat - shrink);
+      if (Math.abs(idNowCurv) > (w >= 3 ? 0.012 : 0.014)) {
+        targetSpeed *= w >= 3 ? 0.935 : w === 2 ? 0.965 : 0.985;
       }
     }
 
-    // Determine AI state & surface/barrier-aware safe corner bounds (shared with Menger optimizer!)
-    const distFromStart = r.state.totalProgress * lenM;
-    const edgePad = halfW < 5.0 ? 1.25 : 1.35;
-    const { minLat: safeMinLat, maxLat: safeMaxLat } = this.getSafeLatBoundsAt(r.state.t);
     if (distFromStart < 140 && this.sessionMode === 'RACE') {
       r.brain = 'START_AVOID';
     } else if (r.errorTimerSec > 0) {
@@ -2261,7 +2344,7 @@ export class RaceControl2026 {
 
     // True Menger minimum-curvature racing line target using full safe asphalt & kerbs
     let steerTargetLat = clamp(r.preferredLane * 0.45, -(halfW - edgePad), halfW - edgePad);
-    if (r.brain === 'RACE_AND_DEFEND') {
+    if (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') {
       steerTargetLat = clamp(idNowLat, safeMinLat, safeMaxLat);
     }
 
@@ -2303,6 +2386,30 @@ export class RaceControl2026 {
       if (Math.abs(dLongSigned) < 5.6 && latDiff < 4.5) {
         if (dLatSigned < 0) alongsideLeft = o;
         else alongsideRight = o;
+      }
+    }
+
+    // 9-point dynamic braking guard with pack-traffic safety margin (clean Lap 1 T1 braking!)
+    const inPackTraffic = Boolean((closestAhead && closestDist < 38) || alongsideLeft || alongsideRight);
+    const packBrakeMult = inPackTraffic ? 0.86 : 1.0;
+    const lookDist = [8, 18, 32, 50, 72, 98, 130, 168, 210];
+    for (let h = 0; h < lookDist.length; h++) {
+      const dm = lookDist[h];
+      const vAhead = this.sampleIdealLine(wrapT(r.state.t + dm / lenM)).speed * speedScale;
+      const vMid = 0.5 * (r.state.speedMs + vAhead);
+      const aeroMid = Math.min(1.52, (vMid / 75) * (vMid / 75));
+      const aBrk = clamp((17.6 + 3.95 * 3.88 * aeroMid) * Math.min(1.26, gripRatio) * diffBrake * packBrakeMult, 16.5, 56.0);
+      const entryAllowance = Math.sqrt(vAhead * vAhead + 2 * aBrk * Math.max(0, dm - 2.0));
+      targetSpeed = Math.min(targetSpeed, entryAllowance);
+    }
+    if (this.physicsCtx.speedCapMs !== undefined) {
+      targetSpeed = Math.min(targetSpeed, this.physicsCtx.speedCapMs);
+    }
+    if (this.scActive && this.scPhase === 'DEPLOYED' && this.scPitSubPhase === 'ON_TRACK' && !r.isPlayer) {
+      const scDist = deltaT(r.state.t, this.scT) * lenM;
+      if (scDist > 0 && scDist < 95) {
+        const scFactor = scDist < 16 ? 0.65 : scDist < 28 ? 0.90 : 1.02;
+        targetSpeed = Math.min(targetSpeed, this.scSpeedMs * scFactor);
       }
     }
 
@@ -2404,6 +2511,13 @@ export class RaceControl2026 {
       }
     }
 
+    const approachingCorner = Math.abs(idNowCurv) > 0.010 || Math.abs(curvNow) > 0.012 || Math.abs(curvAhead36) > 0.015;
+    if (approachingCorner) {
+      r.defendHoldSec = 0;
+      r.passCommitLane = null;
+      r.passCommitTimerSec = 0;
+    }
+
     // Strict FIA Appendix L Chapter IV Art. 2(b) 1-Move Defensive Blocking (ZERO weaving / NO moving under braking!)
     r.defendHoldSec = Math.max(0, r.defendHoldSec - dt);
     r.defendCooldownSec = Math.max(0, r.defendCooldownSec - dt);
@@ -2417,7 +2531,7 @@ export class RaceControl2026 {
         !r.defendUsedThisStraight &&
         r.defendCooldownSec <= 0 &&
         targetSpeed >= r.state.speedMs - 2.0 &&
-        Math.abs(curvNow) < 0.012
+        !approachingCorner
       ) {
         // Sample ahead curvature to cover the inside of the approaching corner or mirror the attacker's lane
         this.track.sampleAt(wrapT(r.state.t + 85 / lenM), this.tmpSample);
@@ -2446,6 +2560,7 @@ export class RaceControl2026 {
       r.brain === 'RACE_AND_DEFEND' &&
       r.defendHoldSec <= 0 &&
       closestAheadAny &&
+      !approachingCorner &&
       Math.abs(curvNow) < 0.008 &&
       (!closestAhead || closestDist > 16)
     ) {
@@ -2484,8 +2599,10 @@ export class RaceControl2026 {
       const closing = r.state.speedMs - aheadSpeed;
       const ttc = closing > 0.8 ? closestDist / closing : 99;
       const latSepAhead = Math.abs(r.state.lateralOffset - closestAhead.state.lateralOffset);
-      const safeFollowDist = 5.6 + r.state.speedMs * 0.14;
-      const matchV = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * 26.0 * Math.max(0, closestDist - safeFollowDist)));
+      const approachingBrake = targetSpeed < r.state.speedMs - 2.0;
+      const safeFollowDist = approachingBrake ? 7.5 + r.state.speedMs * 0.22 : 5.6 + r.state.speedMs * 0.14;
+      const matchDecel = approachingBrake ? 16.5 : 26.0;
+      const matchV = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * matchDecel * Math.max(0, closestDist - safeFollowDist)));
 
       if (r.brain === 'START_AVOID') {
         // Zero grid brake-check domino: ONLY slow if truly right on the gearbox ahead (<10.5m) or genuinely closing!
@@ -2508,13 +2625,14 @@ export class RaceControl2026 {
           emergencyCloseAhead = true;
         }
       } else if (!noOvertakeFlag) {
-        // Check clear passing lane FIRST so cars pull out decisively instead of braking 60m behind!
+        // Check clear passing lane FIRST (only initiate/hold pull-outs on straights, NEVER into corners!)
+        const allowNewPass = !approachingCorner && Math.abs(curvAhead85) < 0.022;
         let foundPassLane = false;
         if (closestDist < 50 && (targetSpeed > aheadSpeed + 0.4 || ttc < 1.8) && !closestAhead.state.retired) {
-          if (r.passCommitLane !== null && this.isLaneClear(r, r.passCommitLane, -6.0, 22, 2.25)) {
+          if (!approachingCorner && r.passCommitLane !== null && this.isLaneClear(r, r.passCommitLane, -6.0, 22, 2.25)) {
             steerTargetLat = r.passCommitLane;
             foundPassLane = true;
-          } else {
+          } else if (allowNewPass) {
             const nextCurvSign = Math.abs(curvAhead85) > 0.008 ? Math.sign(curvAhead85) : Math.abs(curvAhead36) > 0.008 ? Math.sign(curvAhead36) : 0;
             const preferredPassDir =
               nextCurvSign !== 0 && r.aggression >= 0.72
@@ -2522,16 +2640,18 @@ export class RaceControl2026 {
                 : closestAhead.state.lateralOffset >= 0
                   ? -1
                   : 1;
-            const primaryCand = clamp(closestAhead.state.lateralOffset + preferredPassDir * 2.75, safeMinLat, safeMaxLat);
-            const altCand = clamp(closestAhead.state.lateralOffset - preferredPassDir * 2.75, safeMinLat, safeMaxLat);
+            const passMinLat = Math.min(safeMinLat + 0.35, 0);
+            const passMaxLat = Math.max(safeMaxLat - 0.35, 0);
+            const primaryCand = clamp(closestAhead.state.lateralOffset + preferredPassDir * 2.75, passMinLat, passMaxLat);
+            const altCand = clamp(closestAhead.state.lateralOffset - preferredPassDir * 2.75, passMinLat, passMaxLat);
             if (Math.abs(primaryCand - closestAhead.state.lateralOffset) >= 2.25 && this.isLaneClear(r, primaryCand, -6.0, 22, 2.25)) {
               r.passCommitLane = primaryCand;
-              r.passCommitTimerSec = 1.45;
+              r.passCommitTimerSec = 1.0;
               steerTargetLat = primaryCand;
               foundPassLane = true;
             } else if (Math.abs(altCand - closestAhead.state.lateralOffset) >= 2.25 && this.isLaneClear(r, altCand, -6.0, 22, 2.25)) {
               r.passCommitLane = altCand;
-              r.passCommitTimerSec = 1.45;
+              r.passCommitTimerSec = 1.0;
               steerTargetLat = altCand;
               foundPassLane = true;
             }
@@ -2556,14 +2676,19 @@ export class RaceControl2026 {
       }
     }
 
-    // Side-by-side corner respect: leave 2.35m racing room & stay committed!
-    if (alongsideLeft) {
-      steerTargetLat = Math.max(steerTargetLat, alongsideLeft.state.lateralOffset + 2.35);
-      if (Math.abs(idNowCurv) > 0.022) targetSpeed *= 0.975;
-    }
-    if (alongsideRight) {
-      steerTargetLat = Math.min(steerTargetLat, alongsideRight.state.lateralOffset - 2.35);
-      if (Math.abs(idNowCurv) > 0.022) targetSpeed *= 0.975;
+    // Side-by-side corner respect: leave 2.35m racing room & trim off-line corner speed so nobody pushes wide!
+    if (alongsideLeft && alongsideRight) {
+      steerTargetLat = 0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset);
+      if (Math.abs(idNowCurv) > 0.010 || Math.abs(curvNow) > 0.012) targetSpeed *= 0.91;
+    } else {
+      if (alongsideLeft) {
+        steerTargetLat = Math.max(steerTargetLat, alongsideLeft.state.lateralOffset + 2.35);
+        if (Math.abs(idNowCurv) > 0.012 || Math.abs(curvNow) > 0.014) targetSpeed *= 0.92;
+      }
+      if (alongsideRight) {
+        steerTargetLat = Math.min(steerTargetLat, alongsideRight.state.lateralOffset - 2.35);
+        if (Math.abs(idNowCurv) > 0.012 || Math.abs(curvNow) > 0.014) targetSpeed *= 0.92;
+      }
     }
     steerTargetLat = clamp(steerTargetLat, safeMinLat, safeMaxLat);
 
@@ -2623,13 +2748,15 @@ export class RaceControl2026 {
     if (r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING') {
       const pitLimitMs = pit.speedLimitKmh / 3.6;
       const distToEntryLineM = forwardDeltaT(r.state.t, pit.entryLineT) * lenM;
-      const approachStartT = wrapT(pit.entryT - 175 / lenM);
+      const approachStartT = wrapT(pit.entryT - 115 / lenM);
       const diveStartT = wrapT(pit.entryT - 18 / lenM);
       if (isInRangeT(r.state.t, diveStartT, pit.entryLineT)) {
         steerTargetLat = pitDir * (halfW + 3.8);
         targetSpeed = Math.min(targetSpeed, pitLimitMs * 0.99);
       } else if (isInRangeT(r.state.t, approachStartT, diveStartT)) {
-        steerTargetLat = pitDir * (halfW - 1.1);
+        if (Math.abs(curvNow) < 0.024) {
+          steerTargetLat = pitDir * (halfW - 1.1);
+        }
         const lateBrakeV = Math.sqrt(pitLimitMs * pitLimitMs + 2 * 24.0 * Math.max(0, distToEntryLineM - 6));
         targetSpeed = Math.min(targetSpeed, lateBrakeV);
       }
@@ -2660,8 +2787,25 @@ export class RaceControl2026 {
       else steerTargetLat = Math.max(steerTargetLat, -safeInside);
     }
 
-    // Smooth lateral target slew on dead straights, instant tracking on racing line, corners & pit entry!
+    // Active corner-exit white-line containment reflex (prevents drifting 4 wheels off-track!)
     const isPitting = r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING';
+    if (!isPitting) {
+      const edgeDist = halfW - Math.abs(r.state.lateralOffset);
+      const latSign = r.state.lateralOffset >= 0 ? 1 : -1;
+      if (edgeDist < 0.95) {
+        const outwardDrift =
+          r.state.headingOffset * latSign > 0.010 ||
+          r.state.lateralVel * latSign > 0.35 ||
+          Math.abs(r.state.lateralOffset) > halfW - 0.15;
+        if (outwardDrift) {
+          const pullIn = latSign > 0 ? Math.min(steerTargetLat, halfW - 1.30) : Math.max(steerTargetLat, -(halfW - 1.30));
+          steerTargetLat = clamp(pullIn - latSign * 0.45, safeMinLat, safeMaxLat);
+          targetSpeed *= Math.abs(r.state.lateralOffset) > halfW - 0.2 ? 0.86 : 0.93;
+        }
+      }
+    }
+
+    // Smooth lateral target slew on dead straights, instant tracking on racing line, corners & pit entry!
     const offSafeEdge =
       r.state.surface === 'gravel' ||
       r.state.surface === 'grass' ||
@@ -2691,7 +2835,7 @@ export class RaceControl2026 {
     const mBase = 18.4;
     const fCapEst = 0.482 * mBase * Math.pow((0.482 * mBase + 0.43 * aeroA) / (0.482 * mBase), 0.90);
     const rCapEst = 0.518 * mBase * Math.pow((0.518 * mBase + 0.57 * aeroA) / (0.518 * mBase), 0.90);
-    const estLat = (fCapEst + rCapEst) * 1.04 * diffGrip;
+    const estLat = (fCapEst + rCapEst) * 1.00;
     const ayMax = Math.max(10, estLat * gripRatio);
     const ayReq = r.state.speedMs * r.state.speedMs * idealCurvLook;
     const loadFrac = clamp(Math.abs(ayReq) / ayMax, 0, 0.94);
@@ -2706,7 +2850,14 @@ export class RaceControl2026 {
     const speedRatio = clamp(r.state.speedMs / 98.5, 0, 1);
     const maxTargetHdg = 0.42 - 0.16 * speedRatio;
     const lineSlope =
-      !isPitting && !underBlueFlag && r.brain === 'RACE_AND_DEFEND' && r.defendHoldSec <= 0
+      !isPitting &&
+      !underBlueFlag &&
+      (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') &&
+      r.defendHoldSec <= 0 &&
+      r.passCommitLane === null &&
+      !alongsideLeft &&
+      !alongsideRight &&
+      Math.abs(steerTargetLat - idNowLat) < 1.35
         ? idNowSlope
         : 0;
     const latErr = r.smoothedTargetLat - r.state.lateralOffset;
