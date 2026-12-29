@@ -114,6 +114,8 @@ export interface FastHudFrame {
   pitTimerSec?: number;
   pitPenaltyRemainingSec?: number;
   pitSpeedingPenalty?: boolean;
+  pitDoubleStackWaiting?: boolean;
+  pitReleaseHold?: boolean;
   launchPhase?: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN';
   launchRpmNorm?: number;
   launchClutchHeld?: boolean;

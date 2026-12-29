@@ -739,6 +739,8 @@ export class F1GameEngine {
     this.fastFrame.pitTimerSec = pState.pitTimerSec;
     this.fastFrame.pitPenaltyRemainingSec = pState.pitPenaltyRemainingSec;
     this.fastFrame.pitSpeedingPenalty = pState.pitSpeedingPenalty;
+    this.fastFrame.pitDoubleStackWaiting = pState.pitDoubleStackWaiting;
+    this.fastFrame.pitReleaseHold = pState.pitReleaseHoldSec > 0.05;
     this.fastFrame.launchPhase = this.raceCtrl.launchPhase;
     this.fastFrame.launchRpmNorm = this.raceCtrl.launchRpmNorm;
     this.fastFrame.launchClutchHeld = this.raceCtrl.launchClutchHeld;

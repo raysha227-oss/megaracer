@@ -173,6 +173,8 @@ export interface CarState {
   pitStopsDone: number;
   pitExitMergeTimer: number;
   missedPitEntryTimer: number; // > 0 informs driver they stayed out past entry line
+  pitDoubleStackWaiting: boolean; // true while queuing in fast lane for teammate in team pit box
+  pitReleaseHoldSec: number;   // > 0 while held in box waiting for passing fast-lane traffic
   tunnelYOffset: number;       // vertical dip in meters during Yas Marina underground pit-exit tunnel
   launchTorqueMult: number;    // standing-start clutch launch torque multiplier (1.0 neutral)
   launchEffectTimerSec: number;// remaining duration of clutch launch effect
@@ -283,6 +285,8 @@ export function createInitialCarState(opts: {
     pitStopsDone: 0,
     pitExitMergeTimer: 0,
     missedPitEntryTimer: 0,
+    pitDoubleStackWaiting: false,
+    pitReleaseHoldSec: 0,
     tunnelYOffset: 0,
     launchTorqueMult: 1.0,
     launchEffectTimerSec: 0,

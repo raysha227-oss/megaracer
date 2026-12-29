@@ -158,14 +158,22 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               : `LIMITER ${limit} KM/H`;
           }
           if (ps === 'FAST_LANE') {
-            const cd = f.pitTurnInCountdownSec ?? 3.0;
-            const inPurple = cd <= 0.35 && cd >= -0.24;
-            pitPodRef.current.dataset.tone = inPurple ? 'purple' : 'cyan';
-            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = inPurple ? 'TURN IN NOW!' : 'PIT BOX TURN-IN';
-            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, cd).toFixed(2)}s`;
-            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = `PRESS [${sideKey}] OR [P] ${sideArrow}`;
-            if (pitPodBarRef.current) {
-              pitPodBarRef.current.style.transform = `scaleX(${clamp01(cd / 2.6)})`;
+            if (f.pitDoubleStackWaiting) {
+              pitPodRef.current.dataset.tone = 'amber';
+              if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'DOUBLE STACK · HOLD';
+              if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = 'WAIT';
+              if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'TEAMMATE IN PIT BOX — QUEUING';
+              if (pitPodBarRef.current) pitPodBarRef.current.style.transform = 'scaleX(1)';
+            } else {
+              const cd = f.pitTurnInCountdownSec ?? 3.0;
+              const inPurple = cd <= 0.35 && cd >= -0.24;
+              pitPodRef.current.dataset.tone = inPurple ? 'purple' : 'cyan';
+              if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = inPurple ? 'TURN IN NOW!' : 'PIT BOX TURN-IN';
+              if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.max(0, cd).toFixed(2)}s`;
+              if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = `PRESS [${sideKey}] OR [P] ${sideArrow}`;
+              if (pitPodBarRef.current) {
+                pitPodBarRef.current.style.transform = `scaleX(${clamp01(cd / 2.6)})`;
+              }
             }
           } else if (ps === 'BOX_TURN_IN') {
             const q = f.pitTurnInQuality ?? 'OPTIMAL';
@@ -177,7 +185,13 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             if (pitPodBarRef.current) pitPodBarRef.current.style.transform = 'scaleX(1)';
           } else if (ps === 'SERVICING') {
             const penRem = f.pitPenaltyRemainingSec ?? 0;
-            if (penRem > 0.05) {
+            if (f.pitReleaseHold) {
+              pitPodRef.current.dataset.tone = 'amber';
+              if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'TRAFFIC · HOLD';
+              if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = 'HOLD';
+              if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'WAITING FOR SAFE RELEASE';
+              if (pitPodBarRef.current) pitPodBarRef.current.style.transform = 'scaleX(1)';
+            } else if (penRem > 0.05) {
               pitPodRef.current.dataset.tone = 'amber';
               if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'SERVING PENALTY';
               if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${penRem.toFixed(1)}s`;

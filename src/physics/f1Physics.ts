@@ -59,6 +59,9 @@ export interface TrackPhysicsContext {
   realF1PowerMult?: number;
   fullGpDistM?: number;
   isPlayer?: boolean;
+  pitBoxOccupied?: boolean;
+  pitFastLaneLeadGapM?: number;
+  pitReleaseBlocked?: boolean;
 }
 
 const SAFETY_MAX_SPEED_MS = 108.0; // Safety upper bound only; Vmax is power/drag limited!
@@ -1112,18 +1115,36 @@ function handlePitLaneStateMachine(
     }
   }
 
-  // 3. FAST_LANE: Cruise on Pit Limiter (80/60 km/h) with live countdown to holographic turn-in box!
+  // 3. FAST_LANE: Cruise on Pit Limiter (80/60 km/h) with double-stack queuing, car spacing & holographic turn-in box!
   if (car.pitState === 'FAST_LANE') {
     const prevT = car.t;
-    // Realistic braking down to limiter if entering fast, or real acceleration up to limiter
-    if (car.speedMs > pitLimitMs + 0.25) {
-      car.speedMs = Math.max(pitLimitMs, car.speedMs - 18.0 * dt);
+    const distToBoxM = deltaT(car.t, boxT) * track.lengthMeters;
+    const wasWaiting = car.pitDoubleStackWaiting;
+    const doubleStackHold = Boolean(track.pitBoxOccupied && distToBoxM > 0 && distToBoxM < 30);
+    let desiredSpeed = pitLimitMs;
+    if (doubleStackHold) {
+      const stopRemM = distToBoxM - 7.8;
+      const holdV = stopRemM <= 0.35 ? 0 : Math.min(pitLimitMs, Math.sqrt(2 * 11.0 * stopRemM));
+      desiredSpeed = Math.min(desiredSpeed, holdV);
+      car.pitDoubleStackWaiting = stopRemM < 7.0;
+    } else {
+      car.pitDoubleStackWaiting = false;
+    }
+    if (track.pitFastLaneLeadGapM !== undefined && track.pitFastLaneLeadGapM < 20) {
+      const gapRem = track.pitFastLaneLeadGapM - 7.2;
+      const followV = gapRem <= 0.35 ? 0 : Math.min(pitLimitMs, Math.sqrt(2 * 11.0 * gapRem));
+      desiredSpeed = Math.min(desiredSpeed, followV);
+    }
+
+    // Realistic braking down to limiter/queue speed, or real acceleration back up to limiter
+    if (car.speedMs > desiredSpeed + 0.15) {
+      car.speedMs = Math.max(desiredSpeed, car.speedMs - 18.0 * dt);
       car.longitudinalG = -18.0 / GRAVITY;
-    } else if (car.speedMs < pitLimitMs - 0.15) {
-      car.speedMs = Math.min(pitLimitMs, car.speedMs + 10.5 * dt);
+    } else if (car.speedMs < desiredSpeed - 0.15) {
+      car.speedMs = Math.min(desiredSpeed, car.speedMs + 10.5 * dt);
       car.longitudinalG = 10.5 / GRAVITY;
     } else {
-      car.speedMs = pitLimitMs;
+      car.speedMs = desiredSpeed;
       car.longitudinalG = 0;
     }
 
@@ -1140,23 +1161,34 @@ function handlePitLaneStateMachine(
 
     const distToTurnInM = deltaT(car.t, turnInT) * track.lengthMeters;
     const countdown = distToTurnInM / Math.max(8.0, car.speedMs);
+    if (doubleStackHold) {
+      car.pitTurnInCountdownSec = null;
+      return true;
+    }
     car.pitTurnInCountdownSec = clamp(countdown, -1.0, 9.9);
 
+    const postWaitRollIn = (wasWaiting || car.speedMs < 9.0) && deltaT(car.t, boxT) * track.lengthMeters <= 13.5 && deltaT(car.t, boxT) * track.lengthMeters > 0;
     const steerIntoBox = input.steer * pitDir > 0.20;
-    const wantsTurnIn = countdown <= 2.0 && (steerIntoBox || pitTurnInPressed);
+    const wantsTurnIn = postWaitRollIn || (countdown <= 2.0 && (steerIntoBox || pitTurnInPressed));
 
     if (wantsTurnIn) {
-      const absErr = Math.abs(countdown);
-      if (absErr <= 0.24) {
+      if (postWaitRollIn) {
         car.pitTurnInQuality = 'OPTIMAL';
-        car.pitTurnInBonusSec = -0.35;
-      } else if (absErr <= 0.68) {
-        car.pitTurnInQuality = countdown > 0 ? 'EARLY' : 'LATE';
-        car.pitTurnInBonusSec = 0.35 + ((absErr - 0.24) / 0.44) * 0.55;
+        car.pitTurnInBonusSec = 0;
       } else {
-        car.pitTurnInQuality = countdown > 0 ? 'EARLY' : 'LATE';
-        car.pitTurnInBonusSec = 0.95;
+        const absErr = Math.abs(countdown);
+        if (absErr <= 0.24) {
+          car.pitTurnInQuality = 'OPTIMAL';
+          car.pitTurnInBonusSec = -0.35;
+        } else if (absErr <= 0.68) {
+          car.pitTurnInQuality = countdown > 0 ? 'EARLY' : 'LATE';
+          car.pitTurnInBonusSec = 0.35 + ((absErr - 0.24) / 0.44) * 0.55;
+        } else {
+          car.pitTurnInQuality = countdown > 0 ? 'EARLY' : 'LATE';
+          car.pitTurnInBonusSec = 0.95;
+        }
       }
+      car.pitDoubleStackWaiting = false;
       car.pitBoxStartT = car.t;
       car.pitBoxStartLat = car.lateralOffset;
       car.pitTurnInFeedbackTimer = 2.8;
@@ -1164,6 +1196,7 @@ function handlePitLaneStateMachine(
       car.pitState = 'BOX_TURN_IN';
     } else if (countdown < -0.28) {
       // Driver overshot the holographic turn-in box -> MISSED (+1.65s stop penalty)
+      car.pitDoubleStackWaiting = false;
       car.pitTurnInQuality = 'MISSED';
       car.pitTurnInBonusSec = 1.65;
       car.pitBoxStartT = car.t;
@@ -1183,7 +1216,13 @@ function handlePitLaneStateMachine(
 
     // Realistic braking curve v = sqrt(2 * a * d) down to standstill right on the stop marks
     const brakeDecel = 11.0;
-    const targetSpeed = remM > 0.4 ? Math.min(pitLimitMs, Math.max(2.2, Math.sqrt(2 * brakeDecel * remM))) : 0;
+    let targetSpeed = remM > 0.4 ? Math.min(pitLimitMs, Math.max(2.2, Math.sqrt(2 * brakeDecel * remM))) : 0;
+    if (track.pitBoxOccupied && remM > 1.8) {
+      targetSpeed = 0;
+      car.pitDoubleStackWaiting = true;
+    } else {
+      car.pitDoubleStackWaiting = false;
+    }
     if (car.speedMs > targetSpeed) {
       car.speedMs = Math.max(targetSpeed, car.speedMs - 14.0 * dt);
       car.longitudinalG = -11.0 / GRAVITY;
@@ -1213,6 +1252,7 @@ function handlePitLaneStateMachine(
 
     const remAfterM = deltaT(car.t, boxT) * track.lengthMeters;
     if (remAfterM <= 0.45 || remAfterM < -2.0) {
+      car.pitDoubleStackWaiting = false;
       car.t = boxT;
       car.lateralOffset = boxLaneOff;
       car.headingOffset = 0;
@@ -1236,6 +1276,7 @@ function handlePitLaneStateMachine(
 
   // 5. SERVICING: Stationary at 0.0 km/h while serving any FIA penalty wait, then changing all 4 tyres & repairing front wing
   if (car.pitState === 'SERVICING') {
+    car.pitDoubleStackWaiting = false;
     car.speedMs = 0;
     car.vLong = 0;
     car.headingOffset *= Math.exp(-12 * dt);
@@ -1248,6 +1289,12 @@ function handlePitLaneStateMachine(
     }
     car.pitTimerSec -= dt;
     if (car.pitTimerSec <= 0) {
+      if (track.pitReleaseBlocked && car.pitReleaseHoldSec < 2.5) {
+        car.pitTimerSec = 0;
+        car.pitReleaseHoldSec += dt;
+        return true;
+      }
+      car.pitReleaseHoldSec = 0;
       car.compound = car.nextCompound;
       car.compoundGrip = COMPOUND_GRIP[car.compound];
       car.tyreWear = 0;
