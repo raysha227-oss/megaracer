@@ -66,6 +66,7 @@ export interface TrackData2026 {
     tunnelLengthM?: number;
     exitRejoinSide?: 'left' | 'right';
     garagesTrackSide?: boolean;
+    entryStyle?: 'standard' | 'chicane' | 'wide_sweep';
   };
   segments: TrackSegmentSpec[];
   landmarks: string[];
@@ -131,12 +132,10 @@ export function forwardDeltaT(fromT: number, toT: number): number {
   return d;
 }
 
-const SILVERSTONE_CENTER_SLOTS = [5, 4, 6, 3, 7, 2, 8, 1, 9, 0, 10];
-
 /**
  * Returns the normalized garage position (0..1) along the pit lane building span for teamIdx.
- * - Australia (melbourne), Canada (montreal), Japan (suzuka): REVERSED (champions nearest pit exit)
- * - Great Britain (silverstone): top teams centered in front of the main grandstand
+ * - Australia (melbourne), Canada (montreal), Japan (suzuka), Las Vegas (lasvegas): REVERSED (champions nearest pit exit)
+ * - Silverstone (2026 FIA British GP drawing V1 - 02/07/2026): STANDARD entry -> exit ordering (McLaren -> Cadillac)
  * - Madrid (madrid / Madring 562m split pit complex): 5+6 teams split by ~150m IFEMA hall gap
  */
 export function getTeamGarageFrac(trackId: string, teamIdx: number, numTeams: number): number {
@@ -144,11 +143,6 @@ export function getTeamGarageFrac(trackId: string, teamIdx: number, numTeams: nu
   const idx = Math.max(0, Math.min(numTeams - 1, teamIdx));
   if (trackId === 'melbourne' || trackId === 'montreal' || trackId === 'suzuka' || trackId === 'lasvegas') {
     return 0.88 - (idx / (numTeams - 1)) * 0.80;
-  }
-  if (trackId === 'silverstone') {
-    const slot = SILVERSTONE_CENTER_SLOTS[idx] ?? idx;
-    const clampedSlot = Math.max(0, Math.min(numTeams - 1, slot));
-    return 0.08 + (clampedSlot / (numTeams - 1)) * 0.80;
   }
   if (trackId === 'madrid') {
     if (idx < 5) {
@@ -664,7 +658,13 @@ export class TrackRuntime2026 {
         }
         const u1 = Math.max(0, Math.min(1, forwardDeltaT(pit.entryT, wt) / Math.max(1e-4, forwardDeltaT(pit.entryT, pit.entryLineT))));
         const s1 = u1 * u1 * (3 - 2 * u1);
-        return entryWide + (halfW + pitComplexOuter - entryWide) * s1;
+        const entryFlare =
+          pit.entryStyle === 'chicane'
+            ? 2.2 * Math.sin(u1 * Math.PI)
+            : pit.entryStyle === 'wide_sweep'
+              ? 2.6 * Math.sin(u1 * Math.PI)
+              : 0;
+        return entryWide + (halfW + pitComplexOuter - entryWide) * s1 + entryFlare;
       }
       // Smoothly tapered outer pit-exit barrier so exiting cars NEVER slam into an inward step!
       const u = Math.max(0, Math.min(1, forwardDeltaT(pit.exitLineT, wt) / Math.max(1e-4, forwardDeltaT(pit.exitLineT, exitMergeT))));
@@ -1495,9 +1495,16 @@ export class TrackRuntime2026 {
           outerExtra = 6.20 * (1 - taperU) + 0.55 * taperU;
         }
       } else if (frac < entryLineFrac) {
-        const u = smoothstep(frac / entryLineFrac);
+        const eu = frac / entryLineFrac;
+        const u = smoothstep(eu);
+        const entryFlare =
+          pit.entryStyle === 'chicane'
+            ? 2.2 * Math.sin(eu * Math.PI)
+            : pit.entryStyle === 'wide_sweep'
+              ? 2.6 * Math.sin(eu * Math.PI)
+              : 0;
         innerExtra = -0.35;                  // Fully sealed onto main track asphalt before the dividing wall starts
-        outerExtra = 0.65 + 11.40 * u;       // Widens smoothly into full two-lane pit complex (+12.05m)
+        outerExtra = 0.65 + 11.40 * u + entryFlare; // Widens smoothly into full two-lane pit complex (+12.05m)
       } else if (frac <= exitLineFrac) {
         innerExtra = 1.85;                   // Dividing pit wall edge
         outerExtra = 12.05;                  // Full Fast Lane + Painted Transition + Working Apron width!
@@ -1619,7 +1626,21 @@ export class TrackRuntime2026 {
       stripeGeo.setAttribute('position', new THREE.Float32BufferAttribute(stripePos, 3));
       stripeGeo.setIndex(stripeIdx);
       const stripeColor =
-        this.data.id === 'monaco' ? 0xf8fafc : this.data.id === 'monza' ? 0xd946ef : 0x10b981;
+        this.data.id === 'monaco'
+          ? 0xf8fafc
+          : this.data.id === 'monza'
+            ? 0xd946ef
+            : this.data.id === 'miami'
+              ? 0x06b6d4
+              : this.data.id === 'interlagos'
+                ? 0x16a34a
+                : this.data.id === 'abudhabi'
+                  ? 0x0ea5e9
+                  : this.data.id === 'singapore'
+                    ? 0x2563eb
+                    : this.data.id === 'melbourne'
+                      ? 0x15803d
+                      : 0x10b981;
       const stripeMesh = new THREE.Mesh(
         stripeGeo,
         this.trackMat(new THREE.MeshBasicMaterial({ color: stripeColor, side: THREE.DoubleSide }))
@@ -1726,34 +1747,60 @@ export class TrackRuntime2026 {
     this.freezeStatic(flexBollard);
     this.group.add(flexBollard);
 
-    // Ground-level white FIA speed-limit sign board (no overhead arch!) beside entry line
+    // Twin ground-level white FIA speed-limit sign boards (no overhead arch!) on inner dividing wall & outer entry wall
     const entryHW = this.getHalfWidthAt(pit.entryLineT);
     const speedLimitTex = this.trackTex(createSignTexture(`${pit.speedLimitKmh}`, '#ffffff', '#dc2626', '#0f172a', this.maxAniso));
-    const speedBoard = new THREE.Mesh(
-      this.trackGeo(new THREE.BoxGeometry(1.08, 1.18, 0.12)),
-      this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex }))
-    );
+    const speedGeo = this.trackGeo(new THREE.BoxGeometry(1.08, 1.18, 0.12));
+    const speedMat = this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex }));
     this.sampleAt(pit.entryLineT, s);
-    const signOff = isTrackSideGarages ? INVERTED_PIT_OUTER_EXTRA + 0.2 : 6.45;
-    speedBoard.position.set(s.px + s.rx * pitDir * (entryHW + signOff), s.py + 0.62, s.pz + s.rz * pitDir * (entryHW + signOff));
-    speedBoard.rotation.set(0, s.yaw, 0);
-    this.freezeStatic(speedBoard);
-    this.group.add(speedBoard);
+    const innerSignOff = isTrackSideGarages ? 8.85 : 2.15;
+    const outerSignOff = isTrackSideGarages ? INVERTED_PIT_OUTER_EXTRA + 0.2 : 11.95;
+    for (const sOff of [innerSignOff, outerSignOff]) {
+      const speedBoard = new THREE.Mesh(speedGeo, speedMat);
+      speedBoard.position.set(s.px + s.rx * pitDir * (entryHW + sOff), s.py + 0.62, s.pz + s.rz * pitDir * (entryHW + sOff));
+      speedBoard.rotation.set(0, s.yaw, 0);
+      this.freezeStatic(speedBoard);
+      this.group.add(speedBoard);
+    }
 
-    // Ground-level 100 / 50 pit-entry countdown marker boards along the painted gore
+    // Ground-level 100 / 50 pit-entry countdown marker boards along the outer entry barrier (never blocking spur!)
     for (const distM of [100, 50]) {
       const bt = wrapT(pit.entryLineT - distM / this.lengthMeters);
-      const bHW = this.getHalfWidthAt(bt);
+      const outerBarrierW = this.getBarrierHalfWidthAt(bt, pitDir);
       this.sampleAt(bt, s);
       const bTex = this.trackTex(createSignTexture(`${distM}`, '#ffffff', '#0f172a', '#0f172a', this.maxAniso));
       const bMesh = new THREE.Mesh(
         this.trackGeo(new THREE.BoxGeometry(0.95, 0.62, 0.10)),
         this.trackMat(new THREE.MeshBasicMaterial({ map: bTex }))
       );
-      bMesh.position.set(s.px + s.rx * pitDir * (bHW + 1.85), s.py + 0.34, s.pz + s.rz * pitDir * (bHW + 1.85));
+      const off = Math.max(this.getHalfWidthAt(bt) + 1.2, outerBarrierW - 0.65);
+      bMesh.position.set(s.px + s.rx * pitDir * off, s.py + 0.34, s.pz + s.rz * pitDir * off);
       bMesh.rotation.set(0, s.yaw, 0);
       this.freezeStatic(bMesh);
       this.group.add(bMesh);
+    }
+
+    // Visual-only flexible orange/white apex bollards framing pit-entry chicanes (Baku, Montreal, Spa, Miami, Zandvoort, Austin)
+    if (pit.entryStyle === 'chicane') {
+      const chicaneSpan = forwardDeltaT(pit.entryT, pit.entryLineT);
+      const chBollardGeo = this.trackGeo(new THREE.CylinderGeometry(0.10, 0.13, 0.92, 8));
+      const chBollardMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf97316 }));
+      for (const [cu, shoulderSide] of [
+        [0.42, 'inner'],
+        [0.72, 'outer'],
+      ] as const) {
+        const ct = wrapT(pit.entryT + chicaneSpan * cu);
+        const cHW = this.getHalfWidthAt(ct);
+        this.sampleAt(ct, s);
+        const cOff = shoulderSide === 'inner' ? cHW + 0.95 : this.getBarrierHalfWidthAt(ct, pitDir) - 1.25;
+        const bol = new THREE.Mesh(chBollardGeo, chBollardMat);
+        bol.position.set(s.px + s.rx * pitDir * cOff, s.py + 0.46, s.pz + s.rz * pitDir * cOff);
+        const band = new THREE.Mesh(whiteBandGeo, whiteBandMat);
+        band.position.set(0, 0.2, 0);
+        bol.add(band);
+        this.freezeStatic(bol);
+        this.group.add(bol);
+      }
     }
 
     // Tall roadside `PIT IN` cue board WITH grounded steel support post right before the Pit Entry Road peels off
@@ -1787,20 +1834,22 @@ export class TrackRuntime2026 {
       this.freezeStatic(exitBollard);
       this.group.add(exitBollard);
 
+      const exitGrp = new THREE.Group();
+      exitGrp.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py, s.pz + s.rz * pitDir * (exitHW + 2.0));
+      exitGrp.rotation.y = s.yaw;
       const exitPole = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 3.8, 0.24)), gateMat);
-      exitPole.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 1.9, s.pz + s.rz * pitDir * (exitHW + 2.0));
+      exitPole.position.set(0, 1.9, 0);
       const exitLamp = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.32, 10)), this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide })));
-      exitLamp.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 3.55, s.pz + s.rz * pitDir * (exitHW + 2.0) + 0.14);
-      exitLamp.rotation.y = s.yaw;
+      exitLamp.position.set(0, 3.55, 0.14);
       const endLimitTex = this.trackTex(createSignTexture(`${pit.speedLimitKmh}/`, '#f8fafc', '#0f172a', '#475569', this.maxAniso));
       const endLimitMesh = new THREE.Mesh(
         this.trackGeo(new THREE.PlaneGeometry(1.15, 1.15)),
         this.trackMat(new THREE.MeshBasicMaterial({ map: endLimitTex, side: THREE.DoubleSide }))
       );
-      endLimitMesh.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py + 2.55, s.pz + s.rz * pitDir * (exitHW + 2.0) + 0.15);
-      endLimitMesh.rotation.y = s.yaw;
-      this.freezeStatic(exitPole); this.freezeStatic(exitLamp); this.freezeStatic(endLimitMesh);
-      this.group.add(exitPole, exitLamp, endLimitMesh);
+      endLimitMesh.position.set(0, 2.55, 0.15);
+      exitGrp.add(exitPole, exitLamp, endLimitMesh);
+      this.freezeStatic(exitGrp);
+      this.group.add(exitGrp);
     }
 
     // Full Multi-Story Pit Building + 11 Team Garages dynamically sized cleanly past entryLineT!
@@ -1939,6 +1988,26 @@ export class TrackRuntime2026 {
       if (aMesh.instanceColor) aMesh.instanceColor.needsUpdate = true;
       if (crewMesh.instanceColor) crewMesh.instanceColor.needsUpdate = true;
       this.group.add(...toFreeze);
+    }
+
+    // Madrid (Madring 562m split 5+6 pit complex): sleek white/glass IFEMA pavilion wall inside the ~150m gap
+    if (this.data.id === 'madrid') {
+      const gapT = wrapT(garageStartT + 0.47 * spanT);
+      this.sampleAt(gapT, s);
+      const gh = this.getHalfWidthAt(gapT);
+      const gapLen = Math.max(24, spanT * this.lengthMeters * 0.24);
+      const ifemaMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+      const ifemaGlassMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+      const ifemaGrp = new THREE.Group();
+      ifemaGrp.position.set(s.px + s.rx * pitDir * (gh + 17.5), s.py, s.pz + s.rz * pitDir * (gh + 17.5));
+      ifemaGrp.rotation.y = s.yaw;
+      const body = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.0, 11.2, gapLen)), ifemaMat);
+      body.position.set(0, 5.6, 0);
+      const ribbon = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9.2, 3.2, gapLen * 0.94)), ifemaGlassMat);
+      ribbon.position.set(0, 7.0, 0);
+      ifemaGrp.add(body, ribbon);
+      this.freezeStatic(ifemaGrp);
+      this.group.add(ifemaGrp);
     }
 
     // 3D Translucent Holographic ("Illusory") F1 25 Turn-In Box inside the Fast Lane!

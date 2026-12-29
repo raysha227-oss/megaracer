@@ -2981,6 +2981,10 @@ export class RaceControl2026 {
           const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
           const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
           steerTargetLat = pitDir * (halfW + 4.5 + (15.0 - 4.5) * u);
+        } else if (pit.entryStyle === 'chicane') {
+          const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
+          const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
+          steerTargetLat = pitDir * (halfW + 3.8 + 1.45 * Math.sin(u * Math.PI * 2));
         } else {
           steerTargetLat = pitDir * (halfW + 3.8);
         }

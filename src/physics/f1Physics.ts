@@ -41,6 +41,7 @@ export interface TrackPhysicsContext {
     tunnelLengthM?: number;
     exitRejoinSide?: 'left' | 'right';
     garagesTrackSide?: boolean;
+    entryStyle?: 'standard' | 'chicane' | 'wide_sweep';
   };
   weather: 'DRY' | 'DAMP' | 'WET';
   weatherGripMult: number; // 1.0 dry, 0.78 damp, 0.62 wet

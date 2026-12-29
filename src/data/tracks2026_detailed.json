@@ -4679,7 +4679,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 115,
         "exitStyle": "standard",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "wide_sweep"
       },
       "segments": [
         {
@@ -15025,7 +15026,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 115,
         "exitStyle": "standard",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -20471,7 +20473,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 490,
         "exitStyle": "long_sweep",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -33773,7 +33776,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 165,
         "exitStyle": "long_sweep",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "wide_sweep"
       },
       "segments": [
         {
@@ -37677,7 +37681,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 150,
         "exitStyle": "long_sweep",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "wide_sweep"
       },
       "segments": [
         {
@@ -42959,7 +42964,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 215,
         "exitStyle": "long_sweep",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -52994,7 +53000,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 180,
         "exitStyle": "standard",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -68371,7 +68378,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 170,
         "exitStyle": "tight_street",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -84372,7 +84380,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 155,
         "exitStyle": "standard",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "chicane"
       },
       "segments": [
         {
@@ -94221,7 +94230,8 @@
         "optimalTurnInSpeedKmh": 125,
         "exitMergeM": 320,
         "exitStyle": "long_sweep",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "wide_sweep"
       },
       "segments": [
         {
@@ -108800,7 +108810,8 @@
         "tunnelLengthM": 185,
         "exitRejoinSide": "left",
         "exitStyle": "yas_marina_tunnel",
-        "blendLineColor": "white"
+        "blendLineColor": "white",
+        "entryStyle": "wide_sweep"
       },
       "segments": [
         {
