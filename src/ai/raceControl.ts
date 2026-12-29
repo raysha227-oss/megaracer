@@ -1183,10 +1183,10 @@ export class RaceControl2026 {
           const endLat = yasRejoinDir * (scHW + 4.15);
           this.scLatOffset = startLat + (endLat - startLat) * sCurve;
           this.scTunnelYOffset = -4.2 * Math.pow(Math.sin(Math.PI * u), 1.35);
-          this.scSpeedMs = Math.min(48, this.scSpeedMs + 9.0 * stepDt);
+          this.scSpeedMs = Math.min(37.0, this.scSpeedMs + 5.8 * stepDt);
         } else {
           this.scTunnelYOffset = 0;
-          this.scSpeedMs = Math.min(50, this.scSpeedMs + 10.5 * stepDt);
+          this.scSpeedMs = Math.min(37.0, this.scSpeedMs + 5.8 * stepDt);
           this.scLatOffset += (0 - this.scLatOffset) * Math.min(1, 2.2 * stepDt);
           const pastMerge = forwardDeltaT(exitMergeT, this.scT) < 0.18;
           if (pastMerge && Math.abs(this.scLatOffset) < 0.8) {
@@ -1199,16 +1199,36 @@ export class RaceControl2026 {
         this.scTunnelYOffset = 0;
         const targetLat = pitDir * (scHW + 4.15);
         this.scLatOffset += (targetLat - this.scLatOffset) * Math.min(1, 2.8 * stepDt);
-        this.scSpeedMs = Math.max(pitLimitMs, this.scSpeedMs - 14.0 * stepDt);
+        this.scSpeedMs = Math.max(pitLimitMs, this.scSpeedMs - 11.5 * stepDt);
         const pastEntryLine = isInRangeT(this.scT, pit.entryLineT, wrapT(pit.exitLineT - 0.004));
         const nearBox = forwardDeltaT(pit.boxStopT, this.scT) < 0.04;
         if (pastEntryLine && nearBox) {
           this.scTimerSec = -99; // cleanly parked inside pit lane
         }
       } else {
-        // ON_TRACK cruising
+        // ON_TRACK cruising: realistic GT3 1.35G look-ahead cornering (54 km/h hairpins .. 157 km/h straights)
         this.scTunnelYOffset = 0;
-        this.scSpeedMs = clamp(54 - Math.abs(this.tmpSample.curv) * 620, 26, 52);
+        let maxAbsC = Math.abs(this.tmpSample.curv);
+        for (const dm of [25, 55, 90]) {
+          this.track.sampleAt(wrapT(this.scT + dm / lenM), this.tmpSample);
+          maxAbsC = Math.max(maxAbsC, Math.abs(this.tmpSample.curv));
+        }
+        const gt3CornerMs = clamp(Math.sqrt(13.2 / Math.max(0.0025, maxAbsC)), 15.0, 43.5);
+        let minBehindM = 9999;
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const behindM = forwardDeltaT(o.state.t, this.scT) * lenM;
+          if (behindM >= 0 && behindM < minBehindM) minBehindM = behindM;
+        }
+        const bunchCapMs = minBehindM > 55 ? 35.5 : 43.5;
+        const targetScSpeed = Math.min(gt3CornerMs, bunchCapMs);
+        if (this.scSpeedMs < targetScSpeed) {
+          this.scSpeedMs = Math.min(targetScSpeed, this.scSpeedMs + 5.8 * stepDt);
+        } else {
+          this.scSpeedMs = Math.max(targetScSpeed, this.scSpeedMs - 11.5 * stepDt);
+        }
+
         if (this.scTimerSec <= 6.5) {
           this.scPhase = 'IN_THIS_LAP';
           const approachStartT = wrapT(pit.entryT - 100 / lenM);
@@ -1225,7 +1245,8 @@ export class RaceControl2026 {
 
       this.scT = wrapT(this.scT + (this.scSpeedMs / lenM) * stepDt);
       this.scWheelSpin -= (this.scSpeedMs / 0.34) * stepDt;
-      speedCap = 54;
+      // Real FIA SC delta (~35% below 350 km/h race pace = 230 km/h catch-up cap, +73 to +102 km/h over GT3 SC!)
+      speedCap = 64;
 
       if (this.scTimerSec <= -18 || (this.scPitSubPhase === 'PIT_ENTRY' && this.scTimerSec <= -50)) {
         this.scActive = false;
@@ -2733,6 +2754,9 @@ export class RaceControl2026 {
     if (this.sessionMode === 'PRACTICE' || this.sessionMode === 'QUALIFYING') {
       return [...this.racers].sort((a, b) => {
         if (this.sessionMode === 'QUALIFYING') {
+          if (a.qualiLockedPos !== null && b.qualiLockedPos !== null) {
+            return a.qualiLockedPos - b.qualiLockedPos;
+          }
           if (a.qualiEliminated !== b.qualiEliminated) return a.qualiEliminated ? 1 : -1;
           if (a.qualiEliminated && b.qualiEliminated) {
             return (a.qualiLockedPos ?? 99) - (b.qualiLockedPos ?? 99);
