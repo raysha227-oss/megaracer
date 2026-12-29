@@ -1090,6 +1090,15 @@ export class F1GameEngine {
       stratMode: this.inputCtrl.getStratMode(),
       stratLabel: this.inputCtrl.getStratLabel(),
       minimapPath: this.minimapPath,
+      minimapZones: {
+        sm: (this.track.data.drsZones ?? []).map((z) => ({
+          startT: z.startT,
+          lowGripStartT: z.lowGripStartT,
+          endT: z.endT,
+        })),
+        otDetT: this.track.data.overtakeDetectionT,
+        otActT: this.track.data.overtakeActivationT,
+      },
       brakeBiasPct: p.brakeBiasPct,
       tcAbsLevel: p.tcAbsLevel,
       damage: damageStatus,

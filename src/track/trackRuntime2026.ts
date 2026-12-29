@@ -72,8 +72,9 @@ export interface TrackData2026 {
   landmarks: string[];
   cornerKerbs?: TrackKerbSpec[];
   brakingZones?: TrackBrakingZone[];
-  drsZones?: Array<{ detectionT: number; startT: number; endT: number }>;
+  drsZones?: Array<{ detectionT: number; startT: number; lowGripStartT?: number | null; endT: number }>;
   overtakeDetectionT?: number;
+  overtakeActivationT?: number;
   trackLimits?: {
     whiteLineMarginMeters: number;
     warningsAllowed: number;
@@ -760,21 +761,26 @@ export class TrackRuntime2026 {
     return false;
   }
 
-  public getDrsZoneAt(t: number): { index: number; detectionT: number; startT: number; endT: number } | null {
+  public getDrsZoneAt(
+    t: number,
+    lowGrip = false,
+  ): { index: number; detectionT: number; startT: number; endT: number } | null {
     const zones = this.data.drsZones;
     if (!zones || zones.length === 0) return null;
     const wt = wrapT(t);
     for (let i = 0; i < zones.length; i++) {
       const z = zones[i];
-      if (isInRangeT(wt, z.startT, z.endT)) {
-        return { index: i, detectionT: z.detectionT, startT: z.startT, endT: z.endT };
+      if (lowGrip && z.lowGripStartT === null) continue;
+      const effStart = lowGrip ? (z.lowGripStartT ?? z.startT) : z.startT;
+      if (isInRangeT(wt, effStart, z.endT)) {
+        return { index: i, detectionT: z.detectionT, startT: effStart, endT: z.endT };
       }
     }
     return null;
   }
 
-  public isInDrsZone(t: number): boolean {
-    return this.getDrsZoneAt(t) !== null;
+  public isInDrsZone(t: number, lowGrip = false): boolean {
+    return this.getDrsZoneAt(t, lowGrip) !== null;
   }
 
   public isInTunnel(t: number): boolean {
@@ -3361,65 +3367,74 @@ export class TrackRuntime2026 {
   private buildDrsMarshalAndSkidmarks(s: FrenetSample): void {
     const zones = this.data.drsZones ?? [];
     const otDetT = this.data.overtakeDetectionT ?? zones[0]?.detectionT;
+    const otActT = this.data.overtakeActivationT;
+    const postMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    const signGeo = this.trackGeo(new THREE.PlaneGeometry(1.9, 1.35));
+    const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.85, 0.14));
+
+    const pitSide: -1 | 1 = this.data.pitLane.side === 'right' ? 1 : -1;
+    const smSide: -1 | 1 = pitSide === 1 ? -1 : 1;
+
+    const placeLineAndBoard = (
+      t: number,
+      lineColor: number,
+      lineDepth: number,
+      lineY: number,
+      boardMat: THREE.MeshBasicMaterial,
+      side: -1 | 1,
+    ) => {
+      this.sampleAt(t, s);
+      const halfW = this.getHalfWidthAt(t);
+      const lineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: lineColor }));
+      const line = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfW * 2 - 0.8, 0.02, lineDepth)), lineMat);
+      line.position.set(s.px, s.py + lineY, s.pz);
+      line.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
+      this.freezeStatic(line);
+      this.group.add(line);
+
+      const boardOff = Math.min(halfW + 2.4, this.getBarrierHalfWidthAt(t, side) - 0.35);
+      const bx = s.px + s.rx * side * boardOff;
+      const bz = s.pz + s.rz * side * boardOff;
+      const by = s.py + Math.sin(s.bankRad) * side * boardOff;
+      const grp = new THREE.Group();
+      grp.position.set(bx, by, bz);
+      grp.rotation.y = s.yaw;
+      const post = new THREE.Mesh(postGeo, postMat);
+      post.position.y = 0.92;
+      const boardFront = new THREE.Mesh(signGeo, boardMat);
+      boardFront.position.set(0, 1.85, 0.09);
+      const boardBack = new THREE.Mesh(signGeo, boardMat);
+      boardBack.position.set(0, 1.85, -0.09);
+      boardBack.rotation.y = Math.PI;
+      grp.add(post, boardFront, boardBack);
+      this.freezeStatic(grp);
+      this.group.add(grp);
+    };
+
+    // 2026 FIA Overtake Mode Detection (OT D) & Activation (OT A) lines + boards on pit side (present even at Monaco!)
     if (otDetT !== undefined) {
-      // Single 2026 FIA Overtake Mode detection line (emerald/white across asphalt — present even at Monaco!)
-      const detLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x34d399 }));
-      this.sampleAt(otDetT, s);
-      const detW = this.getHalfWidthAt(otDetT) * 2 - 0.8;
-      const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.32)), detLineMat);
-      detLine.position.set(s.px, s.py + 0.036, s.pz);
-      detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
-      this.freezeStatic(detLine);
-      this.group.add(detLine);
+      const otDetTex = this.trackTex(createSignTexture('OT D', '#15803d', '#bbf7d0', '#ffffff', this.maxAniso));
+      const otDetMat = this.trackMat(new THREE.MeshBasicMaterial({ map: otDetTex }));
+      placeLineAndBoard(otDetT, 0x16a34a, 0.34, 0.036, otDetMat, pitSide);
+    }
+    if (otActT !== undefined && (otDetT === undefined || Math.abs(deltaT(otDetT, otActT)) > 0.001)) {
+      const otActTex = this.trackTex(createSignTexture('OT A', '#16a34a', '#dcfce7', '#ffffff', this.maxAniso));
+      const otActMat = this.trackMat(new THREE.MeshBasicMaterial({ map: otActTex }));
+      placeLineAndBoard(otActT, 0x22c55e, 0.38, 0.037, otActMat, pitSide);
     }
 
+    // 2026 FIA Straight Mode: RED Normal-Grip SM line/board + BLUE Low-Grip SM LG line/board on non-pit side
     if (zones.length > 0) {
-      const actLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-      const postMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
-      const drsTex = this.trackTex(createSignTexture('SM', '#15803d', '#bbf7d0', '#ffffff', this.maxAniso));
-      const drsMat = this.trackMat(new THREE.MeshBasicMaterial({ map: drsTex }));
-      const signGeo = this.trackGeo(new THREE.PlaneGeometry(1.9, 1.35));
-      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.85, 0.14));
+      const smTex = this.trackTex(createSignTexture('SM', '#dc2626', '#fecaca', '#ffffff', this.maxAniso));
+      const smMat = this.trackMat(new THREE.MeshBasicMaterial({ map: smTex }));
+      const smLgTex = this.trackTex(createSignTexture('SM LG', '#2563eb', '#bfdbfe', '#ffffff', this.maxAniso));
+      const smLgMat = this.trackMat(new THREE.MeshBasicMaterial({ map: smLgTex }));
 
       for (const z of zones) {
-        if (this.data.overtakeDetectionT === undefined) {
-          const detLineMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-          this.sampleAt(z.detectionT, s);
-          const detW = this.getHalfWidthAt(z.detectionT) * 2 - 0.8;
-          const detLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(detW, 0.02, 0.28)), detLineMat);
-          detLine.position.set(s.px, s.py + 0.036, s.pz);
-          detLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
-          this.freezeStatic(detLine);
-          this.group.add(detLine);
+        placeLineAndBoard(z.startT, 0xef4444, 0.42, 0.038, smMat, smSide);
+        if (typeof z.lowGripStartT === 'number' && Math.abs(deltaT(z.startT, z.lowGripStartT)) > 0.0005) {
+          placeLineAndBoard(z.lowGripStartT, 0x3b82f6, 0.36, 0.035, smLgMat, smSide);
         }
-
-        // Crisp green-white FIA Straight Mode (SM) activation line + trackside green SM board
-        this.sampleAt(z.startT, s);
-        const actHalfW = this.getHalfWidthAt(z.startT);
-        const actLine = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(actHalfW * 2 - 0.8, 0.02, 0.42)), actLineMat);
-        actLine.position.set(s.px, s.py + 0.036, s.pz);
-        actLine.rotation.set(s.pitch, s.yaw, s.bankRad, 'YXZ');
-        this.freezeStatic(actLine);
-        this.group.add(actLine);
-
-        const boardSide: -1 | 1 = this.data.pitLane.side === 'right' ? -1 : 1;
-        const boardOff = Math.min(actHalfW + 2.4, this.getBarrierHalfWidthAt(z.startT, boardSide) - 0.35);
-        const bx = s.px + s.rx * boardSide * boardOff;
-        const bz = s.pz + s.rz * boardSide * boardOff;
-        const by = s.py + Math.sin(s.bankRad) * boardSide * boardOff;
-        const drsGrp = new THREE.Group();
-        drsGrp.position.set(bx, by, bz);
-        drsGrp.rotation.y = s.yaw;
-        const post = new THREE.Mesh(postGeo, postMat);
-        post.position.y = 0.92;
-        const boardFront = new THREE.Mesh(signGeo, drsMat);
-        boardFront.position.set(0, 1.85, 0.09);
-        const boardBack = new THREE.Mesh(signGeo, drsMat);
-        boardBack.position.set(0, 1.85, -0.09);
-        boardBack.rotation.y = Math.PI;
-        drsGrp.add(post, boardFront, boardBack);
-        this.freezeStatic(drsGrp);
-        this.group.add(drsGrp);
       }
     }
 

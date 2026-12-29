@@ -116,6 +116,7 @@ export interface CarState {
   drsActive: boolean;       // true when Active Aero wings are open in Straight Mode (SM)
   drsArmedZoneIdx: number;  // legacy compatibility (-1 when idle)
   overtakeEligible: boolean; // true in Race (Lap 2+) when within 1.0s at detection line (+0.5 MJ electrical override)
+  overtakePending?: boolean; // latched at OT D until car crosses OT A
   offTrack: boolean;       // true when all 4 wheels are outside white lines
 
   // Tyres, ERS & Powertrain
@@ -238,6 +239,7 @@ export function createInitialCarState(opts: {
     drsActive: false,
     drsArmedZoneIdx: -1,
     overtakeEligible: false,
+    overtakePending: false,
     offTrack: false,
     compound: opts.compound,
     nextCompound: opts.compound === 'SOFT' ? 'MEDIUM' : 'SOFT',

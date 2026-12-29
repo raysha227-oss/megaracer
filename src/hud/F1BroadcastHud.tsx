@@ -85,6 +85,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const tagsCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapPathRef = useRef<Array<[number, number]>>(initialSnapshot.minimapPath ?? []);
+  const minimapZonesRef = useRef(initialSnapshot.minimapZones);
+  const weatherRef = useRef(initialSnapshot.weather);
 
   useEffect(() => {
     const syncTagsSize = () => {
@@ -100,6 +102,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       if (next.minimapPath && next.minimapPath.length > 0) {
         minimapPathRef.current = next.minimapPath;
       }
+      if (next.minimapZones) {
+        minimapZonesRef.current = next.minimapZones;
+      }
+      weatherRef.current = next.weather;
       setSnap(next);
     });
     const unsubFast = bridge.subscribeFast((f: FastHudFrame) => {
@@ -300,6 +306,35 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 3;
         ctx.stroke();
+
+        // 2026 FIA Straight Mode (SM) zone overlays (red = DRY normal grip, blue = DAMP low grip)
+        const mz = minimapZonesRef.current;
+        const wx = weatherRef.current;
+        if (mz && wx !== 'WET' && mz.sm.length > 0) {
+          const nPts = path.length;
+          ctx.strokeStyle = wx === 'DAMP' ? '#3b82f6' : '#ef4444';
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          for (const z of mz.sm) {
+            const effStart = wx === 'DAMP' ? z.lowGripStartT : z.startT;
+            if (typeof effStart !== 'number') continue;
+            const sIdx = Math.round(((effStart % 1) + 1) % 1 * nPts) % nPts;
+            const eIdx = Math.round(((z.endT % 1) + 1) % 1 * nPts) % nPts;
+            const span = (eIdx - sIdx + nPts) % nPts;
+            if (span <= 0) continue;
+            ctx.beginPath();
+            for (let k = 0; k <= span; k++) {
+              const idx = (sIdx + k) % nPts;
+              const zx = pad + path[idx][0] * iw;
+              const zy = pad + path[idx][1] * ih;
+              if (k === 0) ctx.moveTo(zx, zy);
+              else ctx.lineTo(zx, zy);
+            }
+            ctx.stroke();
+          }
+          ctx.lineCap = 'butt';
+        }
+
         // Start/finish tick at index 0
         const sx = pad + path[0][0] * iw;
         const sy = pad + path[0][1] * ih;
@@ -316,6 +351,33 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 2.2;
         ctx.stroke();
+
+        // 2026 FIA Overtake Mode Detection (OT D) & Activation (OT A) green ticks
+        if (mz) {
+          const nPts = path.length;
+          const drawOtTick = (otT: number | undefined) => {
+            if (typeof otT !== 'number') return;
+            const idx = Math.round(((otT % 1) + 1) % 1 * nPts) % nPts;
+            const nIdx = (idx + 1) % nPts;
+            const ax = pad + path[idx][0] * iw;
+            const ay = pad + path[idx][1] * ih;
+            const bx = pad + path[nIdx][0] * iw;
+            const by = pad + path[nIdx][1] * ih;
+            const tdx = bx - ax;
+            const tdy = by - ay;
+            const tl = Math.max(1e-4, Math.hypot(tdx, tdy));
+            const tx = -tdy / tl;
+            const ty = tdx / tl;
+            ctx.beginPath();
+            ctx.moveTo(ax - tx * 4, ay - ty * 4);
+            ctx.lineTo(ax + tx * 4, ay + ty * 4);
+            ctx.strokeStyle = '#10b981';
+            ctx.lineWidth = 2.0;
+            ctx.stroke();
+          };
+          drawOtTick(mz.otDetT);
+          drawOtTick(mz.otActT);
+        }
 
         for (let i = 0; i < count; i++) {
           const d = dots[i];

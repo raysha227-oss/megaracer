@@ -1628,6 +1628,9 @@ export class RaceControl2026 {
     // 4. Advance Every Car (Player + 21 AI)
     const drsZones = this.track.data.drsZones ?? [];
     const otDetT = this.track.data.overtakeDetectionT ?? drsZones[0]?.detectionT;
+    const otActT = this.track.data.overtakeActivationT;
+    const hasSeparateOtAct = otDetT !== undefined && otActT !== undefined && Math.abs(deltaT(otDetT, otActT)) > 0.001;
+    const lowGripSm = this.weather === 'DAMP';
     for (let i = 0; i < this.racers.length; i++) {
       const r = this.racers[i];
       if (r.qualiEliminated) continue;
@@ -1645,7 +1648,7 @@ export class RaceControl2026 {
       r.state.recentContactGraceSec = Math.max(0, (r.state.recentContactGraceSec ?? 0) - stepDt);
 
       // 2026 FIA Active Aero Straight Mode (SM): STRICTLY inside published FIA zones only!
-      const drsZone = this.track.getDrsZoneAt(r.state.t);
+      const drsZone = this.track.getDrsZoneAt(r.state.t, lowGripSm);
       const smZone = Boolean(drsZone);
       const canUseSm =
         this.weather !== 'WET' &&
@@ -1660,6 +1663,7 @@ export class RaceControl2026 {
       }
       if (this.flag === 'SC' || this.flag === 'VSC' || this.weather === 'WET') {
         r.state.overtakeEligible = false;
+        r.state.overtakePending = false;
         r.state.overtakeActive = false;
       }
       this.physicsCtx.drsZoneActive = r.state.drsAvailable;
@@ -1758,13 +1762,29 @@ export class RaceControl2026 {
         if (r.isPlayer && autopilotActive) r.state.lapInvalidated = true;
       }
 
-      // 2026 FIA Overtake Mode single Detection Line Check (<= 1.0s chasing car gets +0.5 MJ/lap & 350 kW up to 337 km/h)
+      // 2026 FIA Overtake Mode 2-stage Detection (OT D) -> Activation (OT A) Check
       if (otDetT !== undefined && this.crossedT(prevT, r.state.t, otDetT)) {
-        if (this.weather !== 'WET' && this.flag === 'GREEN' && this.sessionMode === 'RACE' && r.state.lap >= 1 && r.state.totalRaceTimeSec > 10) {
-          r.state.overtakeEligible = this.getGapToAheadSec(r) <= 1.0;
+        const qualified =
+          this.weather !== 'WET' &&
+          this.flag === 'GREEN' &&
+          this.sessionMode === 'RACE' &&
+          r.state.lap >= 1 &&
+          r.state.totalRaceTimeSec > 10 &&
+          this.getGapToAheadSec(r) <= 1.0;
+        if (hasSeparateOtAct) {
+          r.state.overtakePending = qualified;
         } else {
-          r.state.overtakeEligible = false;
+          r.state.overtakeEligible = qualified;
+          r.state.overtakePending = false;
         }
+      }
+      if (hasSeparateOtAct && otActT !== undefined && this.crossedT(prevT, r.state.t, otActT)) {
+        r.state.overtakeEligible =
+          Boolean(r.state.overtakePending) &&
+          this.weather !== 'WET' &&
+          this.flag === 'GREEN' &&
+          this.sessionMode === 'RACE';
+        r.state.overtakePending = false;
       }
 
       // Update wheel spin visual & elapsed race clock

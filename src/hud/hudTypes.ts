@@ -177,6 +177,11 @@ export interface CalmHudSnapshot {
   stratMode?: number;
   stratLabel?: string;
   minimapPath?: Array<[number, number]>;
+  minimapZones?: {
+    sm: Array<{ startT: number; lowGripStartT?: number | null; endT: number }>;
+    otDetT?: number;
+    otActT?: number;
+  };
   brakeBiasPct: number;
   tcAbsLevel: 'OFF' | 'LOW' | 'HIGH';
   damage: CarDamageStatus;
