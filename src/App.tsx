@@ -262,6 +262,7 @@ const GameViewport: React.FC<{
           onRequestPit={() => engineRef.current?.requestPitToggle()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
+          onSkipQualiStage={() => engineRef.current?.skipQualiStage()}
         />
       )}
 
@@ -402,6 +403,15 @@ const GameViewport: React.FC<{
               >
                 Restart {config.sessionMode === 'RACE' ? 'Race' : 'Session'}
               </button>
+              {config.sessionMode === 'QUALIFYING' && (
+                <button
+                  type="button"
+                  className="f1-btn"
+                  onClick={() => engineRef.current?.skipQualiStage()}
+                >
+                  Skip {initialSnap?.qualiPhase ?? 'Session'} →
+                </button>
+              )}
               <button
                 type="button"
                 className="f1-btn"

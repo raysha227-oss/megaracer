@@ -386,6 +386,39 @@ export class F1GameEngine {
     this.publishCalmSnapshot(performance.now());
   }
 
+  public skipQualiStage(): boolean {
+    const ok = this.raceCtrl.skipQualiStage(performance.now());
+    if (!ok) return false;
+    if (this.paused) this.setPaused(false);
+    const nowMs = performance.now();
+    this.publishCalmSnapshot(nowMs);
+    if (this.raceCtrl.qualiStageComplete && !this.qualiStageNotified && this.raceCtrl.qualiStageSummary) {
+      this.qualiStageNotified = true;
+      this.callbacks.onQualiStageComplete?.(this.raceCtrl.qualiStageSummary);
+    } else if (this.raceCtrl.raceFinished && !this.finishedEmitted) {
+      this.finishedEmitted = true;
+      const standings = this.raceCtrl.getStandings().map((r, i) => ({
+        pos: this.config.sessionMode === 'QUALIFYING' && r.qualiLockedPos ? r.qualiLockedPos : i + 1,
+        code: r.driverCode,
+        name: r.driverName,
+        team: r.teamShortName,
+        bestLap: r.qualiEliminated ? (r.qualiLockedBestLapSec ?? r.state.bestLapSec) : r.state.bestLapSec,
+        penaltySec: r.state.timePenaltySec,
+        retired: r.state.retired,
+        isPlayer: r.isPlayer,
+        qualiEliminatedIn: r.qualiEliminatedIn,
+      }));
+      this.callbacks.onSessionFinish({
+        sessionMode: this.config.sessionMode,
+        standings,
+        qualifyingGrid: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.getQualifyingGrid() : undefined,
+        qualiPlayerEliminated: this.raceCtrl.qualiPlayerEliminated,
+        pointsMultiplier: this.engineer.rewards.pointsMultiplier,
+      });
+    }
+    return true;
+  }
+
   private applyPowerMode(mode: PowerMode): void {
     if (mode === 'SILENT') {
       this.targetFps = 45;
@@ -623,7 +656,10 @@ export class F1GameEngine {
       this.track.sampleAt(this.raceCtrl.scT, this.tmpSample);
       const scX = this.tmpSample.px + this.tmpSample.rx * this.raceCtrl.scLatOffset;
       const scZ = this.tmpSample.pz + this.tmpSample.rz * this.raceCtrl.scLatOffset;
-      const scY = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * this.raceCtrl.scLatOffset;
+      const scY =
+        this.tmpSample.py +
+        Math.sin(this.tmpSample.bankRad) * this.raceCtrl.scLatOffset +
+        this.raceCtrl.scTunnelYOffset;
       this.aiBatch.updateSafetyCar(
         true,
         scX,
@@ -963,6 +999,7 @@ export class F1GameEngine {
       fastestLapSec: this.raceCtrl.fastestLapSec,
       fastestQualiSec: this.raceCtrl.fastestQualiSec,
       qualiPhase: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiPhase : undefined,
+      qualiRunState: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.player.qualiRunState : undefined,
       qualiCutPosition: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiCutPosition : null,
       qualiActiveCount:
         this.config.sessionMode === 'QUALIFYING'

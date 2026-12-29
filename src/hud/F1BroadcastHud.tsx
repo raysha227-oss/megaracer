@@ -17,6 +17,7 @@ export interface F1BroadcastHudProps {
   onRequestPit?: () => void;
   onToggleMute?: () => void;
   onCycleCamera?: () => void;
+  onSkipQualiStage?: () => void;
 }
 
 const TYRE_DOT: Record<TyreCompound, string> = {
@@ -34,6 +35,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onRequestPit,
   onToggleMute,
   onCycleCamera,
+  onSkipQualiStage,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
   const [towerOpen, setTowerOpen] = useState(false);
@@ -413,6 +415,22 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               {snap.greenClearActive && snap.flag === 'GREEN' && (
                 <span className="f1-chip chip-green-clear">GREEN · TRACK CLEAR</span>
               )}
+              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'OUT_LAP' && (
+                <span
+                  className="f1-chip"
+                  style={{ background: '#0ea5e9', color: '#ffffff' }}
+                >
+                  OUT LAP · RECHARGE
+                </span>
+              )}
+              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'FLYING' && (
+                <span
+                  className="f1-chip"
+                  style={{ background: '#7c3aed', color: '#ffffff' }}
+                >
+                  FLYING LAP
+                </span>
+              )}
               {snap.lappingCarAheadCode && snap.flag === 'GREEN' && (
                 <span className="f1-chip chip-blue-ahead">BLUE · LAPPING {snap.lappingCarAheadCode}</span>
               )}
@@ -619,6 +637,21 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           >
             {snap.cameraLabel} <kbd>C</kbd>
           </button>
+
+          {snap.sessionMode === 'QUALIFYING' && onSkipQualiStage && (
+            <button
+              type="button"
+              className="f1-perf-chip-dark"
+              style={{ borderColor: 'rgba(14,165,233,0.65)', color: '#7dd3fc' }}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSkipQualiStage();
+              }}
+              title="Skip remaining laps in this Qualifying stage"
+            >
+              SKIP {snap.qualiPhase ?? 'Q1'} →
+            </button>
+          )}
 
           {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
         </div>

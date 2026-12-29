@@ -423,12 +423,12 @@ function stepCarPhysicsSingle(
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
     ersPowerBoost = 1.0 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
     car.overtakeActive = true;
-    const drainRate = otEligible ? 14.5 : 18.5;
+    const drainRate = otEligible ? 8.2 : 10.2;
     car.ersCharge = Math.max(0, car.ersCharge - (drainRate / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.55 && car.ersCharge > 4 && !car.inReverse) {
     ersPowerBoost = 0.55 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
-    car.ersCharge = Math.max(0, car.ersCharge - (7.5 / ersEfficiency) * stepDt);
+    car.ersCharge = Math.max(0, car.ersCharge - (5.0 / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
   } else if (input.brake > 0.12 && speedMs > 12 && car.ersCharge < 99.5) {
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
@@ -1322,8 +1322,8 @@ function handlePitLaneStateMachine(
     const prevT = car.t;
     // Authentic launch acceleration from 0 up to pit speed limit (holds limiter cleanly to exit line)
     if (car.speedMs < pitLimitMs) {
-      car.speedMs = Math.min(pitLimitMs, car.speedMs + 11.5 * dt);
-      car.longitudinalG = 11.5 / GRAVITY;
+      car.speedMs = Math.min(pitLimitMs, car.speedMs + 13.8 * dt);
+      car.longitudinalG = 13.8 / GRAVITY;
     } else {
       car.speedMs = pitLimitMs;
       car.longitudinalG = 0;

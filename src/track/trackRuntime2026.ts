@@ -1092,11 +1092,17 @@ export class TrackRuntime2026 {
       // Clamp verges dynamically on close parallel legs (Baku / Suzuka overpass!) so zero edge crosses another road!
       if (!(inPitZone && pitDir < 0)) {
         const clearL = this.minDistToOtherTrackLeg(s.px - rx * (halfW + lVergeW), s.pz - rz * (halfW + lVergeW), t);
-        if (clearL < 1.5) lVergeW = Math.max(0.5, Math.min(lVergeW, this.minDistToOtherTrackLeg(s.px - rx * (halfW + 0.5), s.pz - rz * (halfW + 0.5), t) - 0.8));
+        if (clearL < 1.5) {
+          const edgeClearL = this.minDistToOtherTrackLeg(s.px - rx * (halfW + 0.15), s.pz - rz * (halfW + 0.15), t);
+          lVergeW = Math.max(0.05, Math.min(lVergeW, edgeClearL - 0.35));
+        }
       }
       if (!(inPitZone && pitDir > 0)) {
         const clearR = this.minDistToOtherTrackLeg(s.px + rx * (halfW + rVergeW), s.pz + rz * (halfW + rVergeW), t);
-        if (clearR < 1.5) rVergeW = Math.max(0.5, Math.min(rVergeW, this.minDistToOtherTrackLeg(s.px + rx * (halfW + 0.5), s.pz + rz * (halfW + 0.5), t) - 0.8));
+        if (clearR < 1.5) {
+          const edgeClearR = this.minDistToOtherTrackLeg(s.px + rx * (halfW + 0.15), s.pz + rz * (halfW + 0.15), t);
+          rVergeW = Math.max(0.05, Math.min(rVergeW, edgeClearR - 0.35));
+        }
       }
 
       const vergeHex = (v: ParsedSide['verge'], isPitApron: boolean, isExitGravel: boolean) =>
@@ -1136,7 +1142,7 @@ export class TrackRuntime2026 {
       }
       vBase += 4;
 
-      // Grounded retaining walls / embankment skirts — skip cleanly across elevated overpasses & pit openings!
+      // Grounded retaining walls / embankment skirts — fall back to tight vertical concrete wall on close parallel legs!
       const skirtColor = this.isNightTrack
         ? (this.isStreetCircuit ? 0x262c36 : 0x1a2824)
         : isMonaco
@@ -1146,29 +1152,41 @@ export class TrackRuntime2026 {
             : this.isStreetCircuit
               ? 0x6c727c
               : 0x3b5933;
+      const wallSkirtColor = this.isNightTrack
+        ? 0x1e242e
+        : isMonaco
+          ? 0x7c766b
+          : isDesert
+            ? 0x9b8564
+            : 0x575d66;
       const skirtSpread = isMonaco ? 4.5 : 16.0;
       const isSuzukaBridge = this.data.id === 'suzuka' && isInRangeT(t, 0.780, 0.835);
-      const lOutX = s.px - rx * (halfW + lVergeW + skirtSpread);
-      const lOutZ = s.pz - rz * (halfW + lVergeW + skirtSpread);
-      const rOutX = s.px + rx * (halfW + rVergeW + skirtSpread);
-      const rOutZ = s.pz + rz * (halfW + rVergeW + skirtSpread);
-      const lSkirtOk =
-        !isSuzukaBridge &&
-        !(inPitZone && pitDir < 0) &&
-        !inYasPortalL &&
-        this.minDistToOtherTrackLeg(lOutX, lOutZ, t) > 4.0 &&
+      const lEdgeX = s.px - rx * (halfW + lVergeW);
+      const lEdgeZ = s.pz - rz * (halfW + lVergeW);
+      const rEdgeX = s.px + rx * (halfW + rVergeW);
+      const rEdgeZ = s.pz + rz * (halfW + rVergeW);
+      const lWideOutX = s.px - rx * (halfW + lVergeW + skirtSpread);
+      const lWideOutZ = s.pz - rz * (halfW + lVergeW + skirtSpread);
+      const rWideOutX = s.px + rx * (halfW + rVergeW + skirtSpread);
+      const rWideOutZ = s.pz + rz * (halfW + rVergeW + skirtSpread);
+      const lWideOk =
+        this.minDistToOtherTrackLeg(lWideOutX, lWideOutZ, t) > 4.0 &&
         this.minDistToOtherTrackLeg(s.px - rx * halfW, s.pz - rz * halfW, t) > 6.0;
-      const rSkirtOk =
-        !isSuzukaBridge &&
-        !(inPitZone && pitDir > 0) &&
-        !inYasPortalR &&
-        this.minDistToOtherTrackLeg(rOutX, rOutZ, t) > 4.0 &&
+      const rWideOk =
+        this.minDistToOtherTrackLeg(rWideOutX, rWideOutZ, t) > 4.0 &&
         this.minDistToOtherTrackLeg(s.px + rx * halfW, s.pz + rz * halfW, t) > 6.0;
+      const lCanBuild = !isSuzukaBridge && !(inPitZone && pitDir < 0) && !inYasPortalL;
+      const rCanBuild = !isSuzukaBridge && !(inPitZone && pitDir > 0) && !inYasPortalR;
+      const lSkirtOk = lCanBuild && (lWideOk || this.minDistToOtherTrackLeg(lEdgeX, lEdgeZ, t) > -0.3);
+      const rSkirtOk = rCanBuild && (rWideOk || this.minDistToOtherTrackLeg(rEdgeX, rEdgeZ, t) > -0.3);
 
-      cTmp.setHex(skirtColor);
       if (lSkirtOk) {
+        const useSpread = lWideOk ? skirtSpread : 0.25;
+        cTmp.setHex(lWideOk ? skirtColor : wallSkirtColor);
+        const lOutX = s.px - rx * (halfW + lVergeW + useSpread);
+        const lOutZ = s.pz - rz * (halfW + lVergeW + useSpread);
         skirtPosL.push(
-          s.px - rx * (halfW + lVergeW), s.py - ry * (halfW + lVergeW) - 0.05, s.pz - rz * (halfW + lVergeW),
+          lEdgeX, s.py - ry * (halfW + lVergeW) - 0.05, lEdgeZ,
           lOutX, skirtFloorY, lOutZ
         );
         skirtColL.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
@@ -1181,8 +1199,12 @@ export class TrackRuntime2026 {
       prevSkirtOkL = lSkirtOk;
 
       if (rSkirtOk) {
+        const useSpread = rWideOk ? skirtSpread : 0.25;
+        cTmp.setHex(rWideOk ? skirtColor : wallSkirtColor);
+        const rOutX = s.px + rx * (halfW + rVergeW + useSpread);
+        const rOutZ = s.pz + rz * (halfW + rVergeW + useSpread);
         skirtPosR.push(
-          s.px + rx * (halfW + rVergeW), s.py + ry * (halfW + rVergeW) - 0.05, s.pz + rz * (halfW + rVergeW),
+          rEdgeX, s.py + ry * (halfW + rVergeW) - 0.05, rEdgeZ,
           rOutX, skirtFloorY, rOutZ
         );
         skirtColR.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
@@ -1219,7 +1241,7 @@ export class TrackRuntime2026 {
     roadGeo.computeVertexNormals();
     const roadMesh = new THREE.Mesh(
       roadGeo,
-      this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: asphaltTex, vertexColors: true }))
+      this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff, map: asphaltTex, vertexColors: true, side: THREE.DoubleSide }))
     );
     this.freezeStatic(roadMesh);
     this.group.add(roadMesh);
@@ -1231,7 +1253,7 @@ export class TrackRuntime2026 {
     vergeGeo.computeVertexNormals();
     const vergeMesh = new THREE.Mesh(
       vergeGeo,
-      this.trackMat(new THREE.MeshLambertMaterial({ vertexColors: true }))
+      this.trackMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
     );
     this.freezeStatic(vergeMesh);
     this.group.add(vergeMesh);
