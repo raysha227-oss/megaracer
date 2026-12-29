@@ -814,21 +814,27 @@ export class RaceControl2026 {
     for (let pass = 0; pass < 2; pass++) {
       for (let i = N - 1; i >= 0; i--) {
         const nxt = (i + 1) % N;
-        const aeroSq = Math.min(1.52, (v[nxt] / 75) * (v[nxt] / 75));
-        const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.93;
-        v[i] = Math.min(v[i], Math.sqrt(v[nxt] * v[nxt] + 2 * aBrk * ds[i]));
+        const vRef = v[nxt];
+        const aeroSq = Math.min(1.52, (vRef / 75) * (vRef / 75));
+        const aeroDragB = 0.000738 * vRef * vRef;
+        const engBrkB = 2.6 + 3.8 * Math.min(1, vRef / 85);
+        const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.94 + 0.55 * (aeroDragB + engBrkB);
+        v[i] = Math.min(v[i], Math.sqrt(vRef * vRef + 2 * aBrk * ds[i]));
       }
+    }
+    const vEst = new Float64Array(v);
+    for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < N; i++) {
         const nxt = (i + 1) % N;
-        const sp = v[i];
+        const sp = vEst[i];
         const drive = Math.min(20.5, 680 / Math.max(12, sp)) - 0.000738 * 0.86 * sp * sp;
-        v[nxt] = Math.min(v[nxt], Math.sqrt(Math.max(1, sp * sp + 2 * Math.max(1.4, drive) * ds[i])));
+        vEst[nxt] = Math.min(vEst[nxt], Math.sqrt(Math.max(1, sp * sp + 2 * Math.max(1.4, drive) * ds[i])));
       }
     }
     let optLapSec = 0;
     for (let i = 0; i < N; i++) {
       this.idealSpeedBase[i] = v[i];
-      optLapSec += ds[i] / Math.max(5, v[i]);
+      optLapSec += ds[i] / Math.max(5, vEst[i]);
     }
     // Mild equal Real-F1 calibration ONLY if GeoJSON track geometry is slightly slow vs official 2026 F1 pole
     const poleSec = REAL_F1_POLE_SEC[this.track.data.id] ?? 85;
@@ -2253,10 +2259,10 @@ export class RaceControl2026 {
 
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
-    const weatherPace = this.weather === 'WET' ? 0.74 * r.wetSkill : this.weather === 'DAMP' ? 0.87 * r.wetSkill : 1.0;
-    const basePace = r.isPlayer ? 1.00 : clamp(0.986 + (r.paceMult - 1.0) * 0.85, 0.976, 1.005) * weatherPace;
-    const diffCorner = this.aiDifficulty === 'INTERMEDIATE' ? 0.915 : this.aiDifficulty === 'REAL' ? 1.004 : 0.978;
-    const diffBrake = this.aiDifficulty === 'INTERMEDIATE' ? 0.89 : this.aiDifficulty === 'REAL' ? 0.99 : 0.955;
+    const weatherPace = this.weather === 'WET' ? 0.95 * r.wetSkill : this.weather === 'DAMP' ? 0.97 * r.wetSkill : 1.0;
+    const basePace = r.isPlayer ? 1.00 : clamp(0.992 + (r.paceMult - 1.0) * 0.85, 0.980, 1.008) * weatherPace;
+    const diffCorner = this.aiDifficulty === 'INTERMEDIATE' ? 0.915 : this.aiDifficulty === 'REAL' ? 1.005 : 0.985;
+    const diffBrake = this.aiDifficulty === 'INTERMEDIATE' ? 0.89 : this.aiDifficulty === 'REAL' ? 0.985 : 0.960;
     const diffGrip = this.aiDifficulty === 'REAL' ? this.realTrackGripComp : 1.0;
     const inYellowSectorAi =
       this.flag === 'YELLOW' &&
@@ -2287,6 +2293,17 @@ export class RaceControl2026 {
 
     // Precomputed optimal velocity profile scaled strictly to physical tire grip + 9-point dynamic braking guard
     const qualiGripBonus = this.sessionMode === 'QUALIFYING' ? 1.032 : 1.0;
+    const comp = r.state.compound;
+    const weatherGripActual =
+      this.weather === 'WET'
+        ? 0.62 * (comp === 'WET' ? 1.24 : comp === 'INTER' ? 1.04 : 0.56)
+        : this.weather === 'DAMP'
+          ? 0.78 * (comp === 'INTER' ? 1.18 : comp === 'WET' ? 0.96 : 0.78)
+          : 1.0;
+    const wearGripEst =
+      r.state.tyreWear <= 0.68
+        ? 1.0 - 0.14 * r.state.tyreWear
+        : Math.max(0.62, 1.0 - 0.14 * 0.68 - 0.45 * (r.state.tyreWear - 0.68));
     const teamLat =
       0.52 * (r.state.teamPerf.aeroDownforce ?? r.state.teamPerf.highSpeedCorner) +
       0.48 * (r.state.teamPerf.mechGrip ?? r.state.teamPerf.lowSpeedCorner);
@@ -2298,8 +2315,9 @@ export class RaceControl2026 {
         (r.state.puncture ? 0.55 : 1.0)
     );
     const gripRatio =
-      (r.state.tyreWear > 0.68 ? 0.87 : 1.0 - r.state.tyreWear * 0.08) *
-      weatherPace *
+      wearGripEst *
+      weatherGripActual *
+      (this.weather === 'DRY' ? 1.0 : r.wetSkill) *
       qualiGripBonus *
       diffGrip *
       r.state.compoundGrip *
@@ -2336,7 +2354,12 @@ export class RaceControl2026 {
     } else if (r.errorTimerSec > 0) {
       r.brain = 'ERROR_RECOVERY';
       r.errorTimerSec -= dt;
-    } else if (r.state.pitState !== 'ON_TRACK' || (r.state.tyreWear > 0.68 && r.state.lap < this.totalLaps && this.totalLaps - r.state.lap >= 1)) {
+    } else if (
+      r.state.pitState !== 'ON_TRACK' ||
+      (r.state.tyreWear > (r.state.pitStopsDone === 0 ? 0.68 : 0.84) &&
+        r.state.lap < this.totalLaps &&
+        (r.state.pitStopsDone === 0 ? this.totalLaps - r.state.lap >= 1 : this.totalLaps - r.state.lap >= 2))
+    ) {
       r.brain = 'PIT_STRATEGY';
     } else {
       r.brain = 'RACE_AND_DEFEND';
@@ -2390,15 +2413,21 @@ export class RaceControl2026 {
     }
 
     // 9-point dynamic braking guard with pack-traffic safety margin (clean Lap 1 T1 braking!)
-    const inPackTraffic = Boolean((closestAhead && closestDist < 38) || alongsideLeft || alongsideRight);
-    const packBrakeMult = inPackTraffic ? 0.86 : 1.0;
+    const inPackTraffic = Boolean((closestAhead && closestDist < 28) || alongsideLeft || alongsideRight);
+    const packBrakeMult = inPackTraffic ? 0.89 : 1.0;
     const lookDist = [8, 18, 32, 50, 72, 98, 130, 168, 210];
     for (let h = 0; h < lookDist.length; h++) {
       const dm = lookDist[h];
       const vAhead = this.sampleIdealLine(wrapT(r.state.t + dm / lenM)).speed * speedScale;
       const vMid = 0.5 * (r.state.speedMs + vAhead);
       const aeroMid = Math.min(1.52, (vMid / 75) * (vMid / 75));
-      const aBrk = clamp((17.6 + 3.95 * 3.88 * aeroMid) * Math.min(1.26, gripRatio) * diffBrake * packBrakeMult, 16.5, 56.0);
+      const aeroDragMid = 0.000738 * vMid * vMid;
+      const engBrkMid = 2.6 + 3.8 * Math.min(1, vMid / 85);
+      const aBrk = clamp(
+        ((17.6 + 3.95 * 3.88 * aeroMid) * Math.min(1.26, gripRatio) + 0.55 * (aeroDragMid + engBrkMid)) * diffBrake * packBrakeMult,
+        17.5,
+        58.0
+      );
       const entryAllowance = Math.sqrt(vAhead * vAhead + 2 * aBrk * Math.max(0, dm - 2.0));
       targetSpeed = Math.min(targetSpeed, entryAllowance);
     }
@@ -2600,8 +2629,8 @@ export class RaceControl2026 {
       const ttc = closing > 0.8 ? closestDist / closing : 99;
       const latSepAhead = Math.abs(r.state.lateralOffset - closestAhead.state.lateralOffset);
       const approachingBrake = targetSpeed < r.state.speedMs - 2.0;
-      const safeFollowDist = approachingBrake ? 7.5 + r.state.speedMs * 0.22 : 5.6 + r.state.speedMs * 0.14;
-      const matchDecel = approachingBrake ? 16.5 : 26.0;
+      const safeFollowDist = approachingBrake ? 6.8 + r.state.speedMs * 0.17 : 5.4 + r.state.speedMs * 0.12;
+      const matchDecel = approachingBrake ? 20.0 : 27.0;
       const matchV = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * matchDecel * Math.max(0, closestDist - safeFollowDist)));
 
       if (r.brain === 'START_AVOID') {
@@ -2735,7 +2764,11 @@ export class RaceControl2026 {
         this.player.state.pitState === 'SERVICING';
       const coverUndercut = playerJustBoxed && Math.abs(r.state.totalProgress - this.player.state.totalProgress) * lenM < 180 && r.state.pitStopsDone === 0 && r.undercutAggression > 0.65;
 
-      if (r.state.tyreWear > 0.68 || wantWeatherPit || coverUndercut) {
+      const wantTyrePit =
+        r.state.puncture ||
+        (r.state.tyreWear > (r.state.pitStopsDone === 0 ? 0.68 : 0.84) &&
+          (r.state.pitStopsDone === 0 || this.totalLaps - r.state.lap >= 2));
+      if (wantTyrePit || wantWeatherPit || coverUndercut) {
         r.state.nextCompound = this.weather === 'WET' ? 'WET' : this.weather === 'DAMP' ? 'INTER' : r.state.compound === 'SOFT' ? 'HARD' : 'MEDIUM';
         inp.togglePit = true;
         this.engineer.reportRivalPit(r.driverCode, 'BOXING', (r.state.totalProgress - this.player.state.totalProgress) * lenM / 65, nowMs);
@@ -2917,27 +2950,28 @@ export class RaceControl2026 {
       inp.brake = 0;
     }
 
-    // Smart & aggressive pro AI ERS strategy across full lap + corner-exit deploy!
+    // Smart & aggressive pro AI ERS strategy: deploy strictly above wheel-torque-limited gears (112+ km/h)!
     const isQualiFlying = this.sessionMode === 'QUALIFYING' && r.qualiRunState === 'FLYING';
     if (!r.isPlayer) {
-      if (isQualiFlying && r.state.ersCharge > 3) r.state.ersSetting = 'DEPLOY';
-      else if (r.state.ersCharge < 22) r.state.ersSetting = 'HARVEST';
-      else if (r.state.ersCharge > 55 || r.state.overtakeEligible || r.defendHoldSec > 0) r.state.ersSetting = 'DEPLOY';
+      if (isQualiFlying && r.state.ersCharge > 2) r.state.ersSetting = 'DEPLOY';
+      else if (r.state.ersCharge < 10) r.state.ersSetting = 'HARVEST';
+      else if (r.state.ersCharge > 32 || r.state.overtakeEligible || r.defendHoldSec > 0) r.state.ersSetting = 'DEPLOY';
       else r.state.ersSetting = 'BALANCED';
     }
     const speedKmh = r.state.speedMs * 3.6;
     const aiChasingOt = r.state.overtakeEligible;
-    const aiLaunchDeploy = r.state.lap === 1 && distFromStart < 600 && speedKmh > 20 && r.state.ersCharge > 18;
-    const aiQualiDeploy = isQualiFlying && speedKmh > 55 && speedKmh < 332 && r.state.ersCharge > 3 && Math.abs(idNowCurv) < 0.024;
-    const aiCanDeployLead = !aiChasingOt && speedKmh > 55 && speedKmh < 305 && r.state.ersCharge > 16;
-    const aiCanDeployChase = aiChasingOt && speedKmh > 55 && speedKmh < 337 && r.state.ersCharge > 8;
-    const aiCanDeployDefend = r.defendHoldSec > 0 && speedKmh > 55 && speedKmh < 305 && r.state.ersCharge > 12;
+    const straightAhead = Math.abs(curvAhead85) < 0.024;
+    const aiLaunchDeploy = r.state.lap === 1 && distFromStart < 600 && speedKmh > 95 && r.state.ersCharge > 12;
+    const aiQualiDeploy = isQualiFlying && speedKmh > 112 && speedKmh < 342 && r.state.ersCharge > 2 && Math.abs(idNowCurv) < 0.024;
+    const aiCanDeployLead = !aiChasingOt && speedKmh > 112 && speedKmh < 330 && r.state.ersCharge > 8 && (straightAhead || r.state.ersCharge > 45);
+    const aiCanDeployChase = aiChasingOt && speedKmh > 112 && speedKmh < 348 && r.state.ersCharge > 4;
+    const aiCanDeployDefend = r.defendHoldSec > 0 && speedKmh > 112 && speedKmh < 332 && r.state.ersCharge > 6;
     inp.deploy =
       !r.isPlayer &&
       !noOvertakeFlag &&
-      inp.throttle > 0.75 &&
+      inp.throttle > 0.78 &&
       (aiQualiDeploy ||
-        (inp.throttle > 0.82 && Math.abs(idNowCurv) < 0.028 && (aiLaunchDeploy || aiCanDeployChase || aiCanDeployDefend || aiCanDeployLead)));
+        (inp.throttle > 0.85 && Math.abs(idNowCurv) < 0.028 && (aiLaunchDeploy || aiCanDeployChase || aiCanDeployDefend || aiCanDeployLead)));
     inp.toggleDrs = r.state.drsAvailable && !r.state.drsActive && inp.brake < 0.05 && Math.abs(idNowCurv) < 0.018;
   }
 
