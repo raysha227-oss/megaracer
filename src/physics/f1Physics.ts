@@ -410,7 +410,26 @@ function stepCarPhysicsSingle(
     }
   }
 
-  // 2. 2026 Power Unit: Exact Position-Based Recharge & 350 kW High-Speed Deployment Rules
+  // 2. 2026 Power Unit: Strategy Mode (1..10) + Reworked HARVEST / BALANCED / DEPLOY + 350 kW Overtake Mode
+  const STRAT_IDX = clamp(Math.round(car.stratMode ?? 5), 1, 10) - 1;
+  // [powerMult, passiveDeploy, harvestMult, wearMult, coolMult]
+  const STRAT_TABLE: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [1.032, 0.55, 0.72, 1.22, 0.70], // 1: QUALI MAX
+    [1.022, 0.42, 0.80, 1.14, 0.80], // 2: ATTACK
+    [1.013, 0.28, 0.88, 1.07, 0.90], // 3: PUSH
+    [1.006, 0.16, 0.95, 1.02, 0.96], // 4: PACE
+    [1.000, 0.10, 1.00, 1.00, 1.00], // 5: STANDARD
+    [0.990, 0.06, 1.06, 0.82, 1.12], // 6: TYRE MANAGE
+    [0.982, 0.00, 1.38, 0.90, 1.22], // 7: RECHARGE
+    [0.975, 0.00, 1.15, 0.88, 2.05], // 8: ENGINE COOL
+    [0.965, 0.00, 1.48, 0.75, 1.55], // 9: LIFT & SAVE
+    [0.950, 0.00, 1.60, 0.68, 2.30], // 10 (key 0): SC / FAILSAFE
+  ];
+  const [stratPower, stratPassiveDeploy, stratHarvest, stratWear, stratCool] = STRAT_TABLE[STRAT_IDX];
+  if (stratWear !== 1.0 && speedMs > 8 && car.surface === 'asphalt') {
+    car.tyreWear = clamp(car.tyreWear + (stratWear - 1.0) * 0.0018 * stepDt, 0, 1);
+  }
+
   // Chasing (<= 1.0s): +0.5 MJ/lap extra harvest (9.0 MJ vs 8.5 MJ) & full 350 kW power up to 337 km/h!
   // Leading / Clean Air (> 1.0s): standard 8.5 MJ/lap cap & electrical power tapers off after 290 km/h!
   const otEligible = Boolean(track.overtakeEligible || car.overtakeEligible);
@@ -419,54 +438,67 @@ function stepCarPhysicsSingle(
     : clamp(1.0 - Math.max(0, speedKmh - 290) / 55, 0.0, 1.0);
   const lapHarvestCapMj = otEligible ? 9.0 : 8.5;
   let ersPowerBoost = 0;
+  let harvestExtraRegen = 0;
   car.overtakeActive = false;
+
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
+    // Manual Spacebar Overtake / Deploy push
     ersPowerBoost = 1.0 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
     car.overtakeActive = true;
     const drainRate = otEligible ? 8.2 : 10.2;
     car.ersCharge = Math.max(0, car.ersCharge - (drainRate / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
-  } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.55 && car.ersCharge > 4 && !car.inReverse) {
-    ersPowerBoost = 0.55 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
-    car.ersCharge = Math.max(0, car.ersCharge - (5.0 / ersEfficiency) * stepDt);
+  } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.80 && speedKmh > 112 && car.ersCharge > 4 && !car.inReverse) {
+    // Automatic full 350 kW DEPLOY mode
+    ersPowerBoost = 0.85 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
+    car.ersCharge = Math.max(0, car.ersCharge - (6.8 / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
+  } else if (car.ersSetting === 'BALANCED' && (stratPassiveDeploy > 0 || car.ersCharge > 25) && input.throttle > 0.85 && speedKmh > 120 && car.ersCharge > 12 && !car.inReverse) {
+    // Smart BALANCED race deploy blended with Strat passive deploy
+    const balLevel = Math.max(0.18, stratPassiveDeploy);
+    ersPowerBoost = balLevel * ersEfficiency * elecPowerRatio * (otEligible ? 1.12 : 1.0);
+    car.ersCharge = Math.max(0, car.ersCharge - ((1.6 + balLevel * 3.8) / ersEfficiency) * stepDt);
+    car.ersMode = 'BALANCED';
   } else if (input.brake > 0.12 && speedMs > 12 && car.ersCharge < 99.5) {
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
+    const harvModeMult = car.ersSetting === 'HARVEST' ? 1.45 : 1.0;
     if (remainingMj > 0) {
-      const harvestRateMj = (0.42 * input.brake + 0.10) * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+      const harvestRateMj = (0.42 * input.brake + 0.10) * (otEligible ? 1.15 : 1.0) * ersEfficiency * stratHarvest * harvModeMult * stepDt;
       const actualMj = Math.min(remainingMj, harvestRateMj);
       car.lapHarvestedMj += actualMj;
       car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
     }
+    if (car.ersSetting === 'HARVEST') harvestExtraRegen = 1.2;
     car.ersMode = 'HARVEST';
-  } else if (car.ersSetting === 'HARVEST' && input.throttle < 0.75 && speedMs > 16 && car.ersCharge < 99.5) {
+  } else if (car.ersSetting === 'HARVEST' && speedMs > 14 && car.ersCharge < 99.5) {
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
-    if (remainingMj > 0) {
-      const harvestRateMj = 0.22 * (otEligible ? 1.15 : 1.0) * ersEfficiency * stepDt;
+    if (remainingMj > 0 && input.throttle < 0.82) {
+      const harvestRateMj = 0.28 * (otEligible ? 1.15 : 1.0) * ersEfficiency * stratHarvest * 1.45 * stepDt;
       const actualMj = Math.min(remainingMj, harvestRateMj);
       car.lapHarvestedMj += actualMj;
       car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
     }
+    if (input.throttle < 0.35) harvestExtraRegen = 1.2;
     car.ersMode = 'HARVEST';
   } else if (!input.deploy && input.throttle < 0.72 && speedMs > 18 && car.ersCharge < 99.5) {
     // 2026 lift-and-coast / partial-throttle MGU-K regen capped by per-lap 8.5/9.0 MJ limit
     const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
     if (remainingMj > 0) {
-      const harvestRateMj = (0.14 * (1 - input.throttle)) * (otEligible ? 1.12 : 1.0) * ersEfficiency * stepDt;
+      const harvestRateMj = (0.14 * (1 - input.throttle)) * (otEligible ? 1.12 : 1.0) * ersEfficiency * stratHarvest * stepDt;
       const actualMj = Math.min(remainingMj, harvestRateMj);
       car.lapHarvestedMj += actualMj;
       car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
     }
     car.ersMode = 'HARVEST';
   } else {
-    car.ersMode = 'BALANCED';
+    car.ersMode = car.ersSetting === 'HARVEST' ? 'HARVEST' : 'BALANCED';
   }
 
   const coolingPenalty = 1.0 + sidepodDmg * 1.45;
   if (car.overtakeActive || (sidepodDmg > 0.45 && input.throttle > 0.85)) {
-    car.overheatLevel = Math.min(1, car.overheatLevel + 0.032 * coolingPenalty * stepDt);
+    car.overheatLevel = Math.min(1, car.overheatLevel + (0.032 * coolingPenalty / stratCool) * stepDt);
   } else {
-    car.overheatLevel = Math.max(0, car.overheatLevel - (0.022 / coolingPenalty) * stepDt);
+    car.overheatLevel = Math.max(0, car.overheatLevel - ((0.022 * stratCool) / coolingPenalty) * stepDt);
   }
   const overheatCut = car.overheatLevel > 0.85 ? 0.85 : 1.0;
 
@@ -481,7 +513,7 @@ function stepCarPhysicsSingle(
   const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
   const lowGearTorque = car.gear <= 2 ? 1.22 : car.gear === 3 ? 1.10 : 1.0;
   // Authentic 2026 power/drag curve: ~311-330 km/h Corner Mode | ~328-347 km/h Straight Mode | ~350-363 km/h SM+OT+tow
-  const qualiPowerMult = (track.isQualifyingSession ? 1.045 : 1.0) * (track.realF1PowerMult ?? 1.0);
+  const qualiPowerMult = (track.isQualifyingSession ? 1.045 : 1.0) * (track.realF1PowerMult ?? 1.0) * stratPower;
   const wheelTorqueCap = 22.8 * lowGearTorque * puTorqueLow * qualiPowerMult;
   const powerCurveAccel = ((615 * puPowerTrait + ersPowerBoost * 138) * qualiPowerMult) / Math.max(19.0, speedMs);
   const basePowerAccel = Math.min(wheelTorqueCap, powerCurveAccel) * overheatCut;
@@ -546,7 +578,7 @@ function stepCarPhysicsSingle(
   // Authentic F1 lift-off engine braking / MGU-K regen drag when off throttle
   const engineBrake =
     !car.inReverse && speedMs > 3.5
-      ? (1 - input.throttle) * (2.6 + 4.8 * (car.rpmNorm * 0.55 + speedRatio * 0.45))
+      ? (1 - input.throttle) * (2.6 + 4.8 * (car.rpmNorm * 0.55 + speedRatio * 0.45)) + harvestExtraRegen
       : 0;
 
   // F1 25 "Stomp-Then-Bleed" Braking:
@@ -946,18 +978,24 @@ function stepCarPhysicsSingle(
       car.worldVx -= SCRATCH_SAMPLE.rx * wallSide * vNormal * 1.14;
       car.worldVz -= SCRATCH_SAMPLE.rz * wallSide * vNormal * 1.14;
       const impactAngleSin = clamp(impactSpeed / Math.max(2, car.speedMs), 0, 1);
-      const scrub = clamp(1.0 - impactAngleSin * (assist === 'EASY' ? 0.30 : 0.48), 0.52, 0.94);
+      const scrub = clamp(1.0 - impactAngleSin * (assist === 'EASY' ? 0.25 : 0.38), 0.62, 0.95);
       car.worldVx *= scrub;
       car.worldVz *= scrub;
       car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
-      car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.55;
+      car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.45;
       car.speedMs = Math.abs(car.vLong);
       car.lateralVel = car.vLat;
-      if (car.headingOffset * wallSide > 0.08 && impactSpeed > 2.5) {
-        car.worldYaw = wrapAngle(car.worldYaw + wallSide * Math.min(0.18, car.headingOffset * wallSide * 0.22));
-        car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
+      car.yawRate *= 0.25;
+    }
+    // Anti-wedge deflection: whenever pinned against a barrier pointing into it, gently straighten parallel so throttle always drives forward!
+    if (car.headingOffset * wallSide > 0.06 && (impactSpeed > 0.1 || input.throttle > 0.08)) {
+      const defl = Math.min(0.24, car.headingOffset * wallSide * 0.35 + 0.06);
+      car.worldYaw = wrapAngle(car.worldYaw + wallSide * defl);
+      car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
+      if (input.throttle > 0.15 && !car.inReverse && car.vLong < 4.0) {
+        car.vLong = Math.max(car.vLong, 4.0);
+        car.speedMs = Math.abs(car.vLong);
       }
-      car.yawRate *= 0.30;
     }
 
     if (impactSpeed > (assist === 'EASY' ? 11 : 6.0)) {
@@ -1097,9 +1135,27 @@ function handlePitLaneStateMachine(
         car.pitState = 'FAST_LANE';
         car.pitTurnInQuality = 'NONE';
         car.pitTurnInBonusSec = 0;
-        // FIA Pit-Lane Speeding Check at entry line (+5s penalty in Race if > limit + 15 km/h)
+        // 2026 FIA Art. B1.6.3(a)(iii) Pit-Lane Speeding Tiers:
+        // <6 km/h over = 5s | 6-15 km/h over = Drive-Through (10s) | >15 km/h over = 10s Stop-and-Go
         const speedKmh = car.speedMs * 3.6;
-        if (speedKmh > pit.speedLimitKmh + 15 && track.assistMode !== 'EASY') {
+        const overKmh = speedKmh - pit.speedLimitKmh;
+        if (track.assistMode === 'EASY') {
+          if (overKmh > 12) {
+            car.pitSpeedingPenalty = true;
+            if (track.isRaceSession) car.timePenaltySec += 5;
+          } else {
+            car.pitSpeedingPenalty = false;
+          }
+        } else if (overKmh > 15) {
+          car.pitSpeedingPenalty = true;
+          if (track.isRaceSession) {
+            car.timePenaltySec += 10;
+            car.stopAndGoPending = true;
+          }
+        } else if (overKmh > 6) {
+          car.pitSpeedingPenalty = true;
+          if (track.isRaceSession) car.timePenaltySec += 10;
+        } else if (overKmh > 1.0) {
           car.pitSpeedingPenalty = true;
           if (track.isRaceSession) car.timePenaltySec += 5;
         } else {
@@ -1380,6 +1436,9 @@ function handlePitLaneStateMachine(
     const brakeDecel = clamp(input.brake, 0, 1) * 28.0;
     const aLong = driveAccel - brakeDecel - 0.000738 * car.speedMs * car.speedMs - 0.14;
     car.speedMs = clamp(car.speedMs + aLong * dt, 0, 78.0);
+    if (input.throttle > 0.05 && car.speedMs < 8.5) {
+      car.speedMs = 8.5;
+    }
     car.longitudinalG = aLong / GRAVITY;
     car.vLong = car.speedMs;
     car.vLat = 0;
@@ -1390,7 +1449,8 @@ function handlePitLaneStateMachine(
     if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
     car.totalProgress = car.lap - 1 + car.t;
 
-    const drivenM = forwardDeltaT(pit.exitLineT, car.t) * track.lengthMeters;
+    let drivenM = forwardDeltaT(pit.exitLineT, car.t) * track.lengthMeters;
+    if (drivenM > track.lengthMeters * 0.5) drivenM = 0;
     const u = clamp(drivenM / tunnelLenM, 0, 1);
     const sCurve = smoothstep(u);
     const startLat = pitDir * (halfW + PIT_FAST_LANE_EXTRA);

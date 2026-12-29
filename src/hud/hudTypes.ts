@@ -84,6 +84,8 @@ export interface TimingTowerEntry {
 
 export interface MinimapDot {
   t: number;
+  x?: number;
+  y?: number;
   colorHex: string;
   isPlayer: boolean;
   retired: boolean;
@@ -171,6 +173,9 @@ export interface CalmHudSnapshot {
   currentTyre: TyreCompound;
   tyreWearPct: number; // 0..100
   ersMode: 'HARVEST' | 'BALANCED' | 'DEPLOY';
+  stratMode?: number;
+  stratLabel?: string;
+  minimapPath?: Array<[number, number]>;
   brakeBiasPct: number;
   tcAbsLevel: 'OFF' | 'LOW' | 'HIGH';
   damage: CarDamageStatus;

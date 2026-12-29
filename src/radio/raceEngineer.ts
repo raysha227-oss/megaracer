@@ -492,6 +492,14 @@ export class RaceEngineer {
     this.enqueue('FLAG', kind === 'WARNING' ? 3 : 2, detail, `stew_${kind}`, nowMs, 5_000);
   }
 
+  public suggestStrat(stratNum: number, reason: string, nowMs = performance.now()): void {
+    this.enqueue('TARGET', 2, `Switch to Strat ${stratNum} — ${reason}.`, `strat_${stratNum}`, nowMs, 26_000);
+  }
+
+  public reportTeamOrder(text: string, nowMs = performance.now()): void {
+    this.enqueue('RIVAL', 3, text, 'team_order', nowMs, 24_000);
+  }
+
   public reportRivalPit(
     rivalCode: string,
     event: 'BOXING' | 'FAKE_PIT' | 'EXITED',

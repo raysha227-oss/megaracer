@@ -54,9 +54,10 @@ export function App() {
       startingGridMode: 'CUSTOM',
       customGridPosition: 10,
       unit: 'KM/H',
-      haloMode: 'solid',
+      haloMode: 'hidden',
       powerMode: 'BALANCED',
       assistMode: 'BALANCED',
+      tcAbsLevel: 'LOW',
       aiDifficulty: 'REAL',
       mouseSteering: false,
       engineerMuted: true,
@@ -64,7 +65,7 @@ export function App() {
   });
 
   const [sessionNonce, setSessionNonce] = useState(0);
-  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'aiDifficulty' | 'mouseSteering' | 'engineerMuted'> | null>(null);
+  const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'tcAbsLevel' | 'aiDifficulty' | 'mouseSteering' | 'engineerMuted'> | null>(null);
   const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
@@ -83,8 +84,9 @@ export function App() {
         defaultHaloMode={lastPrefs?.haloMode}
         defaultPowerMode={lastPrefs?.powerMode}
         defaultAssistMode={lastPrefs?.assistMode ?? 'BALANCED'}
+        defaultTcAbsLevel={lastPrefs?.tcAbsLevel}
         defaultAiDifficulty={lastPrefs?.aiDifficulty ?? 'REAL'}
-        defaultMouseSteering={lastPrefs?.mouseSteering ?? false}
+        defaultMouseSteering={false}
         defaultMuted={lastPrefs?.engineerMuted}
         qualifyingGrid={qualifyingGrid}
         onStartSession={(cfg) => {
@@ -97,11 +99,12 @@ export function App() {
             startingGridMode: cfg.startingGridMode,
             customGridPosition: cfg.customGridPosition,
             unit: cfg.unit,
-            haloMode: cfg.haloMode,
+            haloMode: 'hidden',
             powerMode: cfg.powerMode,
             assistMode: cfg.assistMode,
+            tcAbsLevel: cfg.tcAbsLevel,
             aiDifficulty: cfg.aiDifficulty,
-            mouseSteering: cfg.mouseSteering,
+            mouseSteering: false,
             engineerMuted: cfg.engineerMuted,
           });
           setFinishSummary(null);
@@ -172,9 +175,11 @@ const GameViewport: React.FC<{
   const bridge = useMemo(() => createHudBridge(), []);
   const [initialSnap, setInitialSnap] = useState<CalmHudSnapshot | null>(null);
   const [paused, setPaused] = useState(false);
-  const [pointerLocked, setPointerLocked] = useState(false);
   const [powerMode, setPowerMode] = useState<PowerMode>(config.powerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(config.assistMode);
+  const [tcAbsLevel, setTcAbsLevel] = useState<'OFF' | 'LOW' | 'HIGH'>(
+    config.tcAbsLevel ?? (config.assistMode === 'SIM' ? 'OFF' : config.assistMode === 'EASY' ? 'HIGH' : 'LOW')
+  );
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(config.aiDifficulty ?? 'REAL');
   const [qualiStageModal, setQualiStageModal] = useState<QualiStageSummary | null>(null);
 
@@ -193,7 +198,6 @@ const GameViewport: React.FC<{
       debugCam,
       callbacks: {
         onPauseChange: (p) => setPaused(p),
-        onPointerLockChange: (locked) => setPointerLocked(locked),
         onQualiStageComplete: (summary) => setQualiStageModal(summary),
         onSessionFinish,
       },
@@ -214,6 +218,10 @@ const GameViewport: React.FC<{
   const handleAssistMode = (am: 'EASY' | 'BALANCED' | 'SIM') => {
     setAssistMode(am);
     engineRef.current?.setAssistMode(am);
+  };
+  const handleTcAbsLevel = (lvl: 'OFF' | 'LOW' | 'HIGH') => {
+    setTcAbsLevel(lvl);
+    engineRef.current?.setTcAbsLevel(lvl);
   };
   const handleAiDifficulty = (diff: AiDifficulty) => {
     setAiDifficulty(diff);
@@ -262,31 +270,9 @@ const GameViewport: React.FC<{
           onRequestPit={() => engineRef.current?.requestPitToggle()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
+          onCycleNextTyre={() => engineRef.current?.cycleNextTyre()}
           onSkipQualiStage={() => engineRef.current?.skipQualiStage()}
         />
-      )}
-
-      {!debugCam && config.mouseSteering && !paused && !pointerLocked && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 56,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 18,
-            pointerEvents: 'none',
-            background: 'rgba(252, 253, 255, 0.94)',
-            border: '1px solid rgba(15, 23, 42, 0.16)',
-            borderRadius: 999,
-            padding: '5px 14px',
-            font: '700 11px Inter, system-ui, sans-serif',
-            color: '#0f172a',
-            letterSpacing: '0.02em',
-            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
-          }}
-        >
-          Click track to lock mouse · Esc unlocks
-        </div>
       )}
 
       {paused && !debugCam && (
@@ -313,6 +299,28 @@ const GameViewport: React.FC<{
                       type="button"
                       className={assistMode === am ? 'active' : ''}
                       onClick={() => handleAssistMode(am)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  TC / ABS
+                </span>
+                <div className="hub-segmented">
+                  {([
+                    ['OFF', 'Off'],
+                    ['LOW', 'Low'],
+                    ['HIGH', 'High'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={tcAbsLevel === val ? 'active' : ''}
+                      onClick={() => handleTcAbsLevel(val)}
                     >
                       {label}
                     </button>
@@ -362,19 +370,19 @@ const GameViewport: React.FC<{
             </div>
 
             <div className="f1-key-ref-grid">
-              <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> 64% Throttle)</span>
+              <span><strong>WASD / Arrows:</strong> Drive (<strong>Shift:</strong> Launch Clutch / 64% Throttle)</span>
               <span><strong>S / Down (from stop):</strong> Reverse Gear (R)</span>
-              <span><strong>[ / ]:</strong> Steering Sensitivity (1–5)</span>
-              <span><strong>F:</strong> Active Aero Straight Mode (SM)</span>
-              <span><strong>Space / E:</strong> ERS Overtake Push</span>
-              <span><strong>- / =:</strong> Battery Mode</span>
-              <span><strong>N / B:</strong> Next Tyre / Brake Bias</span>
-              <span><strong>Tab:</strong> Toggle Standings</span>
+              <span><strong>Space:</strong> ERS Overtake / Deploy Push</span>
+              <span><strong>E:</strong> Cycle ERS Mode (Harvest / Balanced / Deploy)</span>
+              <span><strong>1–9 / 0:</strong> Engine Strat Rotary (1–10)</span>
+              <span><strong>F:</strong> Close Active Aero (auto-opens in SM zones)</span>
+              <span><strong>M:</strong> Mute / Unmute Team Radio</span>
+              <span><strong>N:</strong> Next Pit Tyre Compound</span>
               <span><strong>P:</strong> Request / Cancel Box</span>
+              <span><strong>U:</strong> Toggle Autopilot</span>
               <span><strong>C:</strong> Cycle Camera (Follow / T-Cam / Cockpit)</span>
-              <span><strong>H:</strong> Halo Pillar Mode</span>
               <span><strong>L (hold):</strong> Look-Back</span>
-              <span><strong>1:</strong> Autopilot (No PB/Quali)</span>
+              <span><strong>Tab:</strong> Toggle Standings</span>
               <span><strong>R / Esc:</strong> Reset / Pause</span>
             </div>
 

@@ -10,6 +10,8 @@ export interface InputHudSnapshot {
   tyreIndex: number;
   ersSetting: ErsSetting;
   ersModeIndex: number;
+  stratMode: number;
+  stratLabel: string;
   brakeBiasPct: number;
   brakeBiasIndex: number;
   tcAbsLevel: TcAbsLevel;
@@ -22,50 +24,56 @@ export interface InputHudSnapshot {
 
 export interface InputCallbacks {
   onCycleCamera?: () => void;
-  onCycleHalo?: () => void;
   onResetCar?: () => void;
   onTogglePause?: () => void;
+  onToggleMute?: () => void;
   onToggleAutopilot?: (enabled: boolean) => void;
-  onPointerLockChange?: (locked: boolean) => void;
   onSteerSensChange?: (sens: number) => void;
+  onStratChange?: (mode: number) => void;
+  onCycleHalo?: () => void;
+  onPointerLockChange?: (locked: boolean) => void;
 }
 
 export interface InputOptions {
-  /** Immutable for the session: enables horizontal mouse steering when true. */
+  /** Kept optional for backwards-compatibility; mouse steering is disabled. */
   mouseSteeringEnabled?: boolean;
 }
 
 const TYRES: TyreCompound[] = ['SOFT', 'MEDIUM', 'HARD', 'INTER', 'WET'];
 const ERS_MODES: ErsSetting[] = ['HARVEST', 'BALANCED', 'DEPLOY'];
-const BRAKE_BIAS_OPTIONS = [52, 54, 56, 58, 60];
 const TC_ABS_OPTIONS: TcAbsLevel[] = ['OFF', 'LOW', 'HIGH'];
+export const STRAT_LABELS: Record<number, string> = {
+  1: 'QUALI MAX',
+  2: 'ATTACK',
+  3: 'PUSH',
+  4: 'PACE',
+  5: 'STD',
+  6: 'TYRE SAVE',
+  7: 'RECHARGE',
+  8: 'COOL',
+  9: 'LIFT SAVE',
+  10: 'SC SAFE',
+};
+
 // Crisp two-stage keyboard steering rates per live sensitivity level [1..5] (GoRaceF1 immediacy)
 const STEER_INITIAL_RATE = [9.5, 12.5, 15.5, 20.0, 26.0];
 const STEER_SUSTAINED_RATE = [6.5, 8.5, 11.0, 14.5, 19.0];
 const STEER_COUNTER_RATE = [18.0, 22.0, 26.0, 32.0, 38.0];
 
 export class F1InputController {
-  private readonly targetEl: HTMLElement;
   private readonly callbacks: InputCallbacks;
-  private readonly mouseSteeringEnabled: boolean;
-
   private readonly keys = new Set<string>();
-  private mouseLeftDown = false;
-  private mouseRightDown = false;
-  private mouseSteerTarget = 0;
-  private pointerLocked = false;
-  private mousePaused = false;
 
   private throttle = 0;
   private brake = 0;
   private steer = 0;
   private pendingPitToggle = false;
-  private pendingDrsToggle = false;
+  private pendingDrsClose = false;
 
   private tyreIndex = 0;
   private ersModeIndex = 1; // BALANCED
-  private brakeBiasIndex = 2; // 56%
-  private tcLevelIndex = 1; // LOW (synced with assistMode on engine start)
+  private stratMode = 5; // STANDARD
+  private tcLevelIndex = 1; // LOW (synced with assistMode / Hub / Pause menu)
   private steerSensitivity = 3; // 1 (gentle) .. 5 (sharp), live [ / ] tuning
   private autopilotActive = false;
   private lapInvalidatedByAutopilot = false;
@@ -79,13 +87,12 @@ export class F1InputController {
     deploy: false,
     togglePit: false,
     toggleDrs: false,
+    closeDrs: false,
     clutch: false,
   };
 
-  constructor(targetEl: HTMLElement, callbacks: InputCallbacks = {}, options: InputOptions = {}) {
-    this.targetEl = targetEl;
+  constructor(_targetEl: HTMLElement, callbacks: InputCallbacks = {}, _options: InputOptions = {}) {
     this.callbacks = callbacks;
-    this.mouseSteeringEnabled = Boolean(options.mouseSteeringEnabled);
     this.attach();
   }
 
@@ -93,112 +100,47 @@ export class F1InputController {
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
-    this.targetEl.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
-    if (this.mouseSteeringEnabled) {
-      window.addEventListener('mousemove', this.onMouseMove);
-      document.addEventListener('pointerlockchange', this.onPointerLockChange);
-    }
-    this.targetEl.addEventListener('contextmenu', this.onContextMenu);
   }
 
   public dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
-    this.targetEl.removeEventListener('mousedown', this.onMouseDown);
-    window.removeEventListener('mouseup', this.onMouseUp);
-    if (this.mouseSteeringEnabled) {
-      window.removeEventListener('mousemove', this.onMouseMove);
-      document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-      this.exitPointerLock();
-    }
-    this.targetEl.removeEventListener('contextmenu', this.onContextMenu);
   }
 
   public isMouseSteeringEnabled(): boolean {
-    return this.mouseSteeringEnabled;
+    return false;
   }
 
   public isPointerLocked(): boolean {
-    return this.pointerLocked;
+    return false;
   }
 
-  public setPaused(p: boolean): void {
-    this.mousePaused = p;
-    if (p) this.exitPointerLock();
-  }
+  public setPaused(_p: boolean): void {}
 
   public setTcAbsLevel(level: TcAbsLevel): void {
     const idx = TC_ABS_OPTIONS.indexOf(level);
     if (idx >= 0) this.tcLevelIndex = idx;
   }
 
-  public requestPointerLock(): void {
-    if (!this.mouseSteeringEnabled || this.mousePaused) return;
-    if (document.pointerLockElement === this.targetEl) return;
-    try {
-      const p = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch {
-      // Ignore user-gesture or sandbox rejections
-    }
+  public requestPointerLock(): void {}
+  public exitPointerLock(): void {}
+
+  public cycleNextTyre(): TyreCompound {
+    this.tyreIndex = (this.tyreIndex + 1) % TYRES.length;
+    return TYRES[this.tyreIndex];
   }
 
-  public exitPointerLock(): void {
-    if (document.pointerLockElement === this.targetEl) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // Ignore
-      }
+  public setStratMode(mode: number): void {
+    const next = clamp(Math.round(mode), 1, 10);
+    if (next !== this.stratMode) {
+      this.stratMode = next;
+      this.callbacks.onStratChange?.(next);
     }
   }
-
-  private readonly onPointerLockChange = (): void => {
-    this.pointerLocked = document.pointerLockElement === this.targetEl;
-    if (!this.pointerLocked) {
-      this.mouseSteerTarget = 0;
-      this.mouseLeftDown = false;
-      this.mouseRightDown = false;
-    }
-    this.callbacks.onPointerLockChange?.(this.pointerLocked);
-  };
-
-  private readonly onContextMenu = (e: MouseEvent): void => {
-    e.preventDefault();
-  };
 
   private readonly onBlur = (): void => {
     this.keys.clear();
-    this.mouseLeftDown = false;
-    this.mouseRightDown = false;
-    this.mouseSteerTarget = 0;
-  };
-
-  private readonly onMouseDown = (e: MouseEvent): void => {
-    const tgt = e.target as HTMLElement | null;
-    if (tgt && tgt.closest('button, input, select, .f1-pause-overlay, .f1-results-overlay')) return;
-    if (this.mouseSteeringEnabled && !this.mousePaused && document.pointerLockElement !== this.targetEl) {
-      this.requestPointerLock();
-    }
-    if (e.button === 0) this.mouseLeftDown = true;
-    if (e.button === 2) {
-      e.preventDefault();
-      this.mouseRightDown = true;
-    }
-  };
-
-  private readonly onMouseUp = (e: MouseEvent): void => {
-    if (e.button === 0) this.mouseLeftDown = false;
-    if (e.button === 2) this.mouseRightDown = false;
-  };
-
-  private readonly onMouseMove = (e: MouseEvent): void => {
-    if (!this.mouseSteeringEnabled || this.mousePaused) return;
-    if (document.pointerLockElement === this.targetEl) {
-      this.mouseSteerTarget = clamp(this.mouseSteerTarget + e.movementX * 0.0028, -1, 1);
-    }
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -220,7 +162,10 @@ export class F1InputController {
 
     switch (code) {
       case 'KeyN':
-        this.tyreIndex = (this.tyreIndex + 1) % TYRES.length;
+        this.cycleNextTyre();
+        break;
+      case 'KeyE':
+        this.ersModeIndex = (this.ersModeIndex + 1) % ERS_MODES.length;
         break;
       case 'Minus':
         this.ersModeIndex = Math.max(0, this.ersModeIndex - 1);
@@ -228,16 +173,26 @@ export class F1InputController {
       case 'Equal':
         this.ersModeIndex = Math.min(ERS_MODES.length - 1, this.ersModeIndex + 1);
         break;
-      case 'KeyB':
-        this.brakeBiasIndex = (this.brakeBiasIndex + 1) % BRAKE_BIAS_OPTIONS.length;
+      case 'Digit1': this.setStratMode(1); break;
+      case 'Digit2': this.setStratMode(2); break;
+      case 'Digit3': this.setStratMode(3); break;
+      case 'Digit4': this.setStratMode(4); break;
+      case 'Digit5': this.setStratMode(5); break;
+      case 'Digit6': this.setStratMode(6); break;
+      case 'Digit7': this.setStratMode(7); break;
+      case 'Digit8': this.setStratMode(8); break;
+      case 'Digit9': this.setStratMode(9); break;
+      case 'Digit0': this.setStratMode(10); break;
+      case 'KeyM':
+        this.callbacks.onToggleMute?.();
         break;
       case 'KeyP':
         this.pendingPitToggle = true;
         break;
       case 'KeyF':
-        this.pendingDrsToggle = true;
+        this.pendingDrsClose = true;
         break;
-      case 'Digit1':
+      case 'KeyU':
         this.autopilotActive = !this.autopilotActive;
         if (this.autopilotActive) this.lapInvalidatedByAutopilot = true;
         this.callbacks.onToggleAutopilot?.(this.autopilotActive);
@@ -258,9 +213,6 @@ export class F1InputController {
         }
         break;
       }
-      case 'KeyH':
-        this.callbacks.onCycleHalo?.();
-        break;
       case 'BracketLeft':
         if (this.steerSensitivity > 1) {
           this.steerSensitivity -= 1;
@@ -288,13 +240,10 @@ export class F1InputController {
 
   public resetSteering(): void {
     this.steer = 0;
-    this.mouseSteerTarget = 0;
   }
 
   public clearHeld(): void {
     this.keys.clear();
-    this.mouseLeftDown = false;
-    this.mouseRightDown = false;
   }
 
   public onNewLap(): void {
@@ -313,8 +262,8 @@ export class F1InputController {
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const precisionMod = shiftHeld ? 0.64 : 1.0;
 
-    const targetThrottle = Math.max(kbThrottle * precisionMod, this.mouseLeftDown ? 1 : 0);
-    const targetBrake = Math.max(kbBrake, this.mouseRightDown ? 1 : 0);
+    const targetThrottle = kbThrottle * precisionMod;
+    const targetBrake = kbBrake;
 
     // Zero pedal overlap on W <-> S transitions (matches real F1 25 footwork!)
     if (targetThrottle > 0.1 && targetBrake === 0) this.brake = 0;
@@ -324,9 +273,8 @@ export class F1InputController {
     const throttleRate = targetThrottle > this.throttle ? 9.6 : 24.0;
     let brakeRate: number;
     if (targetBrake > this.brake) {
-      brakeRate = 17.5; // Fast straight-line stomp to 100% brake pressure
+      brakeRate = 17.5;
     } else if (targetBrake === 0 && targetThrottle === 0 && kbSteer !== 0 && this.brake > 0) {
-      // Drop-brake & bleed: drop rapidly from 100% -> 34%, then smoothly bleed 34% -> 0% for front-axle turn-in bite!
       brakeRate = this.brake > 0.34 ? 22.0 : 8.8;
     } else {
       brakeRate = 24.0;
@@ -342,7 +290,6 @@ export class F1InputController {
     const counterRate = STEER_COUNTER_RATE[sensIdx] ?? 23.5;
 
     if (kbSteer !== 0) {
-      // Direct responsive WASD steering (immediate initial bite, smooth progressive build, instant counter-steer)
       const isCounter = this.steer !== 0 && Math.sign(kbSteer) !== Math.sign(this.steer);
       let rate: number;
       if (isCounter) {
@@ -354,29 +301,23 @@ export class F1InputController {
         rate = initialRate + (sustainedRate - initialRate) * blend;
       }
       this.steer += (kbSteer - this.steer) * Math.min(1, rate * stepDt);
-    } else if (this.mouseSteeringEnabled && this.pointerLocked) {
-      if (Math.abs(this.mouseSteerTarget) < 0.045) {
-        this.mouseSteerTarget *= Math.exp(-3.0 * stepDt);
-        if (Math.abs(this.mouseSteerTarget) < 0.006) this.mouseSteerTarget = 0;
-      }
-      this.steer += (this.mouseSteerTarget - this.steer) * Math.min(1, 16.0 * stepDt);
     } else {
-      // Crisp self-aligning return to center when keys are released (worldYaw holds dead straight!)
       this.steer += (0 - this.steer) * Math.min(1, 22.0 * stepDt);
     }
     if (Math.abs(this.steer) < 0.004) this.steer = 0;
 
     const togglePit = this.pendingPitToggle;
     this.pendingPitToggle = false;
-    const toggleDrs = this.pendingDrsToggle;
-    this.pendingDrsToggle = false;
+    const closeDrs = this.pendingDrsClose;
+    this.pendingDrsClose = false;
 
     this.outInput.throttle = this.throttle;
     this.outInput.brake = this.brake;
     this.outInput.steer = clamp(this.steer, -1, 1);
-    this.outInput.deploy = this.keys.has('Space') || this.keys.has('KeyE');
+    this.outInput.deploy = this.keys.has('Space');
     this.outInput.togglePit = togglePit;
-    this.outInput.toggleDrs = toggleDrs;
+    this.outInput.toggleDrs = false;
+    this.outInput.closeDrs = closeDrs;
     this.outInput.clutch = shiftHeld;
     return this.outInput;
   }
@@ -393,11 +334,17 @@ export class F1InputController {
   public getErsModeIndex(): number {
     return this.ersModeIndex;
   }
+  public getStratMode(): number {
+    return this.stratMode;
+  }
+  public getStratLabel(): string {
+    return STRAT_LABELS[this.stratMode] ?? 'STD';
+  }
   public getBrakeBiasPct(): number {
-    return BRAKE_BIAS_OPTIONS[this.brakeBiasIndex];
+    return 56;
   }
   public getBrakeBiasIndex(): number {
-    return this.brakeBiasIndex;
+    return 2;
   }
   public getTcAbsLevel(): TcAbsLevel {
     return TC_ABS_OPTIONS[this.tcLevelIndex];
@@ -431,8 +378,10 @@ export class F1InputController {
       tyreIndex: this.tyreIndex,
       ersSetting: ERS_MODES[this.ersModeIndex],
       ersModeIndex: this.ersModeIndex,
-      brakeBiasPct: BRAKE_BIAS_OPTIONS[this.brakeBiasIndex],
-      brakeBiasIndex: this.brakeBiasIndex,
+      stratMode: this.stratMode,
+      stratLabel: this.getStratLabel(),
+      brakeBiasPct: 56,
+      brakeBiasIndex: 2,
       tcAbsLevel: TC_ABS_OPTIONS[this.tcLevelIndex],
       tcLevelIndex: this.tcLevelIndex,
       autopilotActive: this.autopilotActive,

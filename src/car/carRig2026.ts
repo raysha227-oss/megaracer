@@ -567,7 +567,7 @@ export class CarRig2026 {
 
   constructor(options: CarRigOptions = {}) {
     const livery = options.livery ?? DEFAULT_LIVERY;
-    this.haloMode = options.haloMode ?? 'solid';
+    this.haloMode = options.haloMode ?? 'hidden';
     this.debugCam =
       options.debugCam ??
       (typeof window !== 'undefined' &&
@@ -834,17 +834,17 @@ export class CarRig2026 {
       this.root.add(flank, innerPad);
     }
 
-    // (c) Sleek contoured roll-hoop airbox & slim coke-bottle engine cover blending cleanly into rear crash structure
+    // (c) Sleek contoured 2026 triangular roll-hoop airbox & tight coke-bottle engine cover
     const coverGeo = this.trackGeo(
       createLoftedZ(
         [
-          { z: +0.14, cy: 0.56, halfW: 0.255, halfH: 0.275, flatBottom: 0.90, squareness: 3.4 },
-          { z: +0.34, cy: 0.55, halfW: 0.275, halfH: 0.280, flatBottom: 0.92, squareness: 3.2 },
-          { z: +0.76, cy: 0.44, halfW: 0.245, halfH: 0.215, flatBottom: 0.88, squareness: 3.0 },
-          { z: +1.22, cy: 0.36, halfW: 0.175, halfH: 0.165, flatBottom: 0.78, squareness: 2.6 },
-          { z: +1.64, cy: 0.33, halfW: 0.120, halfH: 0.130, flatBottom: 0.62, squareness: 2.3 },
-          { z: +1.96, cy: 0.33, halfW: 0.088, halfH: 0.105, flatBottom: 0.48, squareness: 2.1 },
-          { z: +2.08, cy: 0.33, halfW: 0.070, halfH: 0.085, flatBottom: 0.38, squareness: 2.0 },
+          { z: +0.14, cy: 0.56, halfW: 0.215, halfH: 0.265, flatBottom: 0.90, squareness: 2.9 },
+          { z: +0.34, cy: 0.55, halfW: 0.225, halfH: 0.265, flatBottom: 0.92, squareness: 2.7 },
+          { z: +0.76, cy: 0.44, halfW: 0.168, halfH: 0.195, flatBottom: 0.88, squareness: 2.5 },
+          { z: +1.22, cy: 0.35, halfW: 0.118, halfH: 0.145, flatBottom: 0.78, squareness: 2.3 },
+          { z: +1.64, cy: 0.32, halfW: 0.082, halfH: 0.110, flatBottom: 0.62, squareness: 2.1 },
+          { z: +1.96, cy: 0.32, halfW: 0.064, halfH: 0.088, flatBottom: 0.48, squareness: 2.0 },
+          { z: +2.08, cy: 0.32, halfW: 0.052, halfH: 0.070, flatBottom: 0.38, squareness: 2.0 },
         ],
         18
       )
@@ -854,8 +854,8 @@ export class CarRig2026 {
     this.root.add(engineCover);
 
     // Sleek raised center cooling spine accent ridge
-    const spineCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 0.04, 1.35)), secondaryMat);
-    spineCap.position.set(0, 0.60, 0.90);
+    const spineCap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.045, 0.036, 1.35)), secondaryMat);
+    spineCap.position.set(0, 0.59, 0.90);
     spineCap.rotation.x = -0.22;
     this.root.add(spineCap);
 
@@ -918,17 +918,17 @@ export class CarRig2026 {
     floorGeo.translate(0, 0.06, 0);
     this.root.add(Object.assign(new THREE.Mesh(floorGeo, carbonMat), { name: 'floorPlank' }));
 
-    // Unified wide-deck downwash 2026 sidepods (inner shoulder tucked flush INTO engine cover — zero "3 sausages"!)
+    // Sleek 2026 undercut downwash sidepods with aggressive coke-bottle taper exposing carbon floor edge
     for (const s of [-1, 1]) {
       const podGeo = this.trackGeo(
         createLoftedZ(
           [
-            { z: -0.78, cx: s * 0.36, cy: 0.42, halfW: 0.32, halfH: 0.130, flatBottom: 0.85, squareness: 4.4 },
-            { z: -0.40, cx: s * 0.36, cy: 0.39, halfW: 0.34, halfH: 0.145, flatBottom: 0.88, squareness: 4.4 },
-            { z: +0.12, cx: s * 0.31, cy: 0.34, halfW: 0.31, halfH: 0.138, flatBottom: 0.88, squareness: 4.2 },
-            { z: +0.68, cx: s * 0.22, cy: 0.29, halfW: 0.25, halfH: 0.115, flatBottom: 0.82, squareness: 3.6 },
-            { z: +1.18, cx: s * 0.14, cy: 0.26, halfW: 0.15, halfH: 0.090, flatBottom: 0.65, squareness: 2.8 },
-            { z: +1.46, cx: s * 0.09, cy: 0.26, halfW: 0.10, halfH: 0.072, flatBottom: 0.55, squareness: 2.4 },
+            { z: -0.78, cx: s * 0.34, cy: 0.42, halfW: 0.285, halfH: 0.125, flatBottom: 0.85, squareness: 4.2 },
+            { z: -0.40, cx: s * 0.34, cy: 0.39, halfW: 0.30, halfH: 0.135, flatBottom: 0.88, squareness: 4.2 },
+            { z: +0.12, cx: s * 0.27, cy: 0.34, halfW: 0.255, halfH: 0.128, flatBottom: 0.88, squareness: 3.8 },
+            { z: +0.68, cx: s * 0.18, cy: 0.29, halfW: 0.195, halfH: 0.105, flatBottom: 0.82, squareness: 3.2 },
+            { z: +1.18, cx: s * 0.11, cy: 0.26, halfW: 0.115, halfH: 0.082, flatBottom: 0.65, squareness: 2.5 },
+            { z: +1.42, cx: s * 0.065, cy: 0.26, halfW: 0.068, halfH: 0.065, flatBottom: 0.55, squareness: 2.2 },
           ],
           18
         )
@@ -938,10 +938,10 @@ export class CarRig2026 {
       this.root.add(pod);
       this.sidepodMeshes.push(pod);
 
-      // Subtle single clean team accent blade hugging the outer shoulder (no candy stripes!)
-      const podTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.022, 0.032, 1.38)), secondaryMat);
-      podTrim.position.set(s * 0.655, 0.44, -0.02);
-      podTrim.rotation.set(0.07, s * -0.08, 0);
+      // Subtle single clean team accent blade hugging the outer shoulder
+      const podTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.024, 1.30)), secondaryMat);
+      podTrim.position.set(s * 0.61, 0.43, -0.04);
+      podTrim.rotation.set(0.07, s * -0.10, 0);
       this.root.add(podTrim);
 
       // Sculpted floor-edge Venturi winglet blade + rear tyre spat strake
@@ -955,33 +955,33 @@ export class CarRig2026 {
       this.root.add(spatFin);
 
       // Sidepod cooling gill louvre trim strip
-      const gillStrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.010, 0.48)), intakeVoidMat);
-      gillStrip.position.set(s * 0.36, 0.535, +0.06);
-      gillStrip.rotation.set(0.09, s * -0.08, s * -0.10);
+      const gillStrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.10, 0.010, 0.46)), intakeVoidMat);
+      gillStrip.position.set(s * 0.33, 0.525, +0.06);
+      gillStrip.rotation.set(0.09, s * -0.09, s * -0.10);
       this.root.add(gillStrip);
 
       // Angled dark front cooling intake
       const intake = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.36, 0.115, 0.04)),
+        this.trackGeo(new THREE.BoxGeometry(0.32, 0.108, 0.04)),
         intakeVoidMat
       );
-      intake.position.set(s * 0.43, 0.455, -0.785);
+      intake.position.set(s * 0.40, 0.455, -0.785);
       intake.rotation.y = s * -0.10;
       this.root.add(intake);
 
       // Wake control boards (2026 in-wash bargeboards)
       const wake = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(0.018, 0.38, 0.32)),
+        this.trackGeo(new THREE.BoxGeometry(0.016, 0.36, 0.30)),
         carbonMat
       );
-      wake.position.set(s * 0.62, 0.28, -0.98);
+      wake.position.set(s * 0.60, 0.27, -0.98);
       wake.rotation.y = s * 0.14;
       this.root.add(wake);
     }
 
-    // --- 4. SWEPT MULTI-ELEMENT ACTIVE FRONT WING (clears tyres -2.06 by 9 cm) ---
+    // --- 4. SWEPT 2026 1.72m MULTI-ELEMENT ACTIVE FRONT WING (clears tyres -2.06 by 9 cm) ---
     const fwMainGeo = this.trackGeo(
-      createSweptAirfoil(1.80, -2.23, 0.24, 0.21, 0.08, 0.018, 0.025, 0.018, 12)
+      createSweptAirfoil(1.72, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 12)
     );
     this.frontWingMainMesh = new THREE.Mesh(fwMainGeo, carbonMat);
     this.frontWingMainMesh.position.set(0, 0.095, 0);
@@ -991,7 +991,7 @@ export class CarRig2026 {
     this.activeFrontWingPivot.position.set(0, 0.14, -2.22);
     this.activeFrontWingPivot.name = 'activeFrontWing';
     const fwFlapGeo = this.trackGeo(
-      createSweptAirfoil(1.74, 0.0, 0.13, 0.11, 0.07, 0.014, 0.018, 0.0, 10)
+      createSweptAirfoil(1.66, 0.0, 0.125, 0.105, 0.07, 0.013, 0.017, 0.0, 10)
     );
     const fwFlap = new THREE.Mesh(fwFlapGeo, accentMat);
     fwFlap.name = 'frontWingFlap';
@@ -1000,64 +1000,86 @@ export class CarRig2026 {
 
     // Sculpted curved front endplates + small diveplane winglets
     const fwEpShape = new THREE.Shape();
-    fwEpShape.moveTo(2.38, 0.09);
+    fwEpShape.moveTo(2.36, 0.09);
     fwEpShape.lineTo(2.14, 0.09);
-    fwEpShape.lineTo(2.14, 0.29);
-    fwEpShape.quadraticCurveTo(2.26, 0.34, 2.38, 0.20);
+    fwEpShape.lineTo(2.14, 0.28);
+    fwEpShape.quadraticCurveTo(2.26, 0.32, 2.36, 0.19);
     fwEpShape.closePath();
-    const fwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(fwEpShape, { depth: 0.018, bevelEnabled: false }));
-    fwEpGeo.translate(0, 0, -0.009);
+    const fwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(fwEpShape, { depth: 0.015, bevelEnabled: false }));
+    fwEpGeo.translate(0, 0, -0.0075);
     fwEpGeo.rotateY(Math.PI / 2);
 
     for (const s of [-1, 1]) {
       const ep = new THREE.Mesh(fwEpGeo, secondaryMat);
-      ep.position.x = s * 0.90;
+      ep.position.x = s * 0.86;
       ep.name = `frontEndplate_${s < 0 ? 'L' : 'R'}`;
       this.root.add(ep);
-      const dive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.05, 0.01, 0.18)), sidepodBodyMat);
-      dive.position.set(s * 0.925, 0.17, -2.23);
+      const dive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.045, 0.009, 0.17)), sidepodBodyMat);
+      dive.position.set(s * 0.885, 0.17, -2.23);
       dive.rotation.z = s * 0.22;
       this.root.add(dive);
       this.trackStrut(new THREE.Vector3(s * 0.075, 0.10, -2.32), new THREE.Vector3(s * 0.075, 0.22, -2.30), 0.008, carbonMat, 'frontWingPylon');
     }
 
-    // --- 5. SCULPTED 2026 REAR WING (wider chord mainplane), SWAN-NECKS, EXHAUST & DIFFUSER ---
+    // --- 5. SLEEK 2026 0.96m CARBON REAR WING, BEAM WING, ACTUATOR POD & TEARDROP ENDPLATES ---
     const rwMainGeo = this.trackGeo(
-      createSweptAirfoil(1.08, 2.14, 0.30, 0.28, 0.0, 0.022, 0.04, 0.022, 10)
+      createSweptAirfoil(0.96, 2.13, 0.25, 0.23, 0.0, 0.020, 0.036, 0.024, 10)
     );
     const rwMain = new THREE.Mesh(rwMainGeo, carbonMat);
     rwMain.position.set(0, 0.72, 0);
     rwMain.name = 'rearWingMain';
     this.root.add(rwMain);
 
-    this.activeRearWingPivot.position.set(0, 0.87, 2.10);
+    // Sculpted lower carbon beam wing directly above the diffuser
+    const beamWingGeo = this.trackGeo(
+      createSweptAirfoil(0.84, 2.08, 0.16, 0.14, 0.0, 0.014, 0.018, 0.008, 6)
+    );
+    const beamWing = new THREE.Mesh(beamWingGeo, carbonMat);
+    beamWing.position.set(0, 0.42, 0);
+    beamWing.name = 'rearBeamWing';
+    this.root.add(beamWing);
+
+    this.activeRearWingPivot.position.set(0, 0.86, 2.09);
     this.activeRearWingPivot.name = 'activeRearWing';
     const rwFlapGeo = this.trackGeo(
-      createSweptAirfoil(1.06, 0.13, 0.17, 0.17, 0.0, 0.017, 0.024, 0.014, 8)
+      createSweptAirfoil(0.94, 0.12, 0.15, 0.15, 0.0, 0.015, 0.022, 0.012, 8)
     );
-    this.activeRearWingPivot.add(Object.assign(new THREE.Mesh(rwFlapGeo, secondaryMat), { name: 'rearWingFlap' }));
+    this.activeRearWingPivot.add(Object.assign(new THREE.Mesh(rwFlapGeo, carbonMat), { name: 'rearWingFlap' }));
+    // Thin painted team accent strip on top trailing lip of active flap
+    const rwLip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.014, 0.045)), secondaryMat);
+    rwLip.position.set(0, 0.024, 0.095);
+    this.activeRearWingPivot.add(rwLip);
     this.root.add(this.activeRearWingPivot);
 
-    // Rounded teardrop rear endplates + 2026 ERS endplate LED strips
+    // Center active-aero actuator pod
+    const actuatorPod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.038, 0.14, 0.12)), carbonMat);
+    actuatorPod.position.set(0, 0.80, 2.13);
+    this.root.add(actuatorPod);
+
+    // Sleek matte-carbon swept teardrop rear endplates + thin painted top accent trim (zero boxy neon slabs!)
     const rwEpShape = new THREE.Shape();
-    rwEpShape.moveTo(-1.86, 0.56);
-    rwEpShape.quadraticCurveTo(-1.88, 0.96, -2.02, 0.98);
-    rwEpShape.lineTo(-2.22, 0.98);
-    rwEpShape.quadraticCurveTo(-2.28, 0.78, -2.24, 0.46);
-    rwEpShape.lineTo(-1.98, 0.46);
+    rwEpShape.moveTo(-1.90, 0.54);
+    rwEpShape.quadraticCurveTo(-1.92, 0.90, -2.06, 0.93);
+    rwEpShape.lineTo(-2.22, 0.93);
+    rwEpShape.quadraticCurveTo(-2.26, 0.72, -2.20, 0.44);
+    rwEpShape.lineTo(-2.00, 0.44);
     rwEpShape.closePath();
-    const rwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(rwEpShape, { depth: 0.018, bevelEnabled: false }));
-    rwEpGeo.translate(0, 0, -0.009);
+    const rwEpGeo = this.trackGeo(new THREE.ExtrudeGeometry(rwEpShape, { depth: 0.014, bevelEnabled: false }));
+    rwEpGeo.translate(0, 0, -0.007);
     rwEpGeo.rotateY(Math.PI / 2);
 
-    const ersStripGeo = this.trackGeo(new THREE.BoxGeometry(0.024, 0.34, 0.02));
+    const ersStripGeo = this.trackGeo(new THREE.BoxGeometry(0.018, 0.28, 0.018));
     for (const s of [-1, 1]) {
-      const ep = new THREE.Mesh(rwEpGeo, secondaryMat);
-      ep.position.x = s * 0.54;
+      const ep = new THREE.Mesh(rwEpGeo, carbonMat);
+      ep.position.x = s * 0.48;
       this.root.add(ep);
 
+      const epTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.018, 0.022, 0.22)), secondaryMat);
+      epTrim.position.set(s * 0.48, 0.92, 2.12);
+      this.root.add(epTrim);
+
       const ersStrip = new THREE.Mesh(ersStripGeo, this.ersStripMat);
-      ersStrip.position.set(s * 0.54, 0.73, +2.255);
+      ersStrip.position.set(s * 0.48, 0.71, +2.22);
       this.root.add(ersStrip);
 
       // Curved swan-neck top-mounted rear wing pylon

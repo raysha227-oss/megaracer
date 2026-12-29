@@ -124,6 +124,34 @@ export function forwardDeltaT(fromT: number, toT: number): number {
   return d;
 }
 
+const SILVERSTONE_CENTER_SLOTS = [5, 4, 6, 3, 7, 2, 8, 1, 9, 0, 10];
+
+/**
+ * Returns the normalized garage position (0..1) along the pit lane building span for teamIdx.
+ * - Australia (melbourne), Canada (montreal), Japan (suzuka): REVERSED (champions nearest pit exit)
+ * - Great Britain (silverstone): top teams centered in front of the main grandstand
+ * - Madrid (madrid / Madring 562m split pit complex): 5+6 teams split by ~150m IFEMA hall gap
+ */
+export function getTeamGarageFrac(trackId: string, teamIdx: number, numTeams: number): number {
+  if (numTeams <= 1) return 0.48;
+  const idx = Math.max(0, Math.min(numTeams - 1, teamIdx));
+  if (trackId === 'melbourne' || trackId === 'montreal' || trackId === 'suzuka') {
+    return 0.88 - (idx / (numTeams - 1)) * 0.80;
+  }
+  if (trackId === 'silverstone') {
+    const slot = SILVERSTONE_CENTER_SLOTS[idx] ?? idx;
+    const clampedSlot = Math.max(0, Math.min(numTeams - 1, slot));
+    return 0.08 + (clampedSlot / (numTeams - 1)) * 0.80;
+  }
+  if (trackId === 'madrid') {
+    if (idx < 5) {
+      return 0.05 + (idx / 4) * 0.28;
+    }
+    return 0.61 + ((idx - 5) / Math.max(1, numTeams - 6)) * 0.31;
+  }
+  return 0.08 + (idx / (numTeams - 1)) * 0.80;
+}
+
 interface ParsedSide {
   verge: 'grass' | 'gravel' | 'painted' | 'sand' | 'none';
   barrier: 'concrete' | 'armco' | 'tyrewall';
@@ -1583,41 +1611,62 @@ export class TrackRuntime2026 {
       this.group.add(bar);
     }
 
-    // Orange/white FIA safety attenuator nose bollard at start of dividing pit wall
-    this.sampleAt(wrapT(entryStartT + (entryLineFrac + 0.008) * totalSpanT), s);
+    // Authentic FIA pit-entry gore nose: slim orange/white flexible bollard + dark foam impact attenuator block
+    const gateMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
     const attHW = this.getHalfWidthAt(pit.entryLineT);
-    const bollard = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.45, 0.55, 1.32, 10)),
+    this.sampleAt(wrapT(entryStartT + (entryLineFrac + 0.008) * totalSpanT), s);
+    const attBlock = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(1.12, 0.96, 1.32)),
+      this.trackMat(new THREE.MeshLambertMaterial({ color: 0x181c22 }))
+    );
+    attBlock.position.set(s.px + s.rx * pitDir * (attHW + 1.85), s.py + 0.48, s.pz + s.rz * pitDir * (attHW + 1.85));
+    attBlock.rotation.y = s.yaw;
+    this.freezeStatic(attBlock);
+    this.group.add(attBlock);
+
+    // Slim flexible orange/white FIA pit-entry bollard (just ahead of dividing wall nose)
+    this.sampleAt(wrapT(pit.entryLineT - 6.0 / this.lengthMeters), s);
+    const flexBollard = new THREE.Mesh(
+      this.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 1.05, 8)),
       this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf97316 }))
     );
-    bollard.position.set(s.px + s.rx * pitDir * (attHW + 1.85), s.py + 0.66, s.pz + s.rz * pitDir * (attHW + 1.85));
-    const bCap = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.24, 10)),
-      this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }))
-    );
-    bCap.position.set(0, 0.35, 0);
-    bollard.add(bCap);
-    this.freezeStatic(bollard);
-    this.group.add(bollard);
+    flexBollard.position.set(s.px + s.rx * pitDir * (attHW + 1.10), s.py + 0.525, s.pz + s.rz * pitDir * (attHW + 1.10));
+    const whiteBandGeo = this.trackGeo(new THREE.CylinderGeometry(0.125, 0.128, 0.16, 8));
+    const whiteBandMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    const wb1 = new THREE.Mesh(whiteBandGeo, whiteBandMat); wb1.position.set(0, 0.24, 0);
+    const wb2 = new THREE.Mesh(whiteBandGeo, whiteBandMat); wb2.position.set(0, -0.04, 0);
+    flexBollard.add(wb1, wb2);
+    this.freezeStatic(flexBollard);
+    this.group.add(flexBollard);
 
-    // Pit Entry Speed-Limit Sign Gantry spanning the Fast Lane cleanly (posts at +2.25m & +6.05m)
+    // Ground-level white FIA speed-limit sign board (no overhead arch!) beside entry line
     const entryHW = this.getHalfWidthAt(pit.entryLineT);
     const speedLimitTex = this.trackTex(createSignTexture(`${pit.speedLimitKmh}`, '#ffffff', '#dc2626', '#0f172a', this.maxAniso));
-    const entrySignGeo = this.trackGeo(new THREE.PlaneGeometry(2.1, 2.1));
+    const speedBoard = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(1.08, 1.18, 0.12)),
+      this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex }))
+    );
     this.sampleAt(pit.entryLineT, s);
-    const entryGate = new THREE.Group();
-    entryGate.position.set(s.px + s.rx * pitDir * (entryHW + 4.15), s.py, s.pz + s.rz * pitDir * (entryHW + 4.15));
-    entryGate.rotation.set(0, s.yaw, 0);
-    const gatePostGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 4.5, 0.24));
-    const gateMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
-    const gL = new THREE.Mesh(gatePostGeo, gateMat); gL.position.set(-1.90, 2.25, 0);
-    const gR = new THREE.Mesh(gatePostGeo, gateMat); gR.position.set(1.90, 2.25, 0);
-    const gBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.1, 0.38, 0.32)), gateMat); gBar.position.set(0, 4.4, 0);
-    const signMesh = new THREE.Mesh(entrySignGeo, this.trackMat(new THREE.MeshBasicMaterial({ map: speedLimitTex, side: THREE.DoubleSide })));
-    signMesh.position.set(0, 4.5, 0.20);
-    entryGate.add(gL, gR, gBar, signMesh);
-    this.freezeStatic(entryGate);
-    this.group.add(entryGate);
+    speedBoard.position.set(s.px + s.rx * pitDir * (entryHW + 6.45), s.py + 0.62, s.pz + s.rz * pitDir * (entryHW + 6.45));
+    speedBoard.rotation.set(0, s.yaw, 0);
+    this.freezeStatic(speedBoard);
+    this.group.add(speedBoard);
+
+    // Ground-level 100 / 50 pit-entry countdown marker boards along the painted gore
+    for (const distM of [100, 50]) {
+      const bt = wrapT(pit.entryLineT - distM / this.lengthMeters);
+      const bHW = this.getHalfWidthAt(bt);
+      this.sampleAt(bt, s);
+      const bTex = this.trackTex(createSignTexture(`${distM}`, '#ffffff', '#0f172a', '#0f172a', this.maxAniso));
+      const bMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.95, 0.62, 0.10)),
+        this.trackMat(new THREE.MeshBasicMaterial({ map: bTex }))
+      );
+      bMesh.position.set(s.px + s.rx * pitDir * (bHW + 1.85), s.py + 0.34, s.pz + s.rz * pitDir * (bHW + 1.85));
+      bMesh.rotation.set(0, s.yaw, 0);
+      this.freezeStatic(bMesh);
+      this.group.add(bMesh);
+    }
 
     // Tall roadside `PIT IN` cue board WITH grounded steel support post right before the Pit Entry Road peels off
     const pitCueT = wrapT(entryStartT - 0.008);
@@ -1690,7 +1739,7 @@ export class TrackRuntime2026 {
 
     const validGarages: Array<{ g: number; bx: number; bz: number; ax: number; az: number; px: number; pz: number; wx: number; wz: number; py: number; yaw: number; hex: number; rx: number; rz: number; hasBuilding: boolean }> = [];
     for (let g = 0; g < numGarages; g++) {
-      const frac = 0.08 + (g / (numGarages - 1)) * 0.80;
+      const frac = getTeamGarageFrac(this.data.id, g, numGarages);
       const t = wrapT(garageStartT + frac * spanT);
       this.sampleAt(t, s);
       const gh = this.getHalfWidthAt(t);

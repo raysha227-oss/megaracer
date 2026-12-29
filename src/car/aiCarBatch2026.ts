@@ -228,16 +228,16 @@ function makeBox(w: number, h: number, d: number, x: number, y: number, z: numbe
 
 function makeTeardropRearEndplate(xSign: number): THREE.BufferGeometry {
   const s = new THREE.Shape();
-  s.moveTo(-1.86, 0.56);
-  s.quadraticCurveTo(-1.88, 0.94, -2.02, 0.96);
-  s.lineTo(-2.18, 0.96);
-  s.quadraticCurveTo(-2.24, 0.78, -2.22, 0.48);
-  s.lineTo(-1.98, 0.46);
+  s.moveTo(-1.90, 0.54);
+  s.quadraticCurveTo(-1.92, 0.90, -2.06, 0.93);
+  s.lineTo(-2.22, 0.93);
+  s.quadraticCurveTo(-2.26, 0.72, -2.20, 0.44);
+  s.lineTo(-2.00, 0.44);
   s.closePath();
-  const g = new THREE.ExtrudeGeometry(s, { depth: 0.018, bevelEnabled: false, steps: 1 });
-  g.translate(0, 0, -0.009);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.014, bevelEnabled: false, steps: 1 });
+  g.translate(0, 0, -0.007);
   g.rotateY(Math.PI / 2);
-  g.translate(xSign * 0.52, 0, 0);
+  g.translate(xSign * 0.48, 0, 0);
   return g;
 }
 
@@ -368,15 +368,15 @@ export class AiCarBatch2026 {
         ],
         10
       ),
-      // Contoured roll-hoop airbox & slim coke-bottle engine cover running into rear crash structure
+      // Slim 2026 contoured roll-hoop airbox & coke-bottle engine cover
       loftZ(
         [
-          { z: +0.14, cy: 0.56, halfW: 0.255, halfH: 0.275, flatBottom: 0.90, squareness: 3.4 },
-          { z: +0.34, cy: 0.55, halfW: 0.275, halfH: 0.280, flatBottom: 0.92, squareness: 3.2 },
-          { z: +0.76, cy: 0.44, halfW: 0.245, halfH: 0.215, flatBottom: 0.88, squareness: 3.0 },
-          { z: +1.28, cy: 0.36, halfW: 0.175, halfH: 0.165, flatBottom: 0.78, squareness: 2.6 },
-          { z: +1.76, cy: 0.33, halfW: 0.115, halfH: 0.130, flatBottom: 0.62, squareness: 2.2 },
-          { z: +2.06, cy: 0.33, halfW: 0.085, halfH: 0.105, flatBottom: 0.45, squareness: 2.1 },
+          { z: +0.14, cy: 0.56, halfW: 0.215, halfH: 0.265, flatBottom: 0.90, squareness: 2.9 },
+          { z: +0.34, cy: 0.55, halfW: 0.225, halfH: 0.265, flatBottom: 0.92, squareness: 2.7 },
+          { z: +0.76, cy: 0.44, halfW: 0.168, halfH: 0.195, flatBottom: 0.88, squareness: 2.5 },
+          { z: +1.28, cy: 0.35, halfW: 0.115, halfH: 0.142, flatBottom: 0.78, squareness: 2.3 },
+          { z: +1.76, cy: 0.32, halfW: 0.080, halfH: 0.105, flatBottom: 0.62, squareness: 2.1 },
+          { z: +2.06, cy: 0.32, halfW: 0.056, halfH: 0.075, flatBottom: 0.45, squareness: 2.0 },
         ],
         10
       ),
@@ -387,23 +387,23 @@ export class AiCarBatch2026 {
       bodyGeos.push(
         loftZ(
           [
-            { z: -0.80, cx: s * 0.245, cy: 0.42, halfW: 0.046, halfH: 0.175, flatBottom: 0.9, squareness: 2.4 },
-            { z: -0.32, cx: s * 0.255, cy: 0.42, halfW: 0.050, halfH: 0.180, flatBottom: 0.9, squareness: 2.4 },
-            { z: +0.18, cx: s * 0.235, cy: 0.48, halfW: 0.060, halfH: 0.230, flatBottom: 0.9, squareness: 2.4 },
+            { z: -0.80, cx: s * 0.245, cy: 0.42, halfW: 0.044, halfH: 0.172, flatBottom: 0.9, squareness: 2.4 },
+            { z: -0.32, cx: s * 0.255, cy: 0.42, halfW: 0.048, halfH: 0.176, flatBottom: 0.9, squareness: 2.4 },
+            { z: +0.18, cx: s * 0.232, cy: 0.48, halfW: 0.056, halfH: 0.225, flatBottom: 0.9, squareness: 2.4 },
           ],
           8
         )
       );
-      // Unified wide-deck downwash 2026 sidepods (seamless shoulder!)
+      // Sleek 2026 undercut coke-bottle sidepods
       bodyGeos.push(
         loftZ(
           [
-            { z: -0.78, cx: s * 0.36, cy: 0.42, halfW: 0.32, halfH: 0.130, flatBottom: 0.85, squareness: 4.4 },
-            { z: -0.40, cx: s * 0.36, cy: 0.39, halfW: 0.34, halfH: 0.145, flatBottom: 0.88, squareness: 4.4 },
-            { z: +0.12, cx: s * 0.31, cy: 0.34, halfW: 0.31, halfH: 0.138, flatBottom: 0.88, squareness: 4.2 },
-            { z: +0.68, cx: s * 0.22, cy: 0.29, halfW: 0.25, halfH: 0.115, flatBottom: 0.82, squareness: 3.6 },
-            { z: +1.18, cx: s * 0.14, cy: 0.26, halfW: 0.15, halfH: 0.090, flatBottom: 0.65, squareness: 2.8 },
-            { z: +1.46, cx: s * 0.09, cy: 0.26, halfW: 0.10, halfH: 0.072, flatBottom: 0.55, squareness: 2.4 },
+            { z: -0.78, cx: s * 0.34, cy: 0.42, halfW: 0.285, halfH: 0.125, flatBottom: 0.85, squareness: 4.2 },
+            { z: -0.40, cx: s * 0.34, cy: 0.39, halfW: 0.30, halfH: 0.135, flatBottom: 0.88, squareness: 4.2 },
+            { z: +0.12, cx: s * 0.27, cy: 0.34, halfW: 0.255, halfH: 0.128, flatBottom: 0.88, squareness: 3.8 },
+            { z: +0.68, cx: s * 0.18, cy: 0.29, halfW: 0.195, halfH: 0.105, flatBottom: 0.82, squareness: 3.2 },
+            { z: +1.18, cx: s * 0.11, cy: 0.26, halfW: 0.115, halfH: 0.082, flatBottom: 0.65, squareness: 2.5 },
+            { z: +1.42, cx: s * 0.065, cy: 0.26, halfW: 0.068, halfH: 0.065, flatBottom: 0.55, squareness: 2.2 },
           ],
           10
         )
@@ -413,25 +413,25 @@ export class AiCarBatch2026 {
     }
     const bodyGeo = mergeSimpleGeometries(bodyGeos);
 
-    // 2. Secondary painted livery accent (swept rear wing + teardrop endplates, shark fin, stripes, FW flap)
+    // 2. Secondary painted livery accent (swept 0.96m rear wing + shark fin, stripes, FW flap)
     const secondaryGeo = mergeSimpleGeometries([
-      makeSweptWing(1.04, 2.12, 0.26, 0.24, 0.0, 0.024, 0.04, 0.026, 0.72, 0, 6),
-      makeSweptWing(1.02, 2.22, 0.17, 0.17, 0.0, 0.018, 0.026, 0.015, 0.85, 0.12, 6),
+      makeSweptWing(0.96, 2.13, 0.25, 0.23, 0.0, 0.020, 0.036, 0.024, 0.72, 0, 6),
+      makeSweptWing(0.94, 2.21, 0.15, 0.15, 0.0, 0.015, 0.022, 0.012, 0.85, 0.12, 6),
       makeTeardropRearEndplate(-1),
       makeTeardropRearEndplate(1),
       makeSharkFin(),
       // Swept front wing upper flap accent
-      makeSweptWing(1.74, -2.18, 0.13, 0.11, 0.07, 0.014, 0.018, 0.0, 0.14, 0.10, 6),
+      makeSweptWing(1.66, -2.18, 0.125, 0.105, 0.07, 0.013, 0.017, 0.0, 0.14, 0.10, 6),
       // Sleek tapered sidepod livery stripe following the downwash shoulder
-      makeStrut(-0.67, 0.44, -0.58, -0.56, 0.34, 0.26, 0.020),
-      makeStrut(+0.67, 0.44, -0.58, +0.56, 0.34, 0.26, 0.020),
+      makeStrut(-0.63, 0.44, -0.58, -0.51, 0.34, 0.26, 0.018),
+      makeStrut(+0.63, 0.44, -0.58, +0.51, 0.34, 0.26, 0.018),
       // T-Cam bar + front nose endplate edge trim
       makeBox(0.30, 0.024, 0.085, 0, 1.00, 0.28),
       makeFrontEndplate(-1),
       makeFrontEndplate(1),
     ]);
 
-    // 3. Shared matte dark carbon (#1e232b): floor, diffuser, swept FW, curved U-Halo, gearbox fairing, wishbones
+    // 3. Shared matte dark carbon (#1e232b): floor, diffuser, beam wing, swept FW, curved U-Halo, wishbones
     const haloCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-0.26, 0.70, +0.16),
       new THREE.Vector3(-0.34, 0.88, -0.10),
@@ -448,15 +448,17 @@ export class AiCarBatch2026 {
     const carbonGeos: THREE.BufferGeometry[] = [
       makeFloorPlank(),
       // Lower rear gearbox / crash structure fairing anchoring rear wing solidly onto diffuser
-      makeBox(0.24, 0.36, 0.58, 0, 0.44, 1.88),
+      makeBox(0.22, 0.36, 0.58, 0, 0.44, 1.88),
+      // Lower carbon beam wing
+      makeSweptWing(0.84, 2.08, 0.16, 0.14, 0.0, 0.014, 0.018, 0.008, 0.42, 0, 4),
       // Angled diffuser tunnel ramp + 4 vertical carbon strakes
       makeBox(0.96, 0.022, 0.46, 0, 0.17, 1.76, -0.34),
       makeBox(0.018, 0.16, 0.42, -0.44, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, -0.16, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, +0.16, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, +0.44, 0.145, 1.78),
-      // Swept front wing mainplane
-      makeSweptWing(1.80, -2.23, 0.24, 0.21, 0.08, 0.018, 0.025, 0.018, 0.095, 0, 8),
+      // Swept 2026 1.72m front wing mainplane
+      makeSweptWing(1.72, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 0.095, 0, 8),
       // Smooth curved U-shaped tubular Halo + slim pillar
       haloHoopGeo,
       haloPillarGeo,

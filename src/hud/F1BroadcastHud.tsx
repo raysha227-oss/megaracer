@@ -17,6 +17,7 @@ export interface F1BroadcastHudProps {
   onRequestPit?: () => void;
   onToggleMute?: () => void;
   onCycleCamera?: () => void;
+  onCycleNextTyre?: () => void;
   onSkipQualiStage?: () => void;
 }
 
@@ -35,6 +36,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onRequestPit,
   onToggleMute,
   onCycleCamera,
+  onCycleNextTyre,
   onSkipQualiStage,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
@@ -82,6 +84,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const rearCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tagsCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapPathRef = useRef<Array<[number, number]>>(initialSnapshot.minimapPath ?? []);
 
   useEffect(() => {
     const syncTagsSize = () => {
@@ -93,7 +96,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
     syncTagsSize();
     window.addEventListener('resize', syncTagsSize);
 
-    const unsubCalm = bridge.subscribeCalm(setSnap);
+    const unsubCalm = bridge.subscribeCalm((next) => {
+      if (next.minimapPath && next.minimapPath.length > 0) {
+        minimapPathRef.current = next.minimapPath;
+      }
+      setSnap(next);
+    });
     const unsubFast = bridge.subscribeFast((f: FastHudFrame) => {
       const displaySpeed = unit === 'MPH' ? f.speedKmh * 0.621371 : f.speedKmh;
       if (speedRef.current) speedRef.current.textContent = String(Math.round(displaySpeed));
@@ -271,35 +279,75 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       const w = c.width;
       const h = c.height;
       ctx.clearRect(0, 0, w, h);
-      // Clean circular track-progress radar showing exact staggered field distribution!
-      const cx = w * 0.5;
-      const cy = h * 0.5;
-      const r = Math.min(w, h) * 0.40;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      // Start/finish tick at top
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - r - 5);
-      ctx.lineTo(cx, cy - r + 5);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      for (let i = 0; i < count; i++) {
-        const d = dots[i];
-        const ang = d.t * Math.PI * 2 - Math.PI * 0.5;
-        const dx = cx + Math.cos(ang) * r;
-        const dy = cy + Math.sin(ang) * r;
+      const path = minimapPathRef.current;
+      const pad = 10;
+      const iw = w - pad * 2;
+      const ih = h - pad * 2;
+      if (path && path.length > 4) {
         ctx.beginPath();
-        ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.6, 0, Math.PI * 2);
-        ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
-        ctx.fill();
-        if (d.isPlayer) {
-          ctx.strokeStyle = '#0f172a';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
+        for (let i = 0; i < path.length; i++) {
+          const px = pad + path[i][0] * iw;
+          const py = pad + path[i][1] * ih;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.34)';
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        // Start/finish tick at index 0
+        const sx = pad + path[0][0] * iw;
+        const sy = pad + path[0][1] * ih;
+        const nx = pad + path[1][0] * iw;
+        const ny = pad + path[1][1] * ih;
+        const ddx = nx - sx;
+        const ddy = ny - sy;
+        const len = Math.max(1e-4, Math.hypot(ddx, ddy));
+        const px = -ddy / len;
+        const py = ddx / len;
+        ctx.beginPath();
+        ctx.moveTo(sx - px * 5, sy - py * 5);
+        ctx.lineTo(sx + px * 5, sy + py * 5);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        for (let i = 0; i < count; i++) {
+          const d = dots[i];
+          const dx = pad + (d.x ?? 0.5) * iw;
+          const dy = pad + (d.y ?? 0.5) * ih;
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
+          ctx.fill();
+          if (d.isPlayer) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+        }
+      } else {
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const r = Math.min(w, h) * 0.38;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        for (let i = 0; i < count; i++) {
+          const d = dots[i];
+          const ang = d.t * Math.PI * 2 - Math.PI * 0.5;
+          const dx = cx + Math.cos(ang) * r;
+          const dy = cy + Math.sin(ang) * r;
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
+          ctx.fill();
         }
       }
     });
@@ -664,8 +712,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
         {/* BOTTOM LEFT: Compact Field Map + Radio Subtitle + Minimal BOX / RADIO Bar */}
         <div className="f1-hud-bottom-left">
-          <div className="f1-field-map" title="Live field distribution around circuit">
-            <canvas ref={minimapCanvasRef} width={68} height={68} />
+          <div className="f1-field-map" title="Live 2D circuit map layout">
+            <canvas ref={minimapCanvasRef} width={116} height={92} />
           </div>
           {snap.radioMessage && (
             <div className={`f1-card f1-radio-card priority-${snap.radioMessage.priority}`}>
@@ -700,11 +748,25 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               className="f1-box-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
+                onCycleNextTyre?.();
+              }}
+              title="Next pit tyre compound (N)"
+            >
+              <span className="f1-key">N</span>
+              <i className="f1-tyre-dot" style={{ background: TYRE_DOT[snap.nextTyre] }} />
+              {snap.nextTyre[0]}
+            </button>
+            <button
+              type="button"
+              className="f1-box-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
                 onToggleMute?.();
               }}
-              title="Toggle team radio voice"
+              title="Toggle team radio voice (M)"
             >
-              {snap.engineerMuted ? 'RADIO OFF' : 'RADIO ON'}
+              <span className="f1-key">M</span>
+              {snap.engineerMuted ? 'OFF' : 'ON'}
             </button>
           </div>
         </div>
@@ -761,13 +823,16 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </div>
 
             <div className="f1-cluster-footer">
-              <span ref={ersStateRef} className="f1-ers-state-pill" data-state="BALANCED">
+              <span ref={ersStateRef} className="f1-ers-state-pill" data-state="BALANCED" title="Cycle ERS Mode (E)">
                 BAL
               </span>
-              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off" title="2026 Active Aero Straight Mode (F)">
+              <span className="f1-strat-pill" title="Engine Strategy Rotary (keys 1–9, 0)">
+                STRAT {(snap.stratMode ?? 5) === 10 ? 0 : (snap.stratMode ?? 5)} · {snap.stratLabel ?? 'STD'}
+              </span>
+              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off" title="Close Active Aero (F) · Auto-opens in SM zones">
                 CM
               </span>
-              <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false" title="2026 Overtake Mode (Space / E)">
+              <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false" title="2026 Overtake / Deploy Push (Space)">
                 OT
               </span>
               <span className="f1-tyre-fitted">

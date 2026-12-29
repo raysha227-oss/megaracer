@@ -49,6 +49,7 @@ export interface SessionLaunchConfig {
   haloMode: HaloMode;
   powerMode: PowerMode;
   assistMode: 'EASY' | 'BALANCED' | 'SIM';
+  tcAbsLevel?: 'OFF' | 'LOW' | 'HIGH';
   aiDifficulty: AiDifficulty;
   mouseSteering: boolean;
   engineerMuted: boolean;
@@ -68,6 +69,7 @@ export interface SessionHubProps {
   defaultHaloMode?: HaloMode;
   defaultPowerMode?: PowerMode;
   defaultAssistMode?: 'EASY' | 'BALANCED' | 'SIM';
+  defaultTcAbsLevel?: 'OFF' | 'LOW' | 'HIGH';
   defaultAiDifficulty?: AiDifficulty;
   defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
@@ -126,15 +128,18 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultStartingGridMode,
   defaultCustomGridPos = 10,
   defaultUnit = 'KM/H',
-  defaultHaloMode = 'translucent',
+  defaultHaloMode = 'hidden',
   defaultPowerMode = 'BALANCED',
   defaultAssistMode = 'BALANCED',
+  defaultTcAbsLevel,
   defaultAiDifficulty = 'REAL',
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
   onStartSession,
 }) => {
+  void defaultHaloMode;
+  void defaultMouseSteering;
   const [sessionMode, setSessionMode] = useState<SessionMode>(defaultSession);
   const [region, setRegion] = useState<'ALL' | CircuitRegion>('ALL');
   const [trackId, setTrackId] = useState<string>(defaultTrackId);
@@ -158,11 +163,12 @@ export const SessionHub: React.FC<SessionHubProps> = ({
     Math.max(1, Math.min(22, Math.round(defaultCustomGridPos)))
   );
   const [unit, setUnit] = useState<'KM/H' | 'MPH'>(defaultUnit);
-  const [haloMode, setHaloMode] = useState<HaloMode>(defaultHaloMode);
   const [powerMode, setPowerMode] = useState<PowerMode>(defaultPowerMode);
   const [assistMode, setAssistMode] = useState<'EASY' | 'BALANCED' | 'SIM'>(defaultAssistMode);
+  const [tcAbsLevel, setTcAbsLevel] = useState<'OFF' | 'LOW' | 'HIGH'>(
+    defaultTcAbsLevel ?? (defaultAssistMode === 'SIM' ? 'OFF' : defaultAssistMode === 'EASY' ? 'HIGH' : 'LOW')
+  );
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(defaultAiDifficulty);
-  const [mouseSteering, setMouseSteering] = useState<boolean>(defaultMouseSteering);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
 
   const selectedTrack = useMemo(
@@ -222,11 +228,12 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       startingGridMode: effectiveGridMode,
       customGridPosition,
       unit,
-      haloMode,
+      haloMode: 'hidden',
       powerMode,
       assistMode,
+      tcAbsLevel,
       aiDifficulty,
-      mouseSteering,
+      mouseSteering: false,
       engineerMuted,
     });
   };
@@ -321,16 +328,22 @@ export const SessionHub: React.FC<SessionHubProps> = ({
             ))}
           </div>
 
-          <div className="hub-segmented" role="group" aria-label="Steering input (locked during session)">
+          <div
+            className="hub-segmented"
+            role="group"
+            aria-label="TC and ABS assist level"
+            title="Traction Control & ABS (only configurable before session or in Pause menu)"
+          >
             {([
-              [false, 'Mouse Steer: Off'],
-              [true, 'Mouse Steer: On'],
+              ['OFF', 'TC/ABS: Off'],
+              ['LOW', 'Low'],
+              ['HIGH', 'High'],
             ] as const).map(([val, label]) => (
               <button
-                key={label}
+                key={val}
                 type="button"
-                className={mouseSteering === val ? 'active' : ''}
-                onClick={() => setMouseSteering(val)}
+                className={tcAbsLevel === val ? 'active' : ''}
+                onClick={() => setTcAbsLevel(val)}
               >
                 {label}
               </button>
@@ -346,19 +359,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                 onClick={() => setUnit(u)}
               >
                 {u}
-              </button>
-            ))}
-          </div>
-
-          <div className="hub-segmented" role="group" aria-label="Halo pillar mode">
-            {(['solid', 'translucent', 'hidden'] as const).map((h) => (
-              <button
-                key={h}
-                type="button"
-                className={haloMode === h ? 'active' : ''}
-                onClick={() => setHaloMode(h)}
-              >
-                Halo: {h[0].toUpperCase() + h.slice(1)}
               </button>
             ))}
           </div>

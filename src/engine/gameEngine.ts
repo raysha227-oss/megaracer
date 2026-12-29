@@ -72,7 +72,6 @@ export interface GameEngineCallbacks {
   }) => void;
 }
 
-const HALO_MODES: HaloMode[] = ['solid', 'translucent', 'hidden'];
 const COMPOUND_COLOR_HEX: Record<string, number> = {
   SOFT: 0xef4444,
   MEDIUM: 0xfacc15,
@@ -145,7 +144,13 @@ export class F1GameEngine {
   private readonly fastFrame: FastHudFrame = { speedKmh: 0, gear: 1, inReverse: false, rpmNorm: 0.2, throttle: 0, brake: 0, ersCharge: 90, ersActiveState: 'BALANCED', overtakeActive: false, drsAvailable: false, drsActive: false, offTrack: false };
   private readonly mirrorBlips: RearMirrorBlip[] = Array.from({ length: 8 }, () => ({ relDistM: 0, relLatM: 0, colorHex: '#64748b', closingMs: 0 }));
   private readonly driverTags: ProjectedDriverTag[] = Array.from({ length: 12 }, () => ({ code: '', teamHex: '#94a3b8', x: 0, y: 0, distM: 0 }));
-  private readonly minimapDots: MinimapDot[] = Array.from({ length: 24 }, () => ({ t: 0, colorHex: '#ffffff', isPlayer: false, retired: false }));
+  private readonly minimapDots: MinimapDot[] = Array.from({ length: 24 }, () => ({ t: 0, x: 0.5, y: 0.5, colorHex: '#ffffff', isPlayer: false, retired: false }));
+  private minimapPath: Array<[number, number]> = [];
+  private mapMinX = 0;
+  private mapMinZ = 0;
+  private mapSpan = 1;
+  private mapPadX = 0;
+  private mapPadZ = 0;
   private lastMinimapMs = 0;
 
   constructor(opts: {
@@ -258,9 +263,35 @@ export class F1GameEngine {
     });
 
     // 6. Sculpted Player 2026 F1 Car CAD (multi-color procedural livery texture!)
+    // Precompute normalized 2D circuit layout outline for real bottom-left minimap!
+    const rawPts: Array<[number, number]> = [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < 160; i++) {
+      this.track.sampleAt(i / 160, this.tmpSample);
+      const px = this.tmpSample.px;
+      const pz = this.tmpSample.pz;
+      rawPts.push([px, pz]);
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (pz < minZ) minZ = pz;
+      if (pz > maxZ) maxZ = pz;
+    }
+    const dx = Math.max(1, maxX - minX);
+    const dz = Math.max(1, maxZ - minZ);
+    const span = Math.max(dx, dz);
+    this.mapMinX = minX;
+    this.mapMinZ = minZ;
+    this.mapSpan = span;
+    this.mapPadX = (span - dx) * 0.5;
+    this.mapPadZ = (span - dz) * 0.5;
+    this.minimapPath = rawPts.map(([px, pz]) => [
+      (px - minX + this.mapPadX) / span,
+      (pz - minZ + this.mapPadZ) / span,
+    ]);
+
     this.playerRig = new CarRig2026({
       livery: opts.config.team.livery,
-      haloMode: opts.config.haloMode,
+      haloMode: 'hidden',
       debugCam: this.debugCamMode,
       clayMode: this.debugCamMode,
       enable3DMirror: false,
@@ -304,7 +335,7 @@ export class F1GameEngine {
     this.particles.frustumCulled = false;
     this.scene.add(this.particles);
 
-    // 9. Cameras & Input (Default: GoRaceF1-inspired Follow Cam; NO top-down/map cam!)
+    // 9. Cameras & Input (Default: GoRaceF1-inspired Follow Cam; keyboard-only precision driving)
     this.camCtrl = new F1CameraController('FOLLOW');
     this.inputCtrl = new F1InputController(
       this.container,
@@ -313,19 +344,22 @@ export class F1GameEngine {
           this.camCtrl.cycleMode(this.playerRig);
           this.publishCalmSnapshot(performance.now());
         },
-        onCycleHalo: () => {
-          const nextIdx = (HALO_MODES.indexOf(this.playerRig.haloMode) + 1) % HALO_MODES.length;
-          this.playerRig.setHaloMode(HALO_MODES[nextIdx]);
+        onToggleMute: () => {
+          this.toggleMute();
+        },
+        onStratChange: () => {
           this.publishCalmSnapshot(performance.now());
         },
         onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),
         onTogglePause: () => this.setPaused(!this.paused),
         onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
         onSteerSensChange: () => this.publishCalmSnapshot(performance.now()),
-        onPointerLockChange: (locked) => this.callbacks.onPointerLockChange?.(locked),
       },
-      { mouseSteeringEnabled: opts.config.mouseSteering }
+      {}
     );
+    if (opts.config.tcAbsLevel) {
+      this.raceCtrl.player.state.tcAbsLevel = opts.config.tcAbsLevel;
+    }
     this.inputCtrl.setTcAbsLevel(this.raceCtrl.player.state.tcAbsLevel);
 
     if (this.debugCamMode) {
@@ -378,6 +412,17 @@ export class F1GameEngine {
     const tc = mode === 'SIM' ? 'OFF' : mode === 'EASY' ? 'HIGH' : 'LOW';
     this.inputCtrl.setTcAbsLevel(tc);
     this.raceCtrl.player.state.tcAbsLevel = tc;
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public setTcAbsLevel(level: 'OFF' | 'LOW' | 'HIGH'): void {
+    this.raceCtrl.player.state.tcAbsLevel = level;
+    this.inputCtrl.setTcAbsLevel(level);
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public cycleNextTyre(): void {
+    this.raceCtrl.player.state.nextCompound = this.inputCtrl.cycleNextTyre();
     this.publishCalmSnapshot(performance.now());
   }
 
@@ -520,6 +565,7 @@ export class F1GameEngine {
     const driverInput = this.inputCtrl.sample(dt, nowMs);
     pState.nextCompound = this.inputCtrl.getNextTyre();
     pState.ersSetting = this.inputCtrl.getErsSetting();
+    pState.stratMode = this.inputCtrl.getStratMode();
     pState.brakeBiasPct = this.inputCtrl.getBrakeBiasPct();
     pState.tcAbsLevel = this.inputCtrl.getTcAbsLevel();
 
@@ -790,6 +836,8 @@ export class F1GameEngine {
         if (rr.state.retiredCleared) continue;
         const d = this.minimapDots[mCount++];
         d.t = rr.state.t;
+        d.x = (rr.state.worldX - this.mapMinX + this.mapPadX) / this.mapSpan;
+        d.y = (rr.state.worldZ - this.mapMinZ + this.mapPadZ) / this.mapSpan;
         d.colorHex = `#${rr.secondaryHex.toString(16).padStart(6, '0')}`;
         d.isPlayer = rr.isPlayer;
         d.retired = rr.state.retired;
@@ -1038,6 +1086,9 @@ export class F1GameEngine {
       currentTyre: p.compound,
       tyreWearPct: p.tyreWear * 100,
       ersMode: p.ersSetting,
+      stratMode: this.inputCtrl.getStratMode(),
+      stratLabel: this.inputCtrl.getStratLabel(),
+      minimapPath: this.minimapPath,
       brakeBiasPct: p.brakeBiasPct,
       tcAbsLevel: p.tcAbsLevel,
       damage: damageStatus,

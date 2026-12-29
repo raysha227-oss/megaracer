@@ -18,9 +18,10 @@ export interface DriverInput {
   throttle: number; // 0..1 (W / Up / LMB hold)
   brake: number;    // 0..1 (S / Down / RMB hold)
   steer: number;    // -1..1 (A/D, Arrows, or Mouse X)
-  deploy: boolean;  // Space / E (Manual Override / Push)
+  deploy: boolean;  // Space (Overtake / ERS Deploy push)
   togglePit: boolean; // P (Request / Cancel Box / Pit Turn-In)
-  toggleDrs?: boolean; // F (Manual FIA DRS toggle)
+  toggleDrs?: boolean; // Legacy toggle for automated tests
+  closeDrs?: boolean; // F (Manual Active Aero close — auto-opens in SM zones)
   clutch?: boolean;    // Shift (Standing-start launch clutch)
 }
 
@@ -130,6 +131,8 @@ export interface CarState {
   collisionPenaltyCooldownSec?: number;
   stewardWarnings?: number;
   recentContactGraceSec?: number;
+  stratMode?: number; // 1..10 (5 = STANDARD)
+  stopAndGoPending?: boolean;
   brakeBiasPct: number;
   tcAbsLevel: TcAbsLevel;
   gear: number;
@@ -248,6 +251,8 @@ export function createInitialCarState(opts: {
     collisionPenaltyCooldownSec: 0,
     stewardWarnings: 0,
     recentContactGraceSec: 0,
+    stratMode: 5,
+    stopAndGoPending: false,
     brakeBiasPct: 56,
     tcAbsLevel: 'LOW',
     gear: 1,
