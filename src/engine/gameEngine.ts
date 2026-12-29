@@ -1022,6 +1022,7 @@ export class F1GameEngine {
       drsActive: p.drsActive,
       timePenaltySec: p.timePenaltySec,
       trackLimitWarnings: p.trackLimitWarnings,
+      stewardNotice: this.raceCtrl.stewardNotice,
       pitState: p.pitState,
       pitSide: pit.side,
       pitSpeedLimitKmh: pit.speedLimitKmh,

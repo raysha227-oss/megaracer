@@ -111,6 +111,62 @@
 .tone-green { background: #16a34a; color: #ffffff; border: 1px solid #15803d; }
 .f1-reward-toast { background: #15803d; color: #ffffff; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; padding: 5px 12px; border-radius: 8px; }
 
+.f1-steward-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 5px 12px 5px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-left-width: 4px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+}
+.f1-steward-tag {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #0f172a;
+  color: #ffffff;
+}
+.f1-steward-notice.tone-nfa {
+  background: rgba(248, 250, 252, 0.96);
+  color: #334155;
+  border-left-color: #64748b;
+}
+.f1-steward-notice.tone-nfa .f1-steward-tag {
+  background: #475569;
+  color: #f8fafc;
+}
+.f1-steward-notice.tone-warn {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #0f172a;
+  border-left-color: #0f172a;
+}
+.f1-steward-notice.tone-warn .f1-steward-tag {
+  background: linear-gradient(135deg, #0f172a 50%, #e2e8f0 50%);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.9);
+  border: 1px solid #0f172a;
+}
+.f1-steward-notice.tone-pen {
+  background: #fef2f2;
+  color: #991b1b;
+  border-color: #fca5a5;
+  border-left-color: #dc2626;
+}
+.f1-steward-notice.tone-pen .f1-steward-tag {
+  background: #dc2626;
+  color: #ffffff;
+}
+
 /* Broadcast Start Lights Pod (5 Red -> 5 Green GO! + Light-Theme Clutch Launch Rev Bar) */
 .f1-start-lights-pod {
   display: inline-flex;

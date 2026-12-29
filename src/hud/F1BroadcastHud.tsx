@@ -583,6 +583,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
 
           {pitBanner && <div className={`f1-pit-banner ${pitBanner.tone}`}>{pitBanner.label}</div>}
+          {snap.stewardNotice && (
+            <div className={`f1-steward-notice tone-${snap.stewardNotice.tone}`} role="status">
+              <span className="f1-steward-tag">FIA STEWARDS</span>
+              <span>{snap.stewardNotice.text}</span>
+            </div>
+          )}
           {snap.rewards.lastRewardBanner && (
             <div className="f1-reward-toast">{snap.rewards.lastRewardBanner}</div>
           )}

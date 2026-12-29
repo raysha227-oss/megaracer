@@ -155,6 +155,7 @@ export interface CalmHudSnapshot {
   drsActive?: boolean;
   timePenaltySec: number;
   trackLimitWarnings: number;
+  stewardNotice?: { text: string; tone: 'nfa' | 'warn' | 'pen' } | null;
   pitState: PitState;
   pitSide: 'left' | 'right';
   pitSpeedLimitKmh: number;

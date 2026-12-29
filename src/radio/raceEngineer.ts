@@ -488,6 +488,10 @@ export class RaceEngineer {
     this.enqueue('FLAG', 3, msg, `pen_${sec}`, nowMs, 6_000, clipId);
   }
 
+  public reportStewardDecision(kind: 'NFA' | 'WARNING', detail: string, nowMs = performance.now()): void {
+    this.enqueue('FLAG', kind === 'WARNING' ? 3 : 2, detail, `stew_${kind}`, nowMs, 5_000);
+  }
+
   public reportRivalPit(
     rivalCode: string,
     event: 'BOXING' | 'FAKE_PIT' | 'EXITED',

@@ -128,6 +128,8 @@ export interface CarState {
   ersMode: 'HARVEST' | 'BALANCED' | 'DEPLOY';
   overtakeActive: boolean;
   collisionPenaltyCooldownSec?: number;
+  stewardWarnings?: number;
+  recentContactGraceSec?: number;
   brakeBiasPct: number;
   tcAbsLevel: TcAbsLevel;
   gear: number;
@@ -244,6 +246,8 @@ export function createInitialCarState(opts: {
     ersMode: 'BALANCED',
     overtakeActive: false,
     collisionPenaltyCooldownSec: 0,
+    stewardWarnings: 0,
+    recentContactGraceSec: 0,
     brakeBiasPct: 56,
     tcAbsLevel: 'LOW',
     gear: 1,
