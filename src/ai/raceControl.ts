@@ -113,6 +113,18 @@ export interface GridRacer {
   prevSteer: number;
   passCommitLane: number | null;
   passCommitTimerSec: number;
+  defendActiveOnStraight: boolean;
+  straightLaneMoves: number;
+  passCommitSide: -1 | 0 | 1;
+  passTargetId: string | null;
+  towTargetId: string | null;
+  towLockedLat: number | null;
+  cornerTravelSec: number;
+  prevOffTrack: boolean;
+  straightWeaveAnchorLat: number;
+  straightWeaveDir: -1 | 0 | 1;
+  straightWeaveMoves: number;
+  weavePenaltyCooldownSec: number;
   qualiRunState: 'OUT_LAP' | 'FLYING' | 'COOL_LAP';
   qualiEliminated: boolean;
   qualiEliminatedIn: 'Q1' | 'Q2' | null;
@@ -366,6 +378,18 @@ export class RaceControl2026 {
           prevSteer: 0,
           passCommitLane: null,
           passCommitTimerSec: 0,
+          defendActiveOnStraight: false,
+          straightLaneMoves: 0,
+          passCommitSide: 0,
+          passTargetId: null,
+          towTargetId: null,
+          towLockedLat: null,
+          cornerTravelSec: 0,
+          prevOffTrack: false,
+          straightWeaveAnchorLat: 0,
+          straightWeaveDir: 0,
+          straightWeaveMoves: 0,
+          weavePenaltyCooldownSec: 0,
           qualiRunState: isPlayer ? 'FLYING' : 'OUT_LAP',
           qualiEliminated: false,
           qualiEliminatedIn: null,
@@ -945,8 +969,20 @@ export class RaceControl2026 {
       r.state.retiredCleared = false;
       r.state.tcAbsLevel = 'LOW';
       r.defendUsedThisStraight = false;
+      r.defendActiveOnStraight = false;
+      r.straightLaneMoves = 0;
       r.passCommitLane = null;
       r.passCommitTimerSec = 0;
+      r.passCommitSide = 0;
+      r.passTargetId = null;
+      r.towTargetId = null;
+      r.towLockedLat = null;
+      r.cornerTravelSec = 0;
+      r.prevOffTrack = false;
+      r.straightWeaveAnchorLat = 0;
+      r.straightWeaveDir = 0;
+      r.straightWeaveMoves = 0;
+      r.weavePenaltyCooldownSec = 0;
       r.qualiRunState = isQuali ? 'OUT_LAP' : 'FLYING';
 
       if (isQuali) {
@@ -1003,8 +1039,20 @@ export class RaceControl2026 {
     p.state.retiredCleared = false;
     p.state.tcAbsLevel = this.assistMode === 'SIM' ? 'OFF' : this.assistMode === 'EASY' ? 'HIGH' : 'LOW';
     p.defendUsedThisStraight = false;
+    p.defendActiveOnStraight = false;
+    p.straightLaneMoves = 0;
     p.passCommitLane = null;
     p.passCommitTimerSec = 0;
+    p.passCommitSide = 0;
+    p.passTargetId = null;
+    p.towTargetId = null;
+    p.towLockedLat = null;
+    p.cornerTravelSec = 0;
+    p.prevOffTrack = false;
+    p.straightWeaveAnchorLat = 0;
+    p.straightWeaveDir = 0;
+    p.straightWeaveMoves = 0;
+    p.weavePenaltyCooldownSec = 0;
     p.qualiRunState = isQualiOutStart ? 'OUT_LAP' : 'FLYING';
     if (isQuali) {
       p.state.compound = 'SOFT';
@@ -1900,11 +1948,23 @@ export class RaceControl2026 {
         r.state.lapInvalidated = false;
         r.defendUsed = false;
         r.defendUsedThisStraight = false;
+        r.defendActiveOnStraight = false;
+        r.straightLaneMoves = 0;
+        r.passCommitSide = 0;
+        r.passTargetId = null;
+        r.towTargetId = null;
+        r.towLockedLat = null;
         r.fakePitAnnounced = false;
       }
 
+      // 2026 FIA Stewarding: non-contact forcing-off-track detection (exempts forced victim from track-limit strikes!)
+      this.evaluateForcingOffTrack(r, nowMs);
+
       // FIA Track Limits Detection (all 4 wheels outside white line)
       this.checkTrackLimits(r);
+
+      // FIA Appendix L Ch. IV Art. 2(b): Straight-line weaving steward check
+      this.evaluateStraightWeaving(r, stepDt, nowMs);
 
       // Organic Mechanical Reliability Check (AI weighted by real 2026 reliability; capped at 2 per race)
       if (
@@ -2430,6 +2490,178 @@ export class RaceControl2026 {
     }
   }
 
+  /**
+   * 2026 FIA Driving Standards Guidelines (Points A, B & straight-line space):
+   * Detects non-contact forcing-off-track squeezes when an entitled rival is pushed past the white line.
+   * Immediately grants victim track-limits grace and penalizes the offending car (5s first, 10s repeat).
+   */
+  private evaluateForcingOffTrack(r: GridRacer, nowMs: number): void {
+    if (this.sessionMode !== 'RACE' || !this.raceStarted || r.state.lap < 1 || r.state.retired || isInsidePitLane(r.state.pitState)) {
+      r.prevOffTrack = false;
+      return;
+    }
+    const halfW = this.track.getHalfWidthAt(r.state.t);
+    const onPitRoad = isOnPitRoadSurface(r.state.t, r.state.lateralOffset, this.physicsCtx);
+    const fourWheelsOff = !onPitRoad && Math.abs(r.state.lateralOffset) > halfW + 0.95;
+    const justLeft = fourWheelsOff && !r.prevOffTrack;
+    r.prevOffTrack = fourWheelsOff;
+    if (!justLeft || r.state.speedMs <= 18) return;
+
+    const lenM = this.track.lengthMeters;
+    const edgeSign: -1 | 1 = r.state.lateralOffset >= 0 ? 1 : -1;
+    let culprit: GridRacer | null = null;
+    let bestGap = 999;
+    for (let i = 0; i < this.racers.length; i++) {
+      const o = this.racers[i];
+      if (o === r || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState) || o.state.speedMs < 15) continue;
+      const dLong = deltaT(r.state.t, o.state.t) * lenM;
+      if (Math.abs(dLong) >= 5.8) continue;
+      const gapFromR = (r.state.lateralOffset - o.state.lateralOffset) * edgeSign;
+      if (gapFromR < 0.5 || gapFromR > 3.6) continue;
+      // Culprit failed to leave 1 full car width between their car and the white line
+      if (o.state.lateralOffset * edgeSign > halfW - 3.30 && gapFromR < bestGap) {
+        bestGap = gapFromR;
+        culprit = o;
+      }
+    }
+    if (!culprit) return;
+
+    this.track.sampleAt(r.state.t, this.tmpSample);
+    const curv = this.tmpSample.curv;
+    const rAheadBy = deltaT(culprit.state.t, r.state.t) * lenM;
+    let entitled = false;
+    if (Math.abs(curv) <= 0.008) {
+      entitled = Math.abs(rAheadBy) < 5.6;
+    } else if (edgeSign !== Math.sign(curv)) {
+      // Point B: overtaking on outside
+      entitled = rAheadBy >= -0.35 && Math.abs(r.state.slipAngle) < 0.14;
+    } else {
+      // Point A: overtaking on inside
+      entitled = rAheadBy >= -2.1 && Math.abs(r.state.slipAngle) < 0.14;
+    }
+    if (!entitled) return;
+
+    // Victim forced off track -> exempt from track-limits strike and off-track advantage penalty!
+    r.state.recentContactGraceSec = Math.max(r.state.recentContactGraceSec ?? 0, 2.8);
+
+    const playerInvolved = r.isPlayer || culprit.isPlayer;
+    // Caveat #1 ("A car cannot simply disappear"): exempt culprit if sandwiched on away side
+    const awaySign = -edgeSign;
+    let sandwiched = false;
+    let nearbyCars = 0;
+    for (let k = 0; k < this.racers.length; k++) {
+      const o = this.racers[k];
+      if (o === r || o === culprit || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+      const dLongO = Math.abs(deltaT(culprit.state.t, o.state.t) * lenM);
+      if (dLongO < 12.0 && Math.abs(o.state.lateralOffset - culprit.state.lateralOffset) < 5.5) {
+        nearbyCars += 1;
+      }
+      if (dLongO < 6.0) {
+        const gapAway = (o.state.lateralOffset - culprit.state.lateralOffset) * awaySign;
+        if (gapAway >= 0.4 && gapAway <= 3.4) sandwiched = true;
+      }
+    }
+    const isLap1T1 = Math.min(r.state.lap, culprit.state.lap) === 1 && r.state.t < 0.14 && nearbyCars >= 1;
+    if (sandwiched || isLap1T1) {
+      if (playerInvolved && (culprit.state.collisionPenaltyCooldownSec ?? 0) <= 0) {
+        culprit.state.collisionPenaltyCooldownSec = 3.5;
+        this.emitStewardNotice(
+          isLap1T1 ? 'NO FURTHER ACTION — LAP 1 INCIDENT' : 'NO FURTHER ACTION — RACING INCIDENT',
+          'nfa',
+          4.0
+        );
+      }
+      return;
+    }
+
+    if ((culprit.state.collisionPenaltyCooldownSec ?? 0) > 0) return;
+    const pen = (culprit.state.stewardWarnings ?? 0) === 0 ? 5 : 10;
+    culprit.state.timePenaltySec += pen;
+    culprit.state.stewardWarnings = (culprit.state.stewardWarnings ?? 0) + 1;
+    culprit.state.collisionPenaltyCooldownSec = 6.0;
+    if (playerInvolved) {
+      if (culprit.isPlayer) {
+        this.emitStewardNotice(`${pen}s TIME PENALTY — FORCING A DRIVER OFF THE TRACK`, 'pen', 5.4);
+        this.engineer.reportPenalty?.(pen, 'FORCING A DRIVER OFF THE TRACK', nowMs);
+      } else {
+        this.emitStewardNotice(`${pen}s TIME PENALTY — ${culprit.driverCode} (FORCING A DRIVER OFF THE TRACK)`, 'pen', 4.8);
+        this.engineer.reportStewardDecision?.('NFA', `${driverFullName(culprit.driverCode)} penalized for forcing you off track.`, nowMs);
+      }
+    }
+  }
+
+  /**
+   * FIA Appendix L Chapter IV Art. 2(b):
+   * More than one defensive change of direction on a straight in front of an attacking car triggers
+   * a Black & White flag warning on first offence and a 5s Time Penalty on repeat offences.
+   */
+  private evaluateStraightWeaving(r: GridRacer, dt: number, nowMs: number): void {
+    r.weavePenaltyCooldownSec = Math.max(0, r.weavePenaltyCooldownSec - dt);
+    if (this.sessionMode !== 'RACE' || !this.raceStarted || r.state.retired || isInsidePitLane(r.state.pitState)) {
+      r.straightWeaveDir = 0;
+      r.straightWeaveMoves = 0;
+      r.straightWeaveAnchorLat = r.state.lateralOffset;
+      return;
+    }
+    this.track.sampleAt(r.state.t, this.tmpSample);
+    if (Math.abs(this.tmpSample.curv) > 0.012 || r.state.speedMs < 40) {
+      r.straightWeaveDir = 0;
+      r.straightWeaveMoves = 0;
+      r.straightWeaveAnchorLat = r.state.lateralOffset;
+      return;
+    }
+    const lenM = this.track.lengthMeters;
+    let hasAttacker = false;
+    for (let i = 0; i < this.racers.length; i++) {
+      const o = this.racers[i];
+      if (o === r || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+      const dLong = deltaT(r.state.t, o.state.t) * lenM;
+      if (dLong >= -28.0 && dLong <= -3.5) {
+        hasAttacker = true;
+        break;
+      }
+    }
+    if (!hasAttacker) {
+      r.straightWeaveDir = 0;
+      r.straightWeaveMoves = 0;
+      r.straightWeaveAnchorLat = r.state.lateralOffset;
+      return;
+    }
+    const deltaLat = r.state.lateralOffset - r.straightWeaveAnchorLat;
+    if (Math.abs(deltaLat) >= 1.25) {
+      const dir: -1 | 1 = deltaLat > 0 ? 1 : -1;
+      if (dir !== r.straightWeaveDir) {
+        r.straightWeaveMoves += 1;
+        r.straightWeaveDir = dir;
+      }
+      r.straightWeaveAnchorLat = r.state.lateralOffset;
+    }
+    if (r.straightWeaveMoves >= 2 && r.weavePenaltyCooldownSec <= 0) {
+      r.weavePenaltyCooldownSec = 8.0;
+      r.straightWeaveMoves = 0;
+      if ((r.state.stewardWarnings ?? 0) === 0) {
+        r.state.stewardWarnings = 1;
+        if (r.isPlayer) {
+          this.blackWhiteTimerSec = 5.0;
+          this.flag = 'BLACK_WHITE';
+          this.emitStewardNotice('BLACK & WHITE FLAG — WEAVING ON THE STRAIGHT', 'warn', 4.8);
+          this.engineer.reportStewardDecision?.('WARNING', 'Black and white flag — warning for weaving on the straight.', nowMs);
+        } else {
+          this.emitStewardNotice(`BLACK & WHITE FLAG — ${r.driverCode} (WEAVING ON THE STRAIGHT)`, 'warn', 4.0);
+        }
+      } else {
+        r.state.stewardWarnings = (r.state.stewardWarnings ?? 0) + 1;
+        r.state.timePenaltySec += 5;
+        if (r.isPlayer) {
+          this.emitStewardNotice('5s TIME PENALTY — WEAVING ON THE STRAIGHT', 'pen', 5.2);
+          this.engineer.reportPenalty?.(5, 'WEAVING ON THE STRAIGHT', nowMs);
+        } else {
+          this.emitStewardNotice(`5s TIME PENALTY — ${r.driverCode} (WEAVING ON THE STRAIGHT)`, 'pen', 4.6);
+        }
+      }
+    }
+  }
+
   private checkTrackLimits(r: GridRacer): void {
     if (isInsidePitLane(r.state.pitState) || r.state.retired) {
       r.state.offTrack = false;
@@ -2639,6 +2871,9 @@ export class RaceControl2026 {
     let closestBehindDist = 999;
     let alongsideLeft: GridRacer | null = null;
     let alongsideRight: GridRacer | null = null;
+    let alongsideLeftDist = 999;
+    let alongsideRightDist = 999;
+    let hasPackTraffic = false;
     let leaderProgress = r.state.totalProgress;
     for (let i = 0; i < this.racers.length; i++) {
       const o = this.racers[i];
@@ -2647,6 +2882,9 @@ export class RaceControl2026 {
       const dLongSigned = deltaT(r.state.t, o.state.t) * lenM;
       const dLatSigned = o.state.lateralOffset - r.state.lateralOffset;
       const latDiff = Math.abs(dLatSigned);
+      if (dLongSigned >= -18 && dLongSigned <= 22 && latDiff < 6.0) {
+        hasPackTraffic = true;
+      }
       if (dLongSigned > 1.5 && dLongSigned < 72 && latDiff < 2.65) {
         if (dLongSigned < closestDist) {
           closestDist = dLongSigned;
@@ -2666,9 +2904,16 @@ export class RaceControl2026 {
           closestBehind = o;
         }
       }
-      if (Math.abs(dLongSigned) < 5.6 && latDiff < 4.5) {
-        if (dLatSigned < 0) alongsideLeft = o;
-        else alongsideRight = o;
+      const stdOverlap = dLongSigned > -6.2 && dLongSigned < 6.0 && !(Math.abs(dLongSigned) >= 4.2 && latDiff < 1.2);
+      const earlyCloseOverlap = dLongSigned >= -8.8 && dLongSigned <= -6.2 && o.state.speedMs > r.state.speedMs + 1.4 && latDiff >= 1.65;
+      if ((stdOverlap || earlyCloseOverlap) && latDiff < 5.0) {
+        if (dLatSigned < 0 && latDiff < alongsideLeftDist) {
+          alongsideLeftDist = latDiff;
+          alongsideLeft = o;
+        } else if (dLatSigned >= 0 && latDiff < alongsideRightDist) {
+          alongsideRightDist = latDiff;
+          alongsideRight = o;
+        }
       }
     }
 
@@ -2771,96 +3016,167 @@ export class RaceControl2026 {
       }
     }
 
-    // Reset 1-move-per-straight defense budget ONLY after exiting a real corner onto a new straight
-    if (Math.abs(curvNow) > 0.016) {
+    // Reset 1-move-per-straight defense & lane-change budget ONLY after exiting a real corner (not slight kinks!)
+    if (Math.abs(curvNow) > 0.015 || Math.abs(idNowCurv) > 0.015) {
+      r.cornerTravelSec += dt;
+    } else {
+      r.cornerTravelSec = Math.max(0, r.cornerTravelSec - dt * 2.5);
+    }
+    if (r.cornerTravelSec >= 0.30 || Math.abs(curvNow) > 0.024) {
       r.defendUsedThisStraight = false;
+      r.defendActiveOnStraight = false;
+      r.straightLaneMoves = 0;
+      r.passCommitSide = 0;
+      r.passTargetId = null;
+      r.towTargetId = null;
+      r.towLockedLat = null;
     }
 
+    this.track.sampleAt(wrapT(r.state.t - 18 / lenM), this.tmpSample);
+    const curvBehind18 = this.tmpSample.curv;
+    const approachingBrake = targetSpeed < r.state.speedMs - 1.6;
+    const approachingCorner = Math.abs(idNowCurv) > 0.010 || Math.abs(curvNow) > 0.012 || Math.abs(curvAhead36) > 0.015;
+    const inOrExitingCorner = approachingCorner || Math.abs(curvBehind18) > 0.011 || Math.abs(curvNow) > 0.009 || Math.abs(idNowCurv) > 0.008;
+
     // Start-line edge defense: cover player ONCE (strictly 1 move) if blitzing around the outside
+    const maxDefendEdge = Math.max(1.2, halfW - 2.65);
     if (
       !r.isPlayer &&
       !noOvertakeFlag &&
       this.sessionMode === 'RACE' &&
       !r.defendUsedThisStraight &&
+      r.straightLaneMoves === 0 &&
       distFromStart < 180 &&
       !alongsideLeft &&
       !alongsideRight &&
+      !approachingCorner &&
+      !approachingBrake &&
       Math.abs(curvNow) < 0.010
     ) {
       const pBehindM = deltaT(this.player.state.t, r.state.t) * lenM;
-      if (pBehindM > 3.5 && pBehindM < 22 && Math.abs(this.player.state.lateralOffset) > halfW * 0.45) {
+      if (pBehindM >= 6.5 && pBehindM <= 22 && Math.abs(this.player.state.lateralOffset) > halfW * 0.45) {
         const coverLat = clamp(
-          Math.sign(this.player.state.lateralOffset) * Math.min(halfW - 2.45, Math.abs(this.player.state.lateralOffset)),
-          -(halfW - 2.45),
-          halfW - 2.45
+          Math.sign(this.player.state.lateralOffset) * Math.min(maxDefendEdge, Math.abs(this.player.state.lateralOffset)),
+          -maxDefendEdge,
+          maxDefendEdge
         );
-        if (this.isLaneClear(r, coverLat, -6.5, 9.0, 2.35)) {
+        if (Math.abs(coverLat - r.state.lateralOffset) >= 1.0 && this.isLaneClear(r, coverLat, -6.5, 9.0, 2.45)) {
           r.defendUsedThisStraight = true;
+          r.defendActiveOnStraight = true;
+          r.straightLaneMoves = 1;
           r.defendLane = coverLat;
-          r.defendHoldSec = 2.0;
+          r.defendHoldSec = 2.8;
           r.defendCooldownSec = 6.0;
           steerTargetLat = coverLat;
         }
       }
     }
 
-    const approachingCorner = Math.abs(idNowCurv) > 0.010 || Math.abs(curvNow) > 0.012 || Math.abs(curvAhead36) > 0.015;
     if (approachingCorner) {
+      r.defendActiveOnStraight = false;
       r.defendHoldSec = 0;
       r.passCommitLane = null;
       r.passCommitTimerSec = 0;
+      r.passTargetId = null;
+      r.towTargetId = null;
+      r.towLockedLat = null;
     }
 
     // Strict FIA Appendix L Chapter IV Art. 2(b) 1-Move Defensive Blocking (ZERO weaving / NO moving under braking!)
     r.defendHoldSec = Math.max(0, r.defendHoldSec - dt);
     r.defendCooldownSec = Math.max(0, r.defendCooldownSec - dt);
     if (!r.isPlayer && !noOvertakeFlag && !underBlueFlag && this.sessionMode !== 'QUALIFYING' && r.brain === 'RACE_AND_DEFEND') {
-      if (r.defendHoldSec > 0) {
-        steerTargetLat = r.defendLane;
+      if (r.defendActiveOnStraight) {
+        // Hold the ONE defensive line steadily down the straight until braking/corner entry (or threat completely gone)
+        if (!approachingCorner && (r.defendHoldSec > 0 || closestBehind !== null)) {
+          steerTargetLat = r.defendLane;
+        } else {
+          r.defendActiveOnStraight = false;
+        }
       } else if (
         closestBehind &&
+        closestBehindDist >= 7.5 &&
+        closestBehindDist <= 26.0 &&
         !alongsideLeft &&
         !alongsideRight &&
         !r.defendUsedThisStraight &&
+        r.straightLaneMoves === 0 &&
         r.defendCooldownSec <= 0 &&
-        targetSpeed >= r.state.speedMs - 2.0 &&
+        !approachingBrake &&
         !approachingCorner
       ) {
-        // Sample ahead curvature to cover the inside of the approaching corner or mirror the attacker's lane
+        // Sample ahead curvature to cover the inside of the approaching corner or mirror the attacker's lane once
         this.track.sampleAt(wrapT(r.state.t + 85 / lenM), this.tmpSample);
         const cornerDir = Math.abs(this.tmpSample.curv) > 0.008 ? Math.sign(this.tmpSample.curv) : 0;
-        const insideCover = cornerDir !== 0 ? cornerDir * Math.min(halfW - 2.45, halfW * 0.52) : closestBehind.state.lateralOffset;
+        const insideCover = cornerDir !== 0 ? cornerDir * Math.min(maxDefendEdge, halfW * 0.50) : closestBehind.state.lateralOffset;
         const blockLat = clamp(
           closestBehind.state.lateralOffset * (0.55 + r.defendSkill * 0.35) + insideCover * (0.45 - r.defendSkill * 0.35),
-          -(halfW - 2.45),
-          halfW - 2.45
+          -maxDefendEdge,
+          maxDefendEdge
         );
-        if (this.isLaneClear(r, blockLat, -5.8, 8.0, 2.35)) {
+        if (Math.abs(blockLat - r.state.lateralOffset) >= 1.0 && this.isLaneClear(r, blockLat, -6.5, 8.5, 2.45)) {
           r.defendUsedThisStraight = true;
+          r.defendActiveOnStraight = true;
+          r.straightLaneMoves = 1;
           r.defendLane = blockLat;
-          r.defendHoldSec = 2.0;
+          r.defendHoldSec = 2.8;
           r.defendCooldownSec = 6.0;
           steerTargetLat = blockLat;
         }
       }
     }
 
-    // Slipstream towing on straights (tuck directly behind rival 14-46m ahead to harvest 0.22 tow!)
+    // Deadbanded, locked slipstream towing on straights (ZERO lateral mirroring of rival jinks!)
     if (
       !r.isPlayer &&
       !noOvertakeFlag &&
       this.sessionMode !== 'QUALIFYING' &&
       r.brain === 'RACE_AND_DEFEND' &&
-      r.defendHoldSec <= 0 &&
-      closestAheadAny &&
+      !r.defendActiveOnStraight &&
+      r.passCommitLane === null &&
       !approachingCorner &&
+      !approachingBrake &&
       Math.abs(curvNow) < 0.008 &&
-      (!closestAhead || closestDist > 16)
+      Math.abs(curvAhead36) < 0.010 &&
+      closestAheadAny &&
+      closestAheadAnyDist >= 17 &&
+      closestAheadAnyDist <= 46 &&
+      (!closestAhead || closestDist > 17)
     ) {
-      const towLat = clamp(closestAheadAny.state.lateralOffset, -(halfW - 2.0), halfW - 2.0);
-      if (this.isLaneClear(r, towLat, -6, 12, 2.3)) {
-        steerTargetLat = towLat;
+      let towTarget: GridRacer | null = null;
+      if (r.towTargetId) {
+        const prev = this.racers.find((o) => o.driverId === r.towTargetId && !o.qualiEliminated && !o.state.retired && !isInsidePitLane(o.state.pitState));
+        if (prev) {
+          const dPrev = deltaT(r.state.t, prev.state.t) * lenM;
+          if (dPrev >= 17 && dPrev <= 48) towTarget = prev;
+        }
+        if (!towTarget) {
+          r.towTargetId = null;
+          r.towLockedLat = null;
+        }
       }
+      if (!towTarget && r.straightLaneMoves === 0) {
+        towTarget = closestAheadAny;
+        r.towTargetId = towTarget.driverId;
+        const lockLat = clamp(towTarget.state.lateralOffset, -(halfW - 2.35), halfW - 2.35);
+        r.towLockedLat = lockLat;
+        if (Math.abs(lockLat - r.state.lateralOffset) > 0.85) {
+          r.straightLaneMoves = Math.max(r.straightLaneMoves, 1);
+        }
+      }
+      if (towTarget && r.towLockedLat !== null) {
+        const desiredTow =
+          Math.abs(towTarget.state.lateralOffset - r.towLockedLat) > 1.9
+            ? r.towLockedLat
+            : clamp(towTarget.state.lateralOffset, r.towLockedLat - 0.55, r.towLockedLat + 0.55);
+        const clampedTow = clamp(desiredTow, -(halfW - 2.35), halfW - 2.35);
+        if (this.isLaneClear(r, clampedTow, -6.5, 6.5, 2.35)) {
+          steerTargetLat = clampedTow;
+        }
+      }
+    } else if (approachingCorner || r.defendActiveOnStraight || r.passCommitLane !== null) {
+      r.towTargetId = null;
+      r.towLockedLat = null;
     }
 
     // Strict YELLOW / VSC / SC single-file no-overtaking against ANY moving car ahead (including player!)
@@ -2882,19 +3198,42 @@ export class RaceControl2026 {
       }
     }
 
-    // Hazard / Traffic Avoidance & Aggressive Overtaking Discipline (check passing lane BEFORE braking!)
+    // Hazard / Traffic Avoidance & Single-Side Committed Overtaking (NEVER flips left<->right mid-straight!)
     let emergencyCloseAhead = false;
     r.passCommitTimerSec = Math.max(0, r.passCommitTimerSec - dt);
-    if (r.passCommitTimerSec <= 0) r.passCommitLane = null;
+    if (r.passCommitLane !== null && !approachingCorner) {
+      const passTarget = r.passTargetId ? this.racers.find((o) => o.driverId === r.passTargetId) ?? null : null;
+      const dPass = passTarget ? deltaT(r.state.t, passTarget.state.t) * lenM : -99;
+      if (!passTarget || passTarget.state.retired || isInsidePitLane(passTarget.state.pitState) || dPass < -6.5 || dPass > 38) {
+        r.passCommitLane = null;
+        r.passTargetId = null;
+        r.passCommitTimerSec = 0;
+      } else {
+        if (dPass > -6.5 && dPass < 16) {
+          r.passCommitTimerSec = Math.max(r.passCommitTimerSec, 1.5);
+        }
+        // Gently widen on the SAME committed side if target drifts closer, never flipping sides!
+        if (r.passCommitSide !== 0 && Math.abs(r.passCommitLane - passTarget.state.lateralOffset) < 2.65) {
+          r.passCommitLane = clamp(passTarget.state.lateralOffset + r.passCommitSide * 2.80, safeMinLat, safeMaxLat);
+        }
+        if (r.passCommitTimerSec > 0) {
+          steerTargetLat = r.passCommitLane;
+        }
+      }
+    } else if (r.passCommitTimerSec <= 0) {
+      r.passCommitLane = null;
+      r.passTargetId = null;
+    }
+
     if (closestAhead) {
       const aheadSpeed = closestAhead.state.speedMs;
       const isStalled = closestAhead.state.retired || aheadSpeed < 10;
       const closing = r.state.speedMs - aheadSpeed;
       const ttc = closing > 0.8 ? closestDist / closing : 99;
       const latSepAhead = Math.abs(r.state.lateralOffset - closestAhead.state.lateralOffset);
-      const approachingBrake = targetSpeed < r.state.speedMs - 2.0;
-      const safeFollowDist = approachingBrake ? 6.8 + r.state.speedMs * 0.17 : 5.4 + r.state.speedMs * 0.12;
-      const matchDecel = approachingBrake ? 20.0 : 27.0;
+      const approachingBrakeAhead = targetSpeed < r.state.speedMs - 2.0;
+      const safeFollowDist = approachingBrakeAhead ? 6.8 + r.state.speedMs * 0.17 : 5.4 + r.state.speedMs * 0.12;
+      const matchDecel = approachingBrakeAhead ? 20.0 : 27.0;
       const matchV = Math.sqrt(Math.max(0, aheadSpeed * aheadSpeed + 2 * matchDecel * Math.max(0, closestDist - safeFollowDist)));
 
       if (r.brain === 'START_AVOID') {
@@ -2918,40 +3257,57 @@ export class RaceControl2026 {
           emergencyCloseAhead = true;
         }
       } else if (!noOvertakeFlag) {
-        // Check clear passing lane FIRST (only initiate/hold pull-outs on straights, NEVER into corners!)
-        const allowNewPass = !approachingCorner && Math.abs(curvAhead85) < 0.022;
+        const allowNewPass = !approachingCorner && !approachingBrake && Math.abs(curvAhead85) < 0.022;
         let foundPassLane = false;
         if (closestDist < 50 && (targetSpeed > aheadSpeed + 0.4 || ttc < 1.8) && !closestAhead.state.retired) {
-          if (!approachingCorner && r.passCommitLane !== null && this.isLaneClear(r, r.passCommitLane, -6.0, 22, 2.25)) {
+          if (!approachingCorner && r.passCommitLane !== null && Math.abs(r.passCommitLane - closestAhead.state.lateralOffset) >= 2.35) {
             steerTargetLat = r.passCommitLane;
             foundPassLane = true;
-          } else if (allowNewPass) {
-            const nextCurvSign = Math.abs(curvAhead85) > 0.008 ? Math.sign(curvAhead85) : Math.abs(curvAhead36) > 0.008 ? Math.sign(curvAhead36) : 0;
-            const preferredPassDir =
-              nextCurvSign !== 0 && r.aggression >= 0.72
-                ? nextCurvSign
-                : closestAhead.state.lateralOffset >= 0
-                  ? -1
-                  : 1;
+          } else if (allowNewPass && r.passCommitLane === null) {
             const passMinLat = Math.min(safeMinLat + 0.35, 0);
             const passMaxLat = Math.max(safeMaxLat - 0.35, 0);
-            const primaryCand = clamp(closestAhead.state.lateralOffset + preferredPassDir * 2.75, passMinLat, passMaxLat);
-            const altCand = clamp(closestAhead.state.lateralOffset - preferredPassDir * 2.75, passMinLat, passMaxLat);
-            if (Math.abs(primaryCand - closestAhead.state.lateralOffset) >= 2.25 && this.isLaneClear(r, primaryCand, -6.0, 22, 2.25)) {
-              r.passCommitLane = primaryCand;
-              r.passCommitTimerSec = 1.0;
-              steerTargetLat = primaryCand;
+            const leftSpace = closestAhead.state.lateralOffset - passMinLat;
+            const rightSpace = passMaxLat - closestAhead.state.lateralOffset;
+            const nextCurvSign = Math.abs(curvAhead85) > 0.008 ? Math.sign(curvAhead85) : Math.abs(curvAhead36) > 0.008 ? Math.sign(curvAhead36) : 0;
+
+            let passDir: -1 | 1;
+            if (r.passCommitSide !== 0) {
+              passDir = r.passCommitSide;
+            } else if (leftSpace >= 3.4 && rightSpace >= 3.4 && nextCurvSign !== 0 && r.aggression >= 0.72) {
+              passDir = nextCurvSign > 0 ? 1 : -1;
+            } else {
+              passDir = leftSpace >= rightSpace ? -1 : 1;
+            }
+
+            const cand = clamp(closestAhead.state.lateralOffset + passDir * 2.80, passMinLat, passMaxLat);
+            if (Math.abs(cand - closestAhead.state.lateralOffset) >= 2.45 && this.isLaneClear(r, cand, -6.5, 22, 2.45)) {
+              r.passCommitLane = cand;
+              r.passCommitSide = passDir;
+              r.passTargetId = closestAhead.driverId;
+              r.passCommitTimerSec = 4.2;
+              r.straightLaneMoves = Math.max(r.straightLaneMoves, 1);
+              r.towTargetId = null;
+              r.towLockedLat = null;
+              steerTargetLat = cand;
               foundPassLane = true;
-            } else if (Math.abs(altCand - closestAhead.state.lateralOffset) >= 2.25 && this.isLaneClear(r, altCand, -6.0, 22, 2.25)) {
-              r.passCommitLane = altCand;
-              r.passCommitTimerSec = 1.0;
-              steerTargetLat = altCand;
-              foundPassLane = true;
+            } else if (r.passCommitSide === 0) {
+              const altDir: -1 | 1 = passDir > 0 ? -1 : 1;
+              const altCand = clamp(closestAhead.state.lateralOffset + altDir * 2.80, passMinLat, passMaxLat);
+              if (Math.abs(altCand - closestAhead.state.lateralOffset) >= 2.45 && this.isLaneClear(r, altCand, -6.5, 22, 2.45)) {
+                r.passCommitLane = altCand;
+                r.passCommitSide = altDir;
+                r.passTargetId = closestAhead.driverId;
+                r.passCommitTimerSec = 4.2;
+                r.straightLaneMoves = Math.max(r.straightLaneMoves, 1);
+                r.towTargetId = null;
+                r.towLockedLat = null;
+                steerTargetLat = altCand;
+                foundPassLane = true;
+              }
             }
           }
         }
         if (foundPassLane) {
-          // Only brake if still overlapped laterally AND genuinely close while pulling out
           if (latSepAhead < 2.05 && (closestDist < safeFollowDist + 5.0 || ttc < 1.1)) {
             targetSpeed = Math.min(targetSpeed, matchV);
             if (ttc < 0.85 || closestDist < 9.0) emergencyCloseAhead = true;
@@ -2969,18 +3325,36 @@ export class RaceControl2026 {
       }
     }
 
-    // Side-by-side corner respect: leave 2.48m racing room & trim off-line corner speed so nobody pushes wide!
-    if (alongsideLeft && alongsideRight) {
-      steerTargetLat = 0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset);
-      if (Math.abs(idNowCurv) > 0.010 || Math.abs(curvNow) > 0.012) targetSpeed *= 0.91;
-    } else {
-      if (alongsideLeft) {
-        steerTargetLat = Math.max(steerTargetLat, alongsideLeft.state.lateralOffset + 2.48);
-        if (Math.abs(idNowCurv) > 0.012 || Math.abs(curvNow) > 0.014) targetSpeed *= 0.92;
+    // 2026 FIA Leaving-Space Mandate: >= 1 full car width to the white line & corner-exit anti-understeer!
+    const minClearance = Math.min(2.62, Math.max(2.22, halfW * 0.56));
+    const applyAlongsideSpace = (): void => {
+      if (alongsideLeft && alongsideRight) {
+        steerTargetLat = 0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset);
+      } else {
+        if (alongsideLeft) {
+          let minAllowedLat = alongsideLeft.state.lateralOffset + minClearance;
+          if (alongsideLeft.state.lateralOffset < -(halfW - 3.35)) {
+            minAllowedLat = Math.max(minAllowedLat, Math.min(safeMaxLat, -(halfW - 3.65)));
+          }
+          steerTargetLat = Math.max(steerTargetLat, Math.min(safeMaxLat, minAllowedLat));
+        }
+        if (alongsideRight) {
+          let maxAllowedLat = alongsideRight.state.lateralOffset - minClearance;
+          if (alongsideRight.state.lateralOffset > halfW - 3.35) {
+            maxAllowedLat = Math.min(maxAllowedLat, Math.max(safeMinLat, halfW - 3.65));
+          }
+          steerTargetLat = Math.min(steerTargetLat, Math.max(safeMinLat, maxAllowedLat));
+        }
       }
-      if (alongsideRight) {
-        steerTargetLat = Math.min(steerTargetLat, alongsideRight.state.lateralOffset - 2.48);
-        if (Math.abs(idNowCurv) > 0.012 || Math.abs(curvNow) > 0.014) targetSpeed *= 0.92;
+    };
+    applyAlongsideSpace();
+    if ((alongsideLeft || alongsideRight) && inOrExitingCorner) {
+      if (alongsideLeft && alongsideRight) {
+        targetSpeed *= 0.89;
+      } else {
+        const turnSign = Math.abs(curvNow) > 0.008 ? Math.sign(curvNow) : Math.abs(curvBehind18) > 0.008 ? Math.sign(curvBehind18) : Math.sign(idNowCurv);
+        const rivalOnOutside = (turnSign > 0 && alongsideLeft !== null) || (turnSign < 0 && alongsideRight !== null);
+        targetSpeed *= rivalOnOutside ? 0.87 : 0.91;
       }
     }
     if (!r.isPlayer && (r.teamOrderYieldTimerSec ?? 0) > 0) {
@@ -3193,12 +3567,14 @@ export class RaceControl2026 {
       else steerTargetLat = Math.max(steerTargetLat, -safeInside);
     }
 
-    // Active corner-exit white-line containment reflex (prevents drifting 4 wheels off-track!)
+    // Active corner-exit white-line containment reflex (prevents drifting 4 wheels off-track, never pulls into an alongside rival!)
     const isPitting = r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING';
     if (!isPitting) {
       const edgeDist = halfW - Math.abs(r.state.lateralOffset);
       const latSign = r.state.lateralOffset >= 0 ? 1 : -1;
-      if (edgeDist < 0.95) {
+      const blockedByLeft = latSign > 0 && alongsideLeft !== null && r.state.lateralOffset - alongsideLeft.state.lateralOffset < 3.2;
+      const blockedByRight = latSign < 0 && alongsideRight !== null && alongsideRight.state.lateralOffset - r.state.lateralOffset < 3.2;
+      if (edgeDist < 0.95 && !blockedByLeft && !blockedByRight) {
         const outwardDrift =
           r.state.headingOffset * latSign > 0.010 ||
           r.state.lateralVel * latSign > 0.35 ||
@@ -3209,9 +3585,10 @@ export class RaceControl2026 {
           targetSpeed *= Math.abs(r.state.lateralOffset) > halfW - 0.2 ? 0.86 : 0.93;
         }
       }
+      applyAlongsideSpace();
     }
 
-    // Smooth lateral target slew on dead straights, instant tracking on racing line, corners & pit entry!
+    // Smooth lateral target slew on dead straights (strictly anti-weaving!), crisp tracking on corners & pit entry!
     const offSafeEdge =
       r.state.surface === 'gravel' ||
       r.state.surface === 'grass' ||
@@ -3222,10 +3599,36 @@ export class RaceControl2026 {
       targetSpeed *= 0.94;
     }
     const isStraightLine = Math.abs(curvNow) < 0.008 && Math.abs(curvAhead36) < 0.008;
+    if (
+      isStraightLine &&
+      !approachingCorner &&
+      !inOrExitingCorner &&
+      !isPitting &&
+      !underBlueFlag &&
+      r.brain === 'RACE_AND_DEFEND' &&
+      !r.defendActiveOnStraight &&
+      r.passCommitLane === null &&
+      r.towTargetId === null &&
+      !offSafeEdge &&
+      (r.straightLaneMoves >= 1 || hasPackTraffic)
+    ) {
+      // Hold straight lane cleanly in pack traffic / after a pass or tow rather than weaving toward racing line
+      steerTargetLat = clamp(r.smoothedTargetLat, safeMinLat, safeMaxLat);
+      applyAlongsideSpace();
+      if (alongsideLeft || alongsideRight) {
+        r.straightLaneMoves = Math.max(r.straightLaneMoves, 1);
+      }
+    }
+    const straightDisciplined =
+      this.sessionMode === 'RACE' || hasPackTraffic || r.defendActiveOnStraight || r.passCommitLane !== null;
     const maxLatRate =
-      isPitting || !isStraightLine || r.brain === 'HAZARD_REACT' || alongsideLeft || alongsideRight || r.defendHoldSec <= 0
+      isPitting || !isStraightLine || r.brain === 'HAZARD_REACT' || !straightDisciplined
         ? 24.0
-        : 6.0;
+        : alongsideLeft || alongsideRight
+          ? 6.2
+          : offSafeEdge
+            ? 7.5
+            : 2.8;
     const minSmLat = isPitting ? -(halfW + 5.2) : safeMinLat;
     const maxSmLat = isPitting ? halfW + 5.2 : safeMaxLat;
     if (!isPitting && (r.state.lateralOffset < safeMinLat || r.state.lateralOffset > safeMaxLat)) {
@@ -3261,15 +3664,17 @@ export class RaceControl2026 {
       !isPitting &&
       !underBlueFlag &&
       (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') &&
-      r.defendHoldSec <= 0 &&
+      !r.defendActiveOnStraight &&
       r.passCommitLane === null &&
+      r.towTargetId === null &&
       !alongsideLeft &&
       !alongsideRight &&
       slopeBlend > 0
         ? idNowSlope * slopeBlend
         : 0;
     const latErr = r.smoothedTargetLat - r.state.lateralOffset;
-    const stanleyTerm = Math.atan2(4.1 * latErr, Math.max(10.0, r.state.speedMs));
+    const stanleyGain = alongsideLeft || alongsideRight ? 5.5 : 4.1;
+    const stanleyTerm = Math.atan2(stanleyGain * latErr, Math.max(10.0, r.state.speedMs));
     const targetHeading = clamp(lineSlope + stanleyTerm, -maxTargetHdg, maxTargetHdg);
 
     // Deadzoned counter-steer reflex (never fights normal 1-3 deg cornering slip!)
@@ -3292,7 +3697,7 @@ export class RaceControl2026 {
     if (r.brain === 'HAZARD_REACT' || absSlipAngle > 0.14 || !isStraightLine) {
       inp.steer = rawSteer;
     } else {
-      const maxSteerDelta = 12.0 * dt;
+      const maxSteerDelta = (alongsideLeft || alongsideRight ? 8.5 : 4.5) * dt;
       inp.steer = clamp(rawSteer, r.prevSteer - maxSteerDelta, r.prevSteer + maxSteerDelta);
     }
     r.prevSteer = inp.steer;
@@ -3456,11 +3861,32 @@ export class RaceControl2026 {
           const bIntoA = -preVLatB * dir; // positive when b moves toward a
           const closingLat = Math.max(0, aIntoB + bIntoA);
 
-          const pushLat = penLat * 0.52 * dir;
-          a.state.lateralOffset -= pushLat;
-          b.state.lateralOffset += pushLat;
-          a.state.vLat -= pushLat * 1.8;
-          b.state.vLat += pushLat * 1.8;
+          // Edge-aware lateral wheel-to-wheel separation (never shove a pinned car over the white line!)
+          const halfWCol = this.track.getHalfWidthAt(a.state.t);
+          const roomA = halfWCol - a.state.lateralOffset * -dir;
+          const roomB = halfWCol - b.state.lateralOffset * dir;
+          let wA = 0.52;
+          let wB = 0.52;
+          if (roomA < 1.65 && roomB > 2.35) {
+            wA = 0.18;
+            wB = 0.86;
+          } else if (roomB < 1.65 && roomA > 2.35) {
+            wA = 0.86;
+            wB = 0.18;
+          } else {
+            const posA = Math.max(0, aIntoB);
+            const posB = Math.max(0, bIntoA);
+            const tot = Math.max(0.5, posA + posB);
+            const fracA = clamp(0.32 + 0.40 * (posA / tot), 0.32, 0.72);
+            wA = fracA * 1.04;
+            wB = (1 - fracA) * 1.04;
+          }
+          const pushA = penLat * wA * dir;
+          const pushB = penLat * wB * dir;
+          a.state.lateralOffset -= pushA;
+          b.state.lateralOffset += pushB;
+          a.state.vLat -= pushA * (roomA < 1.65 ? 0.6 : 1.5);
+          b.state.vLat += pushB * (roomB < 1.65 ? 0.6 : 1.5);
           a.state.lateralVel = a.state.vLat;
           b.state.lateralVel = b.state.vLat;
 
@@ -3728,7 +4154,8 @@ export class RaceControl2026 {
 
     // --- LATERAL WHEEL-TO-WHEEL RULING (2026 FIA Points A, B & C) ---
     const { closingLat, dmg, puncture, aIntoB, bIntoA, dir } = ev;
-    if (closingLat < 3.8) {
+    const pushedOffTrack = Math.abs(a.state.lateralOffset) > halfW + 0.50 || Math.abs(b.state.lateralOffset) > halfW + 0.50;
+    if (closingLat < 3.8 && !(pushedOffTrack && closingLat >= 1.8)) {
       if (closingLat > 2.6 && dmg > 0.02 && playerInvolved) {
         issueNfa('NO FURTHER ACTION — RACING INCIDENT', undefined, 3.0);
       }
