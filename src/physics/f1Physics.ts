@@ -1287,8 +1287,21 @@ function handlePitLaneStateMachine(
       car.longitudinalG = 0;
     }
 
-    car.lateralOffset += (fastLaneOff - car.lateralOffset) * Math.min(1, 6.5 * dt);
-    car.headingOffset *= Math.exp(-9.0 * dt);
+    const prevLat = car.lateralOffset;
+    if (doubleStackHold) {
+      // Pull off the main Fast Lane onto the team's working apron so OTHER teams pass freely at full limiter speed!
+      const apronQueueOff = fastLaneOff + (boxLaneOff - fastLaneOff) * 0.85;
+      car.lateralOffset += (apronQueueOff - car.lateralOffset) * Math.min(1, 5.5 * dt);
+      const dLat = car.lateralOffset - prevLat;
+      const ds = Math.max(0.05, car.speedMs * dt);
+      const targetHdg = clamp(Math.atan2(dLat, ds), -0.38, 0.38);
+      car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 10.0 * dt);
+      car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
+      car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
+    } else {
+      car.lateralOffset += (fastLaneOff - car.lateralOffset) * Math.min(1, 6.5 * dt);
+      car.headingOffset *= Math.exp(-9.0 * dt);
+    }
     car.slipAngle = 0;
     car.bumpIntensity = 0;
     car.ersMode = 'BALANCED';

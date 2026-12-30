@@ -1674,6 +1674,7 @@ export class RaceControl2026 {
       if (isInsidePitLane(r.state.pitState)) {
         const pitCfg = this.track.data.pitLane;
         const lenM = this.track.lengthMeters;
+        const fastLaneOff = (pitCfg.side === 'right' ? 1 : -1) * (this.track.getHalfWidthAt(r.state.t) + getPitFastLaneExtra(pitCfg));
         const boxT = r.state.teamPitBoxT >= 0 ? r.state.teamPitBoxT : pitCfg.boxStopT;
         let boxOcc = false;
         let leadGapM: number | undefined;
@@ -1692,13 +1693,23 @@ export class RaceControl2026 {
               boxOcc = true;
             }
           }
+          const oWaitingOnApron =
+            Boolean(o.state.pitDoubleStackWaiting) ||
+            (os === 'FAST_LANE' && Math.abs(o.state.lateralOffset - fastLaneOff) > 2.2);
           if (os === 'ENTERING' || os === 'FAST_LANE' || os === 'BOX_RELEASE' || os === 'PIT_EXIT_DRIVE') {
-            const aheadM = forwardDeltaT(r.state.t, o.state.t) * lenM;
-            if (aheadM > 0.1 && aheadM < 26 && Math.abs(o.state.lateralOffset - r.state.lateralOffset) < 3.4) {
-              if (leadGapM === undefined || aheadM < leadGapM) leadGapM = aheadM;
+            if (!(oWaitingOnApron && o.teamId !== r.teamId)) {
+              const aheadM = forwardDeltaT(r.state.t, o.state.t) * lenM;
+              if (aheadM > 0.1 && aheadM < 26 && Math.abs(o.state.lateralOffset - r.state.lateralOffset) < 2.6) {
+                if (leadGapM === undefined || aheadM < leadGapM) leadGapM = aheadM;
+              }
             }
           }
-          if (checkRel && (os === 'FAST_LANE' || os === 'BOX_RELEASE' || os === 'PIT_EXIT_DRIVE') && o.state.speedMs > 3.0) {
+          if (
+            checkRel &&
+            !o.state.pitDoubleStackWaiting &&
+            (os === 'FAST_LANE' || os === 'BOX_RELEASE' || os === 'PIT_EXIT_DRIVE') &&
+            o.state.speedMs > 3.0
+          ) {
             const dLong = deltaT(r.state.t, o.state.t) * lenM;
             if (dLong >= -15.0 && dLong <= 6.5) {
               relBlocked = true;
@@ -2324,6 +2335,50 @@ export class RaceControl2026 {
 
   public isCarBeingTowed(r: GridRacer): boolean {
     return this.activeRecoveryRacer === r && r.state.retiredTimerSec >= 6.0 && !r.state.retiredCleared;
+  }
+
+  private getEffectivePitPenaltySec(car: CarState): number {
+    return (car.timePenaltySec ?? 0) + (car.stopAndGoPending ? 10 : 0);
+  }
+
+  /**
+   * 2026 Team Double-Stack Priority: less/no-penalty car pits FIRST, higher-penalty car pits SECOND.
+   * Also keeps an unpenalized car out if its teammate is already serving a 5-10s penalty in the box.
+   */
+  public evaluateTeamPitPriority(
+    r: GridRacer,
+    mate: GridRacer
+  ): 'FIRST' | 'SECOND_DOUBLE_STACK' | 'DEFER_FOR_MATE' | 'NORMAL' {
+    const rPen = this.getEffectivePitPenaltySec(r.state);
+    const matePen = this.getEffectivePitPenaltySec(mate.state);
+    const mateInBoxOrLane =
+      mate.state.pitState === 'FAST_LANE' ||
+      mate.state.pitState === 'BOX_TURN_IN' ||
+      mate.state.pitState === 'SERVICING';
+    const matePittingNow =
+      mate.state.pitState === 'REQUESTED' ||
+      mate.state.pitState === 'ENTERING' ||
+      mateInBoxOrLane;
+    const mateWantsPit =
+      matePittingNow ||
+      mate.state.puncture ||
+      mate.state.tyreWear > (mate.state.pitStopsDone === 0 ? 0.65 : 0.82) ||
+      (this.weather === 'WET' && mate.state.compound !== 'WET') ||
+      (this.weather === 'DAMP' && mate.state.compound !== 'INTER' && mate.state.compound !== 'WET');
+
+    if (!mateWantsPit) return 'NORMAL';
+    if (rPen > matePen + 0.1) {
+      if (mateInBoxOrLane || mate.state.pitState === 'ENTERING') return 'SECOND_DOUBLE_STACK';
+      if (mate.state.totalProgress > r.state.totalProgress) return 'SECOND_DOUBLE_STACK';
+      return 'DEFER_FOR_MATE';
+    }
+    if (rPen + 0.1 < matePen) {
+      if (mateInBoxOrLane && (mate.state.pitPenaltyRemainingSec > 1.5 || matePen >= 4.5)) {
+        return 'DEFER_FOR_MATE';
+      }
+      return 'FIRST';
+    }
+    return 'NORMAL';
   }
 
   private crossedT(prevT: number, currT: number, targetT: number): boolean {
@@ -2966,7 +3021,7 @@ export class RaceControl2026 {
       if (r.errorTimerSec < 0.9) steerTargetLat = 0;
     }
 
-    // Pit strategy & undercut response + occasional fake pit dummy (AI only)
+    // Pit strategy & undercut response + penalty-ordered team double-stack + occasional fake pit dummy (AI only)
     const pit = this.track.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     if (!r.isPlayer && r.state.pitState === 'ON_TRACK' && r.state.lap < this.totalLaps && this.sessionMode === 'RACE') {
@@ -2984,9 +3039,39 @@ export class RaceControl2026 {
         (r.state.tyreWear > (r.state.pitStopsDone === 0 ? 0.68 : 0.84) &&
           (r.state.pitStopsDone === 0 || this.totalLaps - r.state.lap >= 2));
       if (wantTyrePit || wantWeatherPit || coverUndercut) {
-        r.state.nextCompound = this.weather === 'WET' ? 'WET' : this.weather === 'DAMP' ? 'INTER' : r.state.compound === 'SOFT' ? 'HARD' : 'MEDIUM';
-        inp.togglePit = true;
-        this.engineer.reportRivalPit(r.driverCode, 'BOXING', (r.state.totalProgress - this.player.state.totalProgress) * lenM / 65, nowMs);
+        let allowPit = true;
+        if (!r.state.puncture) {
+          const mate = this.racers.find((o) => o !== r && o.teamId === r.teamId && !o.state.retired);
+          if (mate) {
+            const prio = this.evaluateTeamPitPriority(r, mate);
+            const rPen = this.getEffectivePitPenaltySec(r.state);
+            const matePen = this.getEffectivePitPenaltySec(mate.state);
+            if (prio === 'DEFER_FOR_MATE') {
+              allowPit = false;
+              if (rPen > matePen + 0.1) {
+                const gapBehindM = (r.state.totalProgress - mate.state.totalProgress) * lenM;
+                if (gapBehindM > 0 && gapBehindM < 65) {
+                  r.teamOrderYieldTimerSec = 2.0;
+                }
+              }
+            } else if (
+              prio === 'FIRST' &&
+              !mate.isPlayer &&
+              mate.state.pitState === 'REQUESTED' &&
+              !mate.state.puncture
+            ) {
+              const mateAheadM = (mate.state.totalProgress - r.state.totalProgress) * lenM;
+              if (mateAheadM > -10 && mateAheadM < 90) {
+                mate.state.pitState = 'ON_TRACK';
+              }
+            }
+          }
+        }
+        if (allowPit) {
+          r.state.nextCompound = this.weather === 'WET' ? 'WET' : this.weather === 'DAMP' ? 'INTER' : r.state.compound === 'SOFT' ? 'HARD' : 'MEDIUM';
+          inp.togglePit = true;
+          this.engineer.reportRivalPit(r.driverCode, 'BOXING', (r.state.totalProgress - this.player.state.totalProgress) * lenM / 65, nowMs);
+        }
       } else if (!r.fakePitAnnounced && isInRangeT(r.state.t, wrapT(pit.entryT - 0.08), pit.entryT) && Math.random() < r.fakePitProb * 0.04 * dt) {
         r.fakePitAnnounced = true;
         this.engineer.reportRivalPit(r.driverCode, 'FAKE_PIT', 2.0, nowMs);
@@ -2994,6 +3079,19 @@ export class RaceControl2026 {
     }
 
     if (r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING') {
+      if (!r.isPlayer && r.state.pitState === 'REQUESTED' && !r.state.puncture) {
+        const mate = this.racers.find((o) => o !== r && o.teamId === r.teamId && !o.state.retired);
+        if (
+          mate &&
+          mate.state.pitState === 'REQUESTED' &&
+          this.getEffectivePitPenaltySec(r.state) > this.getEffectivePitPenaltySec(mate.state) + 0.1
+        ) {
+          const gapBehindM = (r.state.totalProgress - mate.state.totalProgress) * lenM;
+          if (gapBehindM > 0 && gapBehindM < 55) {
+            r.teamOrderYieldTimerSec = 2.5;
+          }
+        }
+      }
       const pitLimitMs = pit.speedLimitKmh / 3.6;
       const distToEntryLineM = forwardDeltaT(r.state.t, pit.entryLineT) * lenM;
       const approachStartT = wrapT(pit.entryT - 145 / lenM);
