@@ -596,7 +596,9 @@ function stepCarPhysicsSingle(
     speedMs *
     speedMs;
   const rollingDrag = speedMs > 0.2 ? 0.14 : 0;
-  const surfaceDrag = avgSurfDrag * 0.028 * speedMs * speedMs;
+  const twoWheelsOnTrack =
+    (surfL === 'asphalt' || surfL === 'kerb') !== (surfR === 'asphalt' || surfR === 'kerb');
+  const surfaceDrag = avgSurfDrag * (twoWheelsOnTrack ? 0.014 : 0.026) * speedMs * speedMs;
   const bogPenalty = avgSink > 0 && speedKmh < 35 ? 1 - avgSink * 0.5 : 1.0;
 
   // Authentic F1 lift-off engine braking / MGU-K regen drag when off throttle
@@ -829,6 +831,9 @@ function stepCarPhysicsSingle(
     cornerScrub =
       pinchFactor * Math.abs(Fyf * sinD) +
       0.20 * (Math.abs(Fyf * Math.sin(alphaF)) + Math.abs(Fyr * Math.sin(alphaR)));
+    if ((car.recentContactGraceSec ?? 0) > 0 || Math.abs(car.slipAngle) > 0.08) {
+      cornerScrub = Math.min(5.5, cornerScrub);
+    }
 
     // Slope gravity component (uphill Eau Rouge / Spielberg T1 / COTA T1 pulls back; downhill accelerates!)
     const slopeAccel = -GRAVITY * Math.sin(SCRATCH_SAMPLE.pitch) * Math.cos(car.headingOffset);
@@ -850,7 +855,9 @@ function stepCarPhysicsSingle(
       slopeAccel -
       cornerScrub;
 
-    const dvLong = aLongBody + car.vLat * car.yawRate;
+    const coriolis = car.vLat * car.yawRate;
+    const effCoriolis = coriolis < -1.8 ? -1.8 : coriolis;
+    const dvLong = aLongBody + effCoriolis;
     car.vLong = clamp(car.vLong + dvLong * stepDt, 0, hardSpeedCap);
     car.longitudinalG = aLongBody / GRAVITY;
   }
@@ -945,7 +952,13 @@ function stepCarPhysicsSingle(
       if (vNorm > 0) {
         car.worldVx -= SCRATCH_SAMPLE.rx * pitDir * vNorm * 1.12;
         car.worldVz -= SCRATCH_SAMPLE.rz * pitDir * vNorm * 1.12;
-        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.88;
+        const wallGlide = Math.exp(-0.85 * stepDt);
+        const impactLoss =
+          vNorm > 2.5 ? clamp(1.0 - (vNorm / Math.max(4, car.speedMs)) * 0.22, 0.78, 1.0) : 1.0;
+        const scrub = wallGlide * impactLoss;
+        car.worldVx *= scrub;
+        car.worldVz *= scrub;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
         car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.35;
         if (vNorm > (assist === 'EASY' ? 9.5 : 5.5)) {
           const wDmg = clamp((vNorm - 5.0) * 0.022, 0, 0.32);
@@ -969,7 +982,10 @@ function stepCarPhysicsSingle(
       if (vInward > 0) {
         car.worldVx += SCRATCH_SAMPLE.rx * pitDir * vInward * 1.08;
         car.worldVz += SCRATCH_SAMPLE.rz * pitDir * vInward * 1.08;
-        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.96;
+        const pitWallGlide = Math.exp(-0.55 * stepDt);
+        car.worldVx *= pitWallGlide;
+        car.worldVz *= pitWallGlide;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
         car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.30;
       }
       if (car.headingOffset * pitDir < -0.05 && (vInward > 0.1 || input.throttle > 0.08)) {
@@ -1022,7 +1038,12 @@ function stepCarPhysicsSingle(
       car.worldVx -= SCRATCH_SAMPLE.rx * wallSide * vNormal * 1.14;
       car.worldVz -= SCRATCH_SAMPLE.rz * wallSide * vNormal * 1.14;
       const impactAngleSin = clamp(impactSpeed / Math.max(2, car.speedMs), 0, 1);
-      const scrub = clamp(1.0 - impactAngleSin * (assist === 'EASY' ? 0.25 : 0.38), 0.62, 0.95);
+      const wallGlide = Math.exp(-(assist === 'EASY' ? 0.55 : 0.95) * stepDt);
+      const impactLoss =
+        impactSpeed > 2.2
+          ? clamp(1.0 - impactAngleSin * (assist === 'EASY' ? 0.16 : 0.24), 0.72, 1.0)
+          : 1.0;
+      const scrub = wallGlide * impactLoss;
       car.worldVx *= scrub;
       car.worldVz *= scrub;
       car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
@@ -1116,10 +1137,13 @@ function stepCarPhysicsSingle(
       if (vNorm > 0) {
         car.worldVx -= SCRATCH_SAMPLE.rx * wallSign * vNorm * 1.1;
         car.worldVz -= SCRATCH_SAMPLE.rz * wallSign * vNorm * 1.1;
+        const tunnelGlide = Math.exp(-0.55 * stepDt);
+        car.worldVx *= tunnelGlide;
+        car.worldVz *= tunnelGlide;
         car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, 0, SAFETY_MAX_SPEED_MS);
       }
       const tunnelTangentHdg = Math.atan(((endLat - startLat) * 6 * u * (1 - u)) / tunnelLenM);
-      car.headingOffset += (tunnelTangentHdg - car.headingOffset) * 0.35;
+      car.headingOffset += (tunnelTangentHdg - car.headingOffset) * Math.min(1, 10.0 * stepDt);
       car.worldYaw = wrapAngle(SCRATCH_SAMPLE.yaw - car.headingOffset);
       car.vLat *= 0.25;
       car.yawRate *= 0.35;
@@ -1128,7 +1152,7 @@ function stepCarPhysicsSingle(
     if (u >= 1.0) {
       car.pitState = 'ON_TRACK';
       car.tunnelYOffset = 0;
-      car.pitExitMergeTimer = 1.0;
+      car.pitExitMergeTimer = 4.5;
     }
   } else {
     car.tunnelYOffset = 0;
@@ -1145,6 +1169,40 @@ function stepCarPhysicsSingle(
     suspAvg * 0.25 * Math.min(1, car.speedMs / 35);
   updateGearAndRpm(car);
   return false;
+}
+
+/**
+ * Real-wheelbase Ackermann kinematic steering helper for pit-lane maneuvering:
+ * Nose and front wheels always track actual travel velocity (zero sideways hover-sliding or crab-walking!).
+ */
+function stepPitAckermann(
+  car: CarState,
+  targetLat: number,
+  lookM: number,
+  dt: number,
+  trackLenM: number,
+  minLat: number,
+  maxLat: number,
+  tightLock = false
+): void {
+  const L = car.teamPerf.wheelbaseM ?? 3.38;
+  const ds = Math.max(0, car.speedMs * dt);
+  const maxHdg = tightLock ? 0.58 : 0.46;
+  const maxSteerAng = tightLock ? 0.56 : 0.48;
+  const hdgGain = tightLock ? 2.1 : 1.65;
+  const desiredHdg = clamp(Math.atan2(targetLat - car.lateralOffset, Math.max(5.0, lookM)), -maxHdg, maxHdg);
+  const frontAngle = clamp((desiredHdg - car.headingOffset) * hdgGain, -maxSteerAng, maxSteerAng);
+  if (ds > 1e-5) {
+    const dHdg = (ds / L) * Math.tan(frontAngle);
+    car.headingOffset = clamp(car.headingOffset + dHdg, -maxHdg, maxHdg);
+    const dLong = ds * Math.cos(car.headingOffset);
+    const dLat = ds * Math.sin(car.headingOffset);
+    car.t = wrapT(car.t + dLong / trackLenM);
+    car.lateralOffset = clamp(car.lateralOffset + dLat, minLat, maxLat);
+  }
+  car.steerApplied = clamp(frontAngle / 0.45, -1, 1);
+  const targetWheelDeg = clamp(car.steerApplied * 90, -90, 90);
+  car.wheelAngleDeg += (targetWheelDeg - car.wheelAngleDeg) * Math.min(1, 16 * dt);
 }
 
 /**
@@ -1173,6 +1231,9 @@ function handlePitLaneStateMachine(
   const fastLaneOff = pitDir * (halfW + getPitFastLaneExtra(pit));
   const boxLaneOff = pitDir * (halfW + getPitBoxLaneExtra(pit));
   const boxTurnDir = getPitBoxTurnDir(pit);
+  const outerPitExtra = getPitOuterExtra(pit);
+  const minPitLat = pitDir > 0 ? halfW + 1.4 : -(halfW + outerPitExtra - 0.8);
+  const maxPitLat = pitDir > 0 ? halfW + outerPitExtra - 0.8 : -(halfW + 1.4);
 
   // 1. Pre-pit entry: 100% manual world-space driving & braking onto Pit Entry Road!
   const entryCaptureEndT = wrapT(pit.entryLineT + 0.008);
@@ -1259,11 +1320,15 @@ function handlePitLaneStateMachine(
     const prevT = car.t;
     const distToBoxM = deltaT(car.t, boxT) * track.lengthMeters;
     const wasWaiting = car.pitDoubleStackWaiting;
-    const doubleStackHold = Boolean(track.pitBoxOccupied && distToBoxM > 0 && distToBoxM < 30);
+    const doubleStackHold = Boolean(track.pitBoxOccupied && distToBoxM > 0 && distToBoxM < 42);
+    const apronQueueOff = fastLaneOff + (boxLaneOff - fastLaneOff) * 0.85;
     let desiredSpeed = pitLimitMs;
     if (doubleStackHold) {
       const stopRemM = distToBoxM - 7.8;
-      const holdV = stopRemM <= 0.35 ? 0 : Math.min(pitLimitMs, Math.sqrt(2 * 11.0 * stopRemM));
+      let holdV = stopRemM <= 0.35 ? 0 : Math.min(pitLimitMs, Math.sqrt(2 * 11.0 * stopRemM));
+      if (Math.abs(car.lateralOffset - apronQueueOff) > 1.4 && distToBoxM > 5.8) {
+        holdV = Math.max(holdV, 3.6);
+      }
       desiredSpeed = Math.min(desiredSpeed, holdV);
       car.pitDoubleStackWaiting = stopRemM < 7.0;
     } else {
@@ -1287,27 +1352,14 @@ function handlePitLaneStateMachine(
       car.longitudinalG = 0;
     }
 
-    const prevLat = car.lateralOffset;
-    if (doubleStackHold) {
-      // Pull off the main Fast Lane onto the team's working apron so OTHER teams pass freely at full limiter speed!
-      const apronQueueOff = fastLaneOff + (boxLaneOff - fastLaneOff) * 0.85;
-      car.lateralOffset += (apronQueueOff - car.lateralOffset) * Math.min(1, 5.5 * dt);
-      const dLat = car.lateralOffset - prevLat;
-      const ds = Math.max(0.05, car.speedMs * dt);
-      const targetHdg = clamp(Math.atan2(dLat, ds), -0.38, 0.38);
-      car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 10.0 * dt);
-      car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
-      car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
-    } else {
-      car.lateralOffset += (fastLaneOff - car.lateralOffset) * Math.min(1, 6.5 * dt);
-      car.headingOffset *= Math.exp(-9.0 * dt);
-    }
+    const targetLat = doubleStackHold ? apronQueueOff : fastLaneOff;
+    const lookM = doubleStackHold ? 3.8 : clamp(car.speedMs * 0.55, 6.0, 14.0);
+    stepPitAckermann(car, targetLat, lookM, dt, track.lengthMeters, minPitLat, maxPitLat, doubleStackHold);
     car.slipAngle = 0;
     car.bumpIntensity = 0;
     car.ersMode = 'BALANCED';
     car.overtakeActive = false;
 
-    car.t = wrapT(car.t + (car.speedMs * dt) / track.lengthMeters);
     if (prevT > 0.85 && car.t < 0.15) car.lap += 1;
     car.totalProgress = car.lap - 1 + car.t;
 
@@ -1383,31 +1435,20 @@ function handlePitLaneStateMachine(
       car.longitudinalG = 0;
     }
 
-    car.t = wrapT(car.t + (car.speedMs * dt) / track.lengthMeters);
+    const progressNow = clamp(1.0 - Math.max(0, remM) / totalSpanM, 0, 1);
+    const latProgress = clamp(progressNow / 0.82, 0, 1);
+    const targetLat = car.pitBoxStartLat + (boxLaneOff - car.pitBoxStartLat) * smoothstep(latProgress);
+    const lookM = progressNow < 0.82 ? clamp(Math.max(5.5, remM * 0.45), 5.5, 11.0) : 7.5;
+    stepPitAckermann(car, targetLat, lookM, dt, track.lengthMeters, minPitLat, maxPitLat);
     if (prevT > 0.85 && car.t < 0.15) car.lap += 1;
     car.totalProgress = car.lap - 1 + car.t;
-
-    const progress = clamp(1.0 - Math.max(0, deltaT(car.t, boxT) * track.lengthMeters) / totalSpanM, 0, 1);
-    const sCurve = smoothstep(progress);
-    const targetLat = car.pitBoxStartLat + (boxLaneOff - car.pitBoxStartLat) * sCurve;
-    car.lateralOffset = targetLat;
-
-    // Exact diagonal steering angle into the pit box (peaks ~22-28 deg mid-dive, straightens on stop marks!)
-    const dSdP = 6 * progress * (1 - progress);
-    const dLatDs = ((boxLaneOff - car.pitBoxStartLat) * dSdP) / totalSpanM;
-    const targetHdg = clamp(Math.atan(dLatDs), -0.48, 0.48);
-    car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
-    car.steerApplied = clamp(targetHdg * 2.2, -1, 1);
-    car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
     car.slipAngle = 0;
     car.bumpIntensity = 0;
 
     const remAfterM = deltaT(car.t, boxT) * track.lengthMeters;
-    if (remAfterM <= 0.45 || remAfterM < -2.0) {
+    if (remAfterM <= 0.45 || remAfterM < -1.5) {
       car.pitDoubleStackWaiting = false;
-      car.t = boxT;
-      car.lateralOffset = boxLaneOff;
-      car.headingOffset = 0;
+      if (remAfterM > 0) car.t = boxT;
       car.speedMs = 0;
       car.vLong = 0;
       car.longitudinalG = 0;
@@ -1481,15 +1522,6 @@ function handlePitLaneStateMachine(
       car.longitudinalG = 0;
     }
 
-    car.t = wrapT(car.t + (car.speedMs * dt) / track.lengthMeters);
-    if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
-    car.totalProgress = car.lap - 1 + car.t;
-
-    const prevLat = car.lateralOffset;
-    const mergeDistM = 22.0;
-    const drivenM = forwardDeltaT(car.pitBoxStartT, car.t) * track.lengthMeters;
-    const progress = clamp(drivenM / mergeDistM, 0, 1);
-    const sCurve = smoothstep(progress);
     let releaseTargetLat = fastLaneOff;
     if (pit.garagesTrackSide) {
       const remExitM = deltaT(car.t, pit.exitLineT) * track.lengthMeters;
@@ -1499,15 +1531,11 @@ function handlePitLaneStateMachine(
         releaseTargetLat = fastLaneOff + (exitLaneOff - fastLaneOff) * taperU;
       }
     }
-    car.lateralOffset = car.pitBoxStartLat + (releaseTargetLat - car.pitBoxStartLat) * sCurve;
-
-    // Velocity-aligned heading so nose & front wheels ALWAYS follow actual travel direction (zero crab-walk!)
-    const dLat = car.lateralOffset - prevLat;
-    const ds = Math.max(0.05, car.speedMs * dt);
-    const targetHdg = clamp(Math.atan2(dLat, ds), -0.46, 0.46);
-    car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
-    car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
-    car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
+    const lookM = clamp(car.speedMs * 0.5 + 5.0, 6.5, 13.0);
+    stepPitAckermann(car, releaseTargetLat, lookM, dt, track.lengthMeters, minPitLat, maxPitLat);
+    if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
+    car.totalProgress = car.lap - 1 + car.t;
+    const drivenM = forwardDeltaT(car.pitBoxStartT, car.t) * track.lengthMeters;
 
     const prevRemT = forwardDeltaT(prevT, pit.exitLineT);
     const currRemT = forwardDeltaT(car.t, pit.exitLineT);
@@ -1522,22 +1550,24 @@ function handlePitLaneStateMachine(
         car.vLong = car.speedMs;
         car.vLat = 0;
         car.yawRate = 0;
-        if (track.isPlayer) {
-          syncWorldFromTrack(car, track);
-          return false;
-        }
+        syncWorldFromTrack(car, track);
+        return false;
       } else {
         // Hand back 100% real world-space physics smoothly right after the dividing wall ends — ZERO snap!
         car.pitState = 'ON_TRACK';
-        car.pitExitMergeTimer = 1.0;
+        car.pitExitMergeTimer = 4.5;
         car.tunnelYOffset = 0;
         car.vLong = car.speedMs;
         car.vLat = 0;
         car.yawRate = 0;
         syncWorldFromTrack(car, track);
+        return false;
       }
-    } else if (track.isPlayer && drivenM >= 18.0 && car.speedMs >= 10.0) {
-      // Hand PLAYER to 100% real world-space driving physics (with Pit Speed Limiter!) once clear of the pit box
+    } else if (
+      (drivenM >= 14.0 && car.speedMs >= 8.0 && Math.abs(car.lateralOffset - releaseTargetLat) < 1.25) ||
+      drivenM >= 20.0
+    ) {
+      // Hand BOTH Player & AI to 100% real world-space driving physics (with Pit Speed Limiter!) once clear of the pit box
       car.pitState = 'PIT_EXIT_DRIVE';
       car.vLong = car.speedMs;
       car.vLat = 0;
@@ -1548,7 +1578,7 @@ function handlePitLaneStateMachine(
     return true;
   }
 
-  // 6b. PIT_EXIT_DRIVE: Player drives down the Fast Lane to the Pit Exit Line with 100% real steering & limiter!
+  // 6b. PIT_EXIT_DRIVE: Player & AI drive down the Fast Lane to the Pit Exit Line with 100% real steering & limiter!
   if (car.pitState === 'PIT_EXIT_DRIVE') {
     const remExitT = forwardDeltaT(car.t, pit.exitLineT);
     const crossedExit = remExitT > 0.5 || remExitT < 1e-6;
@@ -1561,70 +1591,16 @@ function handlePitLaneStateMachine(
         car.tunnelYOffset = 0;
       } else {
         car.pitState = 'ON_TRACK';
-        car.pitExitMergeTimer = 1.0;
+        car.pitExitMergeTimer = 4.5;
         car.tunnelYOffset = 0;
       }
     }
     return false;
   }
 
-  // 7. PIT_EXIT_TUNNEL: Yas Marina underground pit-exit tunnel beneath Turn 1 -> emerges on LEFT between T2 & T3!
+  // 7. PIT_EXIT_TUNNEL: Yas Marina underground pit-exit tunnel — BOTH player & AI use 100% real world-space physics!
   if (car.pitState === 'PIT_EXIT_TUNNEL') {
-    if (track.isPlayer) {
-      return false;
-    }
-    const prevT = car.t;
-    const tunnelLenM = pit.tunnelLengthM ?? 185;
-    const puPower = car.teamPerf.straightLine ?? 1.0;
-    const effThrottle = Math.pow(clamp(input.throttle, 0, 1), 1.28);
-    const driveAccel = effThrottle * Math.min(22.8, (615 * puPower) / Math.max(19.0, car.speedMs));
-    const brakeDecel = clamp(input.brake, 0, 1) * 28.0;
-    const aLong = driveAccel - brakeDecel - 0.000738 * car.speedMs * car.speedMs - 0.14;
-    car.speedMs = clamp(car.speedMs + aLong * dt, 0, 78.0);
-    if (input.throttle > 0.05 && car.speedMs < 8.5) {
-      car.speedMs = 8.5;
-    }
-    car.longitudinalG = aLong / GRAVITY;
-    car.vLong = car.speedMs;
-    car.vLat = 0;
-    car.slipAngle = 0;
-    car.bumpIntensity = 0;
-
-    car.t = wrapT(car.t + (car.speedMs * dt) / track.lengthMeters);
-    if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
-    car.totalProgress = car.lap - 1 + car.t;
-
-    let drivenM = forwardDeltaT(pit.exitLineT, car.t) * track.lengthMeters;
-    if (drivenM > track.lengthMeters * 0.5) drivenM = 0;
-    const u = clamp(drivenM / tunnelLenM, 0, 1);
-    const sCurve = smoothstep(u);
-    const startLat = pitDir * (halfW + PIT_FAST_LANE_EXTRA);
-    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
-    const endLat = rejoinDir * (halfW + PIT_FAST_LANE_EXTRA);
-    const centerLat = startLat + (endLat - startLat) * sCurve;
-
-    // Allow subtle natural player steering inside the concrete tunnel walls (±1.9m)
-    const offsetFromCenter = clamp((car.lateralOffset - centerLat) + input.steer * 2.2 * dt, -1.9, 1.9);
-    car.lateralOffset = centerLat + offsetFromCenter;
-
-    // Steep dip beneath Turn 1 (-4.2m) climbing smoothly back to daylight (0.0m) at exit portal
-    car.tunnelYOffset = -4.2 * Math.pow(Math.sin(Math.PI * u), 1.35);
-
-    const dSdU = 6 * u * (1 - u);
-    const targetHdg = clamp(Math.atan(((endLat - startLat) * dSdU) / tunnelLenM), -0.52, 0.52);
-    car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
-    car.steerApplied = clamp(input.steer * 0.65 + targetHdg * 1.4, -1, 1);
-    car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
-
-    if (u >= 1.0) {
-      car.pitState = 'ON_TRACK';
-      car.tunnelYOffset = 0;
-      car.headingOffset = 0;
-      car.pitExitMergeTimer = 1.0;
-      car.vLong = car.speedMs;
-      car.vLat = 0;
-    }
-    return true;
+    return false;
   }
 
   return false;

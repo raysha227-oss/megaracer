@@ -6,7 +6,8 @@ import { TrackRuntime2026, forwardDeltaT, deltaT, type FrenetSample, type TrackD
 import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
 import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
-import { resetCarToTrack, getPitBoxTurnDir } from '../physics/f1Physics';
+import { resetCarToTrack, getPitBoxTurnDir, clamp } from '../physics/f1Physics';
+import type { CarState } from '../physics/types';
 import type { AiDifficulty, CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
 import type { ProjectedDriverTag } from '../hud/driverTags2D';
 import type { QualifyingGridSlot, SessionLaunchConfig } from '../hub/SessionHub';
@@ -658,7 +659,7 @@ export class F1GameEngine {
       this.aiPose.y = wy + (this.raceCtrl.isCarBeingTowed(r) ? 0.62 : 0);
       this.aiPose.z = wz;
       this.aiPose.yaw = r.state.worldInitialized ? r.state.worldYaw : this.tmpSample.yaw - r.state.headingOffset;
-      this.aiPose.pitch = this.tmpSample.pitch;
+      this.aiPose.pitch = this.tmpSample.pitch + this.computePitPitchOffset(r.state);
       this.aiPose.roll = this.tmpSample.bankRad;
       this.aiPose.wheelSpin = r.wheelSpin;
       this.aiPose.steerAngle = -r.state.steerApplied * 0.38;
@@ -917,6 +918,22 @@ export class F1GameEngine {
     this.syncPerfGlobal();
   };
 
+  private computePitPitchOffset(state: CarState): number {
+    let tunnelPitch = 0;
+    if (state.pitState === 'PIT_EXIT_TUNNEL') {
+      const pit = this.track.data.pitLane;
+      const tunnelLenM = pit.tunnelLengthM ?? 185;
+      let drivenM = forwardDeltaT(pit.exitLineT, state.t) * this.track.lengthMeters;
+      if (drivenM > this.track.lengthMeters * 0.5) drivenM = 0;
+      const u = clamp(drivenM / tunnelLenM, 0, 1);
+      const sSin = Math.max(0.02, Math.sin(Math.PI * u));
+      const dyDs = (-4.2 * 1.35 * Math.pow(sSin, 0.35) * Math.cos(Math.PI * u) * Math.PI) / tunnelLenM;
+      tunnelPitch = clamp(Math.atan(dyDs), -0.18, 0.18);
+    }
+    const weightPitch = clamp(state.longitudinalG * 0.008, -0.026, 0.018);
+    return tunnelPitch + weightPitch;
+  }
+
   private placeCarRigFromState(): void {
     const p = this.raceCtrl.player.state;
     this.track.sampleAt(p.t, this.tmpSample);
@@ -925,7 +942,7 @@ export class F1GameEngine {
     const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * p.lateralOffset + (p.tunnelYOffset ?? 0);
     const yaw = p.worldInitialized ? p.worldYaw : this.tmpSample.yaw - p.headingOffset;
     this.playerRig.root.position.set(wx, wy, wz);
-    this.playerRig.root.rotation.set(this.tmpSample.pitch, yaw, this.tmpSample.bankRad, 'YXZ');
+    this.playerRig.root.rotation.set(this.tmpSample.pitch + this.computePitPitchOffset(p), yaw, this.tmpSample.bankRad, 'YXZ');
   }
 
   private stepParticles(dt: number): void {

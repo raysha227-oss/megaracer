@@ -3469,18 +3469,23 @@ export class RaceControl2026 {
       const pitLimitMs = pit.speedLimitKmh / 3.6;
       const distToEntryLineM = forwardDeltaT(r.state.t, pit.entryLineT) * lenM;
       const approachStartT = wrapT(pit.entryT - 145 / lenM);
-      const diveStartT = wrapT(pit.entryT - 18 / lenM);
+      const diveStartT = wrapT(pit.entryT - 30 / lenM);
       if (isInRangeT(r.state.t, diveStartT, pit.entryLineT)) {
+        const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
+        const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
+        const su = u * u * (3 - 2 * u);
         if (pit.garagesTrackSide) {
-          const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
-          const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
-          steerTargetLat = pitDir * (halfW + 4.5 + (15.0 - 4.5) * u);
+          const entryStartLat = pitDir * (halfW - 1.1);
+          const entryEndLat = pitDir * (halfW + 15.0);
+          steerTargetLat = entryStartLat + (entryEndLat - entryStartLat) * su;
         } else if (pit.entryStyle === 'chicane') {
-          const entrySpanT = Math.max(1e-4, forwardDeltaT(diveStartT, pit.entryLineT));
-          const u = clamp(forwardDeltaT(diveStartT, r.state.t) / entrySpanT, 0, 1);
-          steerTargetLat = pitDir * (halfW + 3.8 + 1.45 * Math.sin(u * Math.PI * 2));
+          const entryStartLat = pitDir * (halfW - 1.1);
+          const entryEndLat = pitDir * (halfW + 3.8);
+          steerTargetLat = entryStartLat + (entryEndLat - entryStartLat) * su + pitDir * 1.45 * Math.sin(u * Math.PI * 2);
         } else {
-          steerTargetLat = pitDir * (halfW + 3.8);
+          const entryStartLat = pitDir * (halfW - 1.1);
+          const entryEndLat = pitDir * (halfW + 3.8);
+          steerTargetLat = entryStartLat + (entryEndLat - entryStartLat) * su;
         }
         targetSpeed = Math.min(targetSpeed, pitLimitMs * 0.98);
       } else if (isInRangeT(r.state.t, approachStartT, diveStartT)) {
@@ -3489,6 +3494,40 @@ export class RaceControl2026 {
         }
         const lateBrakeV = Math.sqrt(pitLimitMs * pitLimitMs + 2 * 32.0 * Math.max(0, distToEntryLineM - 5.0));
         targetSpeed = Math.min(targetSpeed, lateBrakeV);
+      }
+    }
+
+    // Natural FIA Pit-Exit Acceleration & Blend-Line Merge (full throttle down exit road -> smooth blend onto track!)
+    let inPitExitMerge = false;
+    if (r.state.pitState === 'ON_TRACK' && r.state.pitExitMergeTimer > 0) {
+      r.state.pitExitMergeTimer = Math.max(0, r.state.pitExitMergeTimer - dt);
+      const exitMergeM = pit.exitMergeM ?? 165;
+      const mergeStartT =
+        pit.exitStyle === 'yas_marina_tunnel'
+          ? wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / lenM)
+          : pit.exitLineT;
+      const exitDistM = forwardDeltaT(mergeStartT, r.state.t) * lenM;
+      if (exitDistM >= 0 && exitDistM < exitMergeM) {
+        const mergeU = exitDistM / exitMergeM;
+        const rejoinDir =
+          pit.exitStyle === 'yas_marina_tunnel'
+            ? (pit.exitRejoinSide ?? 'left') === 'right'
+              ? 1
+              : -1
+            : pitDir;
+        if (mergeU < 0.55) {
+          inPitExitMerge = true;
+          steerTargetLat = rejoinDir * (halfW + 2.8 * (1 - mergeU * 0.45));
+        } else {
+          inPitExitMerge = mergeU < 0.78;
+          const bu = clamp((mergeU - 0.55) / 0.45, 0, 1);
+          const sbu = bu * bu * (3 - 2 * bu);
+          const exitLaneLat = rejoinDir * (halfW + 2.1);
+          steerTargetLat = exitLaneLat + (steerTargetLat - exitLaneLat) * sbu;
+        }
+        applyAlongsideSpace();
+      } else {
+        r.state.pitExitMergeTimer = 0;
       }
     }
 
@@ -3532,9 +3571,12 @@ export class RaceControl2026 {
         -1,
         1
       );
+      const leadGap = this.physicsCtx.pitFastLaneLeadGapM;
       const pitCornerCap = maxAheadCurv > 0.025 ? Math.sqrt(11.5 / maxAheadCurv) : 99;
-      inp.throttle = r.state.speedMs > pitCornerCap ? 0 : 1.0;
-      inp.brake = r.state.speedMs > pitCornerCap + 2.0 ? 0.65 : 0;
+      const leadCap = leadGap !== undefined && leadGap < 18 ? (leadGap < 7.5 ? 0 : Math.sqrt(2 * 10.0 * Math.max(0, leadGap - 7.5))) : 99;
+      const effCap = Math.min(pitCornerCap, leadCap);
+      inp.throttle = r.state.speedMs > effCap ? 0 : 1.0;
+      inp.brake = r.state.speedMs > effCap + 1.5 ? 0.65 : 0;
       return;
     }
     if (r.state.pitState === 'PIT_EXIT_TUNNEL') {
@@ -3569,7 +3611,8 @@ export class RaceControl2026 {
 
     // Active corner-exit white-line containment reflex (prevents drifting 4 wheels off-track, never pulls into an alongside rival!)
     const isPitting = r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING';
-    if (!isPitting) {
+    const isPitCorridor = isPitting || inPitExitMerge;
+    if (!isPitCorridor) {
       const edgeDist = halfW - Math.abs(r.state.lateralOffset);
       const latSign = r.state.lateralOffset >= 0 ? 1 : -1;
       const blockedByLeft = latSign > 0 && alongsideLeft !== null && r.state.lateralOffset - alongsideLeft.state.lateralOffset < 3.2;
@@ -3595,7 +3638,7 @@ export class RaceControl2026 {
       r.state.surface === 'sand' ||
       r.state.lateralOffset < safeMinLat - 0.3 ||
       r.state.lateralOffset > safeMaxLat + 0.3;
-    if (!isPitting && offSafeEdge) {
+    if (!isPitCorridor && offSafeEdge) {
       targetSpeed *= 0.94;
     }
     const isStraightLine = Math.abs(curvNow) < 0.008 && Math.abs(curvAhead36) < 0.008;
@@ -3603,7 +3646,7 @@ export class RaceControl2026 {
       isStraightLine &&
       !approachingCorner &&
       !inOrExitingCorner &&
-      !isPitting &&
+      !isPitCorridor &&
       !underBlueFlag &&
       r.brain === 'RACE_AND_DEFEND' &&
       !r.defendActiveOnStraight &&
@@ -3622,16 +3665,16 @@ export class RaceControl2026 {
     const straightDisciplined =
       this.sessionMode === 'RACE' || hasPackTraffic || r.defendActiveOnStraight || r.passCommitLane !== null;
     const maxLatRate =
-      isPitting || !isStraightLine || r.brain === 'HAZARD_REACT' || !straightDisciplined
+      isPitCorridor || !isStraightLine || r.brain === 'HAZARD_REACT' || !straightDisciplined
         ? 24.0
         : alongsideLeft || alongsideRight
           ? 6.2
           : offSafeEdge
             ? 7.5
             : 2.8;
-    const minSmLat = isPitting ? -(halfW + 5.2) : safeMinLat;
-    const maxSmLat = isPitting ? halfW + 5.2 : safeMaxLat;
-    if (!isPitting && (r.state.lateralOffset < safeMinLat || r.state.lateralOffset > safeMaxLat)) {
+    const minSmLat = isPitCorridor ? -(halfW + 5.2) : safeMinLat;
+    const maxSmLat = isPitCorridor ? halfW + 5.2 : safeMaxLat;
+    if (!isPitCorridor && (r.state.lateralOffset < safeMinLat || r.state.lateralOffset > safeMaxLat)) {
       steerTargetLat = clamp(steerTargetLat, minSmLat, maxSmLat);
     }
     const latStep = clamp(steerTargetLat - r.smoothedTargetLat, -maxLatRate * dt, maxLatRate * dt);
@@ -3793,24 +3836,22 @@ export class RaceControl2026 {
         // Separate cleanly along the shallower overlap axis
         const penLat = 2.02 - absLat;
         const penLong = 4.9 - absLong;
-        const relSpeedLong = preSpeedA - preSpeedB;
 
-        if (penLong < penLat * 1.8) {
+        if (absLat < 1.38 && penLong < penLat * 1.8) {
           // Longitudinal rear-end impact -> trailing car breaks FW, leading car damages RW + diffuser!
           const dir = dLong >= 0 ? 1 : -1; // +1 means b is ahead of a
           const pushT = (penLong * 0.52) / lenM;
           a.state.t = wrapT(a.state.t - dir * pushT);
           b.state.t = wrapT(b.state.t + dir * pushT);
-          const closingAbs = Math.abs(relSpeedLong);
           const chaser = dir >= 0 ? a : b;
           const leader = dir >= 0 ? b : a;
           const closing = Math.max(0, dir >= 0 ? preSpeedA - preSpeedB : preSpeedB - preSpeedA);
-          if (closingAbs > 0.5) {
-            const avg = (a.state.speedMs + b.state.speedMs) * 0.5;
-            a.state.speedMs = a.state.speedMs * 0.65 + avg * 0.35;
-            b.state.speedMs = b.state.speedMs * 0.65 + avg * 0.35;
-            a.state.vLong = a.state.inReverse ? -a.state.speedMs : a.state.speedMs;
-            b.state.vLong = b.state.inReverse ? -b.state.speedMs : b.state.speedMs;
+          if (closing > 1.2) {
+            const avg = (chaser.state.speedMs + leader.state.speedMs) * 0.5;
+            chaser.state.speedMs = chaser.state.speedMs * 0.65 + avg * 0.35;
+            leader.state.speedMs = leader.state.speedMs * 0.85 + avg * 0.15;
+            chaser.state.vLong = chaser.state.inReverse ? -chaser.state.speedMs : chaser.state.speedMs;
+            leader.state.vLong = leader.state.inReverse ? -leader.state.speedMs : leader.state.speedMs;
           }
           let dmg = 0;
           if (closing > 5.5) {
@@ -3885,8 +3926,10 @@ export class RaceControl2026 {
           const pushB = penLat * wB * dir;
           a.state.lateralOffset -= pushA;
           b.state.lateralOffset += pushB;
-          a.state.vLat -= pushA * (roomA < 1.65 ? 0.6 : 1.5);
-          b.state.vLat += pushB * (roomB < 1.65 ? 0.6 : 1.5);
+          const impA = clamp(pushA * (roomA < 1.65 ? 0.55 : 1.1), -1.6, 1.6);
+          const impB = clamp(pushB * (roomB < 1.65 ? 0.55 : 1.1), -1.6, 1.6);
+          a.state.vLat = clamp(a.state.vLat - impA, -4.5, 4.5);
+          b.state.vLat = clamp(b.state.vLat + impB, -4.5, 4.5);
           a.state.lateralVel = a.state.vLat;
           b.state.lateralVel = b.state.vLat;
 
