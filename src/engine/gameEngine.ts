@@ -347,7 +347,8 @@ export class F1GameEngine {
         onToggleMute: () => {
           this.toggleMute();
         },
-        onStratChange: () => {
+        onStratChange: (mode: number) => {
+          this.engineer.reportStratChanged(mode, performance.now());
           this.publishCalmSnapshot(performance.now());
         },
         onResetCar: () => resetCarToTrack(this.raceCtrl.player.state),

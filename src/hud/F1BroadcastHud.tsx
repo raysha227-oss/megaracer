@@ -161,7 +161,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
       // Live 60Hz F1 25 PIT LANE Broadcast Pod (zero React re-renders!)
       const ps = f.pitState;
-      const showPitPod = ps === 'FAST_LANE' || ps === 'BOX_TURN_IN' || ps === 'SERVICING' || ps === 'BOX_RELEASE';
+      const showPitPod =
+        ps === 'FAST_LANE' ||
+        ps === 'BOX_TURN_IN' ||
+        ps === 'SERVICING' ||
+        ps === 'BOX_RELEASE' ||
+        ps === 'PIT_EXIT_DRIVE';
       if (pitPodRef.current) {
         pitPodRef.current.dataset.active = showPitPod ? 'true' : 'false';
         if (showPitPod) {
@@ -226,6 +231,12 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'PIT EXIT LAUNCH';
             if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.round(displaySpeed)}`;
             if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'ACCELERATE FULL PAST EXIT LINE';
+            if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01(f.speedKmh / Math.max(40, limit))})`;
+          } else if (ps === 'PIT_EXIT_DRIVE') {
+            pitPodRef.current.dataset.tone = 'cyan';
+            if (pitPodPhaseRef.current) pitPodPhaseRef.current.textContent = 'PIT LIMITER — DRIVE TO EXIT';
+            if (pitPodTimerRef.current) pitPodTimerRef.current.textContent = `${Math.round(displaySpeed)}`;
+            if (pitPodPromptRef.current) pitPodPromptRef.current.textContent = 'STEER DOWN FAST LANE TO EXIT LINE';
             if (pitPodBarRef.current) pitPodBarRef.current.style.transform = `scaleX(${clamp01(f.speedKmh / Math.max(40, limit))})`;
           }
         }

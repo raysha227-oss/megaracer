@@ -9872,33 +9872,33 @@
       ],
       "drsZones": [
         {
-          "detectionT": 0.865,
-          "startT": 0.888,
-          "lowGripStartT": 0.897,
+          "detectionT": 0.87,
+          "startT": 0.892,
+          "lowGripStartT": 0.901,
           "endT": 0.014
         },
         {
-          "detectionT": 0.865,
+          "detectionT": 0.87,
           "startT": 0.128,
-          "lowGripStartT": 0.137,
-          "endT": 0.214
+          "lowGripStartT": 0.135,
+          "endT": 0.21
         },
         {
-          "detectionT": 0.865,
-          "startT": 0.422,
-          "lowGripStartT": 0.431,
-          "endT": 0.498
+          "detectionT": 0.87,
+          "startT": 0.432,
+          "lowGripStartT": 0.44,
+          "endT": 0.496
         },
         {
-          "detectionT": 0.865,
-          "startT": 0.588,
-          "lowGripStartT": 0.597,
-          "endT": 0.8
+          "detectionT": 0.87,
+          "startT": 0.595,
+          "lowGripStartT": 0.608,
+          "endT": 0.796
         }
       ],
       "geojsonId": "cn-2004",
-      "overtakeDetectionT": 0.865,
-      "overtakeActivationT": 0.876
+      "overtakeDetectionT": 0.87,
+      "overtakeActivationT": 0.892
     },
     {
       "round": 3,
@@ -14984,21 +14984,21 @@
       ],
       "drsZones": [
         {
-          "detectionT": 0.91,
-          "startT": 0.952,
+          "detectionT": 0.922,
+          "startT": 0.944,
           "lowGripStartT": 0.961,
-          "endT": 0.07
+          "endT": 0.068
         },
         {
-          "detectionT": 0.91,
-          "startT": 0.722,
-          "lowGripStartT": null,
-          "endT": 0.808
+          "detectionT": 0.922,
+          "startT": 0.719,
+          "lowGripStartT": 0.731,
+          "endT": 0.802
         }
       ],
       "geojsonId": "jp-1962",
-      "overtakeDetectionT": 0.91,
-      "overtakeActivationT": 0.92
+      "overtakeDetectionT": 0.922,
+      "overtakeActivationT": 0.935
     },
     {
       "round": 4,
@@ -24628,7 +24628,7 @@
       ],
       "geojsonId": "ca-1978",
       "overtakeDetectionT": 0.935,
-      "overtakeActivationT": 0.952
+      "overtakeActivationT": 0.959
     },
     {
       "round": 6,
@@ -42936,33 +42936,33 @@
       ],
       "drsZones": [
         {
-          "detectionT": 0.925,
-          "startT": 0.966,
-          "lowGripStartT": 0.974,
-          "endT": 0.03
+          "detectionT": 0.936,
+          "startT": 0.963,
+          "lowGripStartT": 0.972,
+          "endT": 0.028
         },
         {
-          "detectionT": 0.925,
-          "startT": 0.236,
-          "lowGripStartT": 0.244,
+          "detectionT": 0.936,
+          "startT": 0.237,
+          "lowGripStartT": 0.248,
           "endT": 0.354
         },
         {
-          "detectionT": 0.925,
-          "startT": 0.508,
-          "lowGripStartT": 0.516,
-          "endT": 0.582
+          "detectionT": 0.936,
+          "startT": 0.494,
+          "lowGripStartT": null,
+          "endT": 0.576
         },
         {
-          "detectionT": 0.925,
-          "startT": 0.738,
-          "lowGripStartT": 0.746,
-          "endT": 0.838
+          "detectionT": 0.936,
+          "startT": 0.742,
+          "lowGripStartT": 0.752,
+          "endT": 0.834
         }
       ],
       "geojsonId": "gb-1948",
-      "overtakeDetectionT": 0.925,
-      "overtakeActivationT": 0.935
+      "overtakeDetectionT": 0.936,
+      "overtakeActivationT": 0.952
     },
     {
       "round": 10,
@@ -48111,38 +48111,38 @@
       "drsZones": [
         {
           "detectionT": 0.946,
-          "startT": 0.958,
-          "lowGripStartT": 0.965,
-          "endT": 0.029
+          "startT": 0.973,
+          "lowGripStartT": 0.98,
+          "endT": 0.026
         },
         {
           "detectionT": 0.946,
-          "startT": 0.042,
-          "lowGripStartT": 0.049,
-          "endT": 0.066
+          "startT": 0.052,
+          "lowGripStartT": 0.06,
+          "endT": 0.105
         },
         {
           "detectionT": 0.946,
-          "startT": 0.166,
-          "lowGripStartT": 0.173,
-          "endT": 0.316
+          "startT": 0.17,
+          "lowGripStartT": 0.212,
+          "endT": 0.314
         },
         {
           "detectionT": 0.946,
-          "startT": 0.774,
-          "lowGripStartT": null,
-          "endT": 0.855
+          "startT": 0.746,
+          "lowGripStartT": 0.753,
+          "endT": 0.82
         },
         {
           "detectionT": 0.946,
-          "startT": 0.874,
-          "lowGripStartT": 0.881,
-          "endT": 0.938
+          "startT": 0.873,
+          "lowGripStartT": 0.878,
+          "endT": 0.934
         }
       ],
       "geojsonId": "be-1925",
       "overtakeDetectionT": 0.946,
-      "overtakeActivationT": 0.955
+      "overtakeActivationT": 0.965
     },
     {
       "round": 11,
@@ -52984,32 +52984,32 @@
       "drsZones": [
         {
           "detectionT": 0.865,
-          "startT": 0.902,
-          "lowGripStartT": 0.913,
-          "endT": 0.072
+          "startT": 0.895,
+          "lowGripStartT": 0.909,
+          "endT": 0.068
         },
         {
           "detectionT": 0.865,
-          "startT": 0.14,
-          "lowGripStartT": 0.151,
-          "endT": 0.182
+          "startT": 0.112,
+          "lowGripStartT": 0.128,
+          "endT": 0.178
         },
         {
           "detectionT": 0.865,
-          "startT": 0.254,
-          "lowGripStartT": 0.265,
-          "endT": 0.328
+          "startT": 0.262,
+          "lowGripStartT": 0.269,
+          "endT": 0.326
         },
         {
           "detectionT": 0.865,
-          "startT": 0.662,
-          "lowGripStartT": 0.673,
-          "endT": 0.738
+          "startT": 0.669,
+          "lowGripStartT": 0.676,
+          "endT": 0.734
         }
       ],
       "geojsonId": "hu-1986",
       "overtakeDetectionT": 0.865,
-      "overtakeActivationT": 0.879
+      "overtakeActivationT": 0.882
     },
     {
       "round": 12,
@@ -62035,33 +62035,33 @@
       ],
       "drsZones": [
         {
-          "detectionT": 0.838,
-          "startT": 0.906,
-          "lowGripStartT": 0.915,
-          "endT": 0.102
+          "detectionT": 0.83,
+          "startT": 0.9,
+          "lowGripStartT": 0.912,
+          "endT": 0.1
         },
         {
-          "detectionT": 0.838,
-          "startT": 0.248,
-          "lowGripStartT": 0.257,
-          "endT": 0.313
+          "detectionT": 0.83,
+          "startT": 0.242,
+          "lowGripStartT": 0.249,
+          "endT": 0.31
         },
         {
-          "detectionT": 0.838,
-          "startT": 0.452,
-          "lowGripStartT": 0.461,
-          "endT": 0.622
+          "detectionT": 0.83,
+          "startT": 0.468,
+          "lowGripStartT": 0.479,
+          "endT": 0.62
         },
         {
-          "detectionT": 0.838,
-          "startT": 0.672,
-          "lowGripStartT": 0.681,
-          "endT": 0.828
+          "detectionT": 0.83,
+          "startT": 0.682,
+          "lowGripStartT": 0.691,
+          "endT": 0.824
         }
       ],
       "geojsonId": "it-1922",
-      "overtakeDetectionT": 0.838,
-      "overtakeActivationT": 0.848
+      "overtakeDetectionT": 0.83,
+      "overtakeActivationT": 0.862
     },
     {
       "round": 14,
@@ -113669,33 +113669,33 @@
       ],
       "drsZones": [
         {
-          "detectionT": 0.936,
-          "startT": 0.95,
-          "lowGripStartT": 0.959,
-          "endT": 0.044
+          "detectionT": 0.94,
+          "startT": 0.959,
+          "lowGripStartT": 0.963,
+          "endT": 0.038
         },
         {
-          "detectionT": 0.936,
-          "startT": 0.184,
-          "lowGripStartT": 0.193,
-          "endT": 0.237
+          "detectionT": 0.94,
+          "startT": 0.165,
+          "lowGripStartT": null,
+          "endT": 0.236
         },
         {
-          "detectionT": 0.936,
-          "startT": 0.286,
-          "lowGripStartT": 0.295,
-          "endT": 0.47
+          "detectionT": 0.94,
+          "startT": 0.273,
+          "lowGripStartT": 0.283,
+          "endT": 0.466
         },
         {
-          "detectionT": 0.936,
-          "startT": 0.543,
-          "lowGripStartT": 0.552,
+          "detectionT": 0.94,
+          "startT": 0.553,
+          "lowGripStartT": 0.568,
           "endT": 0.655
         }
       ],
       "geojsonId": "ae-2009",
-      "overtakeDetectionT": 0.936,
-      "overtakeActivationT": 0.947
+      "overtakeDetectionT": 0.94,
+      "overtakeActivationT": 0.96
     }
   ]
 }

@@ -9,6 +9,7 @@ export type PitState =
   | 'BOX_TURN_IN'
   | 'SERVICING'
   | 'BOX_RELEASE'
+  | 'PIT_EXIT_DRIVE'
   | 'PIT_EXIT_TUNNEL';
 export type PitTurnInQuality = 'NONE' | 'OPTIMAL' | 'EARLY' | 'LATE' | 'MISSED';
 export type ErsSetting = 'HARVEST' | 'BALANCED' | 'DEPLOY';

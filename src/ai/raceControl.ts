@@ -3,7 +3,7 @@ import type { CarState, DriverInput, PitState, TeamPerfTraits } from '../physics
 import { createInitialCarState } from '../physics/types';
 import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, getPitFastLaneExtra, getPitBoxTurnDir, type TrackPhysicsContext } from '../physics/f1Physics';
 import { deltaT, forwardDeltaT, getTeamGarageFrac, isInRangeT, wrapT, type FrenetSample, type TrackData2026, type TrackRuntime2026 } from '../track/trackRuntime2026';
-import type { RaceEngineer } from '../radio/raceEngineer';
+import { driverFullName, type RaceEngineer } from '../radio/raceEngineer';
 import type { QualifyingGridSlot } from '../hub/SessionHub';
 
 const REAL_F1_POLE_SEC: Record<string, number> = {
@@ -20,6 +20,7 @@ function isInsidePitLane(pitState: PitState): boolean {
     pitState === 'BOX_TURN_IN' ||
     pitState === 'SERVICING' ||
     pitState === 'BOX_RELEASE' ||
+    pitState === 'PIT_EXIT_DRIVE' ||
     pitState === 'PIT_EXIT_TUNNEL'
   );
 }
@@ -1691,13 +1692,13 @@ export class RaceControl2026 {
               boxOcc = true;
             }
           }
-          if (os === 'ENTERING' || os === 'FAST_LANE' || os === 'BOX_RELEASE') {
+          if (os === 'ENTERING' || os === 'FAST_LANE' || os === 'BOX_RELEASE' || os === 'PIT_EXIT_DRIVE') {
             const aheadM = forwardDeltaT(r.state.t, o.state.t) * lenM;
             if (aheadM > 0.1 && aheadM < 26 && Math.abs(o.state.lateralOffset - r.state.lateralOffset) < 3.4) {
               if (leadGapM === undefined || aheadM < leadGapM) leadGapM = aheadM;
             }
           }
-          if (checkRel && (os === 'FAST_LANE' || os === 'BOX_RELEASE') && o.state.speedMs > 3.0) {
+          if (checkRel && (os === 'FAST_LANE' || os === 'BOX_RELEASE' || os === 'PIT_EXIT_DRIVE') && o.state.speedMs > 3.0) {
             const dLong = deltaT(r.state.t, o.state.t) * lenM;
             if (dLong >= -15.0 && dLong <= 6.5) {
               relBlocked = true;
@@ -2076,8 +2077,9 @@ export class RaceControl2026 {
         this.engineer.reportNoOvertake?.(
           illegalId === '__SC__'
             ? 'Do not pass the safety car — drop back immediately.'
-            : `No overtaking under the flag — give the place back to ${illegalCode}.`,
-          nowMs
+            : `No overtaking under the flag — give the place back to ${driverFullName(illegalCode)}.`,
+          nowMs,
+          illegalId === '__SC__' ? undefined : illegalCode
         );
       }
       this.illegalOvertakeGraceSec -= stepDt;
@@ -2136,7 +2138,7 @@ export class RaceControl2026 {
         if (aheadM < -1.5) {
           this.offTrackAdvantage = null;
           this.emitStewardNotice('NO FURTHER ACTION — ADVANTAGE RETURNED', 'nfa', 3.8);
-          this.engineer.reportStewardDecision('NFA', `Place returned to ${adv.rivalCode} — no further action.`, nowMs);
+          this.engineer.reportStewardDecision('NFA', `Place returned to ${driverFullName(adv.rivalCode)} — no further action.`, nowMs);
           return;
         }
         adv.timerSec -= stepDt;
@@ -2172,7 +2174,7 @@ export class RaceControl2026 {
           if (nowAheadM > 1.8) {
             this.offTrackAdvantage = { rivalId: rid, rivalCode: rcode, timerSec: 6.0 };
             this.noOvertakeWarning = `LEAVE TRACK ADVANTAGE — GIVE PLACE BACK TO ${rcode}`;
-            this.engineer.reportNoOvertake(`Give the place back to ${rcode} — gained advantage off track.`, nowMs);
+            this.engineer.reportNoOvertake(`Give the place back to ${driverFullName(rcode)} — gained advantage off track.`, nowMs, rcode);
             break;
           }
         }
@@ -2208,10 +2210,10 @@ export class RaceControl2026 {
         if (gapM > 4.0 && gapM < 32.0 && playerFaster) {
           mate.teamOrderYieldTimerSec = 4.5;
           this.teamOrderCooldownSec = 45;
-          this.engineer.reportTeamOrder(`Team orders — ${mate.driverCode} has been told to let you through.`, nowMs);
+          this.engineer.reportTeamOrder(`Team orders — ${driverFullName(mate.driverCode)} has been told to let you through.`, nowMs, mate.driverCode, 'LET_PASS');
         } else if (gapM < -4.0 && gapM > -26.0 && mateFaster) {
           this.teamOrderCooldownSec = 45;
-          this.engineer.reportTeamOrder(`${mate.driverCode} is on fresher tyres — let your teammate through.`, nowMs);
+          this.engineer.reportTeamOrder(`${driverFullName(mate.driverCode)} is on fresher tyres — let your teammate through.`, nowMs, mate.driverCode, 'YIELD');
         }
       }
     }
@@ -3029,10 +3031,60 @@ export class RaceControl2026 {
       inp.brake = this.physicsCtx.pitBoxOccupied ? 0.5 : 0;
       return;
     }
+    if (r.state.pitState === 'PIT_EXIT_DRIVE') {
+      const fastExtra = getPitFastLaneExtra(pit);
+      let targetExtra = fastExtra;
+      if (pit.garagesTrackSide) {
+        const remExitM = forwardDeltaT(r.state.t, pit.exitLineT) * lenM;
+        if (remExitM < 38.0) {
+          const u = Math.max(0, Math.min(1, 1.0 - remExitM / 38.0));
+          const su = u * u * (3 - 2 * u);
+          targetExtra = fastExtra * (1 - su) + 4.0 * su;
+        }
+      }
+      const targetLat = pitDir * (halfW + targetExtra);
+      const latErr = targetLat - r.state.lateralOffset;
+      const aimHdg = clamp(Math.atan2(latErr, 18.0), -0.35, 0.35);
+      let maxAheadCurv = 0;
+      let signedAheadCurv = 0;
+      for (const distM of [10, 22, 36]) {
+        this.track.sampleAt(wrapT(r.state.t + distM / lenM), this.tmpSample);
+        const ac = Math.abs(this.tmpSample.curv);
+        if (ac > maxAheadCurv) {
+          maxAheadCurv = ac;
+          signedAheadCurv = this.tmpSample.curv;
+        }
+      }
+      inp.steer = clamp(
+        (aimHdg - r.state.headingOffset) * 2.8 + clamp(signedAheadCurv * 26.0, -0.82, 0.82),
+        -1,
+        1
+      );
+      const pitCornerCap = maxAheadCurv > 0.025 ? Math.sqrt(11.5 / maxAheadCurv) : 99;
+      inp.throttle = r.state.speedMs > pitCornerCap ? 0 : 1.0;
+      inp.brake = r.state.speedMs > pitCornerCap + 2.0 ? 0.65 : 0;
+      return;
+    }
     if (r.state.pitState === 'PIT_EXIT_TUNNEL') {
-      inp.steer = 0;
-      inp.throttle = 1.0;
-      inp.brake = 0;
+      const tunnelLenM = pit.tunnelLengthM ?? 185;
+      let drivenM = forwardDeltaT(pit.exitLineT, r.state.t) * lenM;
+      if (drivenM > lenM * 0.5) drivenM = 0;
+      const u = clamp(drivenM / tunnelLenM, 0, 1);
+      const su = u * u * (3 - 2 * u);
+      const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+      const startLat = pitDir * (halfW + 4.15);
+      const endLat = rejoinDir * (halfW + 4.15);
+      const centerLat = startLat + (endLat - startLat) * su;
+      const dLatDs = ((endLat - startLat) * 6 * u * (1 - u)) / tunnelLenM;
+      const aimHdg = clamp(Math.atan(dLatDs) + Math.atan2(centerLat - r.state.lateralOffset, 16.0), -0.58, 0.58);
+      this.track.sampleAt(wrapT(r.state.t + 14 / lenM), this.tmpSample);
+      inp.steer = clamp(
+        (aimHdg - r.state.headingOffset) * 2.6 + clamp(this.tmpSample.curv * 20.0, -0.65, 0.65),
+        -1,
+        1
+      );
+      inp.throttle = r.state.speedMs < 40 ? 0.85 : 0.2;
+      inp.brake = r.state.speedMs > 44 ? 0.45 : 0;
       return;
     }
 

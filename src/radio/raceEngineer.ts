@@ -42,14 +42,39 @@ const DRIVER_SURNAME_MAP: Record<string, string> = {
   BOT: 'Bottas',
 };
 
-function driverSurname(code: string): string {
+const DRIVER_FULL_NAME_MAP: Record<string, string> = {
+  VER: 'Max Verstappen',
+  HAD: 'Isack Hadjar',
+  NOR: 'Lando Norris',
+  PIA: 'Oscar Piastri',
+  LEC: 'Charles Leclerc',
+  HAM: 'Lewis Hamilton',
+  RUS: 'George Russell',
+  ANT: 'Kimi Antonelli',
+  ALO: 'Fernando Alonso',
+  STR: 'Lance Stroll',
+  ALB: 'Alex Albon',
+  SAI: 'Carlos Sainz',
+  LAW: 'Liam Lawson',
+  LIN: 'Arvid Lindblad',
+  OCO: 'Esteban Ocon',
+  BEA: 'Ollie Bearman',
+  HUL: 'Nico Hulkenberg',
+  BOR: 'Gabriel Bortoleto',
+  GAS: 'Pierre Gasly',
+  COL: 'Franco Colapinto',
+  PER: 'Sergio Perez',
+  BOT: 'Valtteri Bottas',
+};
+
+export function driverFullName(code: string): string {
   const upper = code.trim().toUpperCase();
-  return DRIVER_SURNAME_MAP[upper] ?? code;
+  return DRIVER_FULL_NAME_MAP[upper] ?? DRIVER_SURNAME_MAP[upper] ?? code;
 }
 
 function driverClipId(code: string): string | null {
   const upper = code.trim().toUpperCase();
-  return DRIVER_SURNAME_MAP[upper] ? `drv_${upper.toLowerCase()}` : null;
+  return DRIVER_FULL_NAME_MAP[upper] ? `drv_${upper.toLowerCase()}` : null;
 }
 
 function pickVariant(pool: readonly string[]): string {
@@ -442,7 +467,12 @@ export class RaceEngineer {
           4_000,
           'pen_serve_pit'
         );
-      } else if (params.pitState === 'ON_TRACK' && this.prevPitState === 'BOX_RELEASE') {
+      } else if (
+        params.pitState === 'ON_TRACK' &&
+        (this.prevPitState === 'BOX_RELEASE' ||
+          this.prevPitState === 'PIT_EXIT_DRIVE' ||
+          this.prevPitState === 'PIT_EXIT_TUNNEL')
+      ) {
         this.pitWindowAnnounced = false;
         this.enqueue('PIT', 1, 'Clear exit, mate — push past the line and build the temp.', 'pit_out', nowMs, 4_000, 'pit_out');
       }
@@ -458,7 +488,7 @@ export class RaceEngineer {
   }
 
   public reportCarStopped(driverCode: string, reason: string, nowMs = performance.now(), sector?: 1 | 2 | 3): void {
-    const name = driverSurname(driverCode);
+    const name = driverFullName(driverCode);
     const shortReason = reason.toLowerCase().includes('power') ? 'engine issue' : reason.toLowerCase().includes('gear') ? 'gearbox' : 'stopped';
     const secTxt = sector ? ` in Sector ${sector}` : '';
     const suffixClip = sector === 1 ? 'stopped_s1' : sector === 2 ? 'stopped_s2' : sector === 3 ? 'stopped_s3' : 'stopped_gen';
@@ -474,9 +504,15 @@ export class RaceEngineer {
     );
   }
 
-  public reportNoOvertake(text: string, nowMs = performance.now()): void {
+  public reportNoOvertake(text: string, nowMs = performance.now(), rivalCode?: string): void {
     const upper = text.toUpperCase();
-    const clipId = upper.includes('GIVE BACK') ? 'no_overtake_giveback' : 'no_overtake_sc';
+    const isGiveBack = upper.includes('GIVE') && upper.includes('BACK');
+    const drvClip = rivalCode ? driverClipId(rivalCode) : null;
+    const clipId: string | string[] = isGiveBack
+      ? drvClip
+        ? [drvClip, 'no_overtake_giveback']
+        : 'no_overtake_giveback'
+      : 'no_overtake_sc';
     this.enqueue('FLAG', 3, text, 'no_overtake', nowMs, 4_000, clipId);
   }
 
@@ -489,15 +525,54 @@ export class RaceEngineer {
   }
 
   public reportStewardDecision(kind: 'NFA' | 'WARNING', detail: string, nowMs = performance.now()): void {
-    this.enqueue('FLAG', kind === 'WARNING' ? 3 : 2, detail, `stew_${kind}`, nowMs, 5_000);
+    this.enqueue(
+      'FLAG',
+      kind === 'WARNING' ? 3 : 2,
+      detail,
+      `stew_${kind}`,
+      nowMs,
+      5_000,
+      kind === 'WARNING' ? 'stew_warning' : 'stew_nfa'
+    );
   }
 
   public suggestStrat(stratNum: number, reason: string, nowMs = performance.now()): void {
-    this.enqueue('TARGET', 2, `Switch to Strat ${stratNum} — ${reason}.`, `strat_${stratNum}`, nowMs, 26_000);
+    const clipId =
+      stratNum === 2 || stratNum === 6 || stratNum === 7 || stratNum === 8
+        ? `strat_${stratNum}`
+        : undefined;
+    this.enqueue('TARGET', 2, `Switch to Strat ${stratNum} — ${reason}.`, `strat_${stratNum}`, nowMs, 26_000, clipId);
   }
 
-  public reportTeamOrder(text: string, nowMs = performance.now()): void {
-    this.enqueue('RIVAL', 3, text, 'team_order', nowMs, 24_000);
+  public reportStratChanged(stratNum: number, nowMs = performance.now()): void {
+    const modeClip =
+      stratNum <= 3
+        ? 'strat_mode_push'
+        : stratNum <= 5
+          ? 'strat_mode_std'
+          : stratNum === 6
+            ? 'strat_mode_save'
+            : stratNum === 7
+              ? 'strat_mode_recharge'
+              : 'strat_mode_cool';
+    const label =
+      stratNum <= 3
+        ? 'push mode — full deploy'
+        : stratNum <= 5
+          ? 'standard race map'
+          : stratNum === 6
+            ? 'saving tyres and energy'
+            : stratNum === 7
+              ? 'recharge mode'
+              : 'engine cooling mode';
+    this.enqueue('TARGET', 1, `Copy, Strat ${stratNum} — ${label}.`, `strat_confirm`, nowMs, 3_500, modeClip);
+  }
+
+  public reportTeamOrder(text: string, nowMs = performance.now(), teammateCode?: string, kind?: 'LET_PASS' | 'YIELD'): void {
+    const drvClip = teammateCode ? driverClipId(teammateCode) : null;
+    const suffix = kind === 'YIELD' ? 'team_order_yield' : 'team_order_pass';
+    const clipId: string | string[] = drvClip ? [drvClip, suffix] : suffix;
+    this.enqueue('RIVAL', 3, text, 'team_order', nowMs, 24_000, clipId);
   }
 
   public reportRivalPit(
@@ -507,7 +582,7 @@ export class RaceEngineer {
     nowMs = performance.now()
   ): void {
     if (Math.abs(gapSec) > 5.0 && event !== 'FAKE_PIT') return;
-    const name = driverSurname(rivalCode);
+    const name = driverFullName(rivalCode);
     const drvClip = driverClipId(rivalCode);
     if (event === 'FAKE_PIT') {
       this.enqueue(
@@ -581,7 +656,7 @@ export class RaceEngineer {
     const samples = 256;
     const buf = new ArrayBuffer(samples * 4);
     const curve = new Float32Array(buf);
-    const k = 2.4;
+    const k = 1.25;
     for (let i = 0; i < samples; i++) {
       const x = (i * 2) / samples - 1;
       curve[i] = Math.tanh(k * x) / Math.tanh(k);
@@ -644,22 +719,22 @@ export class RaceEngineer {
 
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.value = 340;
-    hp.Q.value = 0.7;
+    hp.frequency.value = 260;
+    hp.Q.value = 0.6;
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 3100;
-    lp.Q.value = 0.75;
+    lp.frequency.value = 3600;
+    lp.Q.value = 0.65;
 
     const shaper = ctx.createWaveShaper();
     shaper.curve = this.getWaveShaperCurve();
     shaper.oversample = '2x';
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -18;
-    comp.knee.value = 8;
-    comp.ratio.value = 6;
+    comp.threshold.value = -16;
+    comp.knee.value = 10;
+    comp.ratio.value = 3.5;
     comp.attack.value = 0.004;
     comp.release.value = 0.08;
 

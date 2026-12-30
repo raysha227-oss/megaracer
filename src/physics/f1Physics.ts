@@ -410,8 +410,8 @@ function stepCarPhysicsSingle(
   const flatSpotPenalty = 1.0 - car.tyreFlatSpot * 0.12;
   const puncturePenalty = car.puncture ? 0.50 : 1.0;
 
-  // FIA DRS closure rules (auto-close on braking, leaving zone, or wet)
-  if (!car.drsAvailable || input.brake > 0.05 || track.weather !== 'DRY') {
+  // FIA DRS/SM closure rules (auto-close on braking, leaving zone, or heavy WET; DAMP uses Low-Grip SM LG points)
+  if (!car.drsAvailable || input.brake > 0.05 || track.weather === 'WET') {
     car.drsActive = false;
   }
   const drsOpen = car.drsActive && input.brake < 0.05 && input.throttle > 0.20;
@@ -833,10 +833,11 @@ function stepCarPhysicsSingle(
     // Slope gravity component (uphill Eau Rouge / Spielberg T1 / COTA T1 pulls back; downhill accelerates!)
     const slopeAccel = -GRAVITY * Math.sin(SCRATCH_SAMPLE.pitch) * Math.cos(car.headingOffset);
 
-    // Power/drag-limited longitudinal velocity (strictly bounded only by SC/VSC cap or safety bound!)
+    // Power/drag-limited longitudinal velocity (strictly bounded by Pit Speed Limiter in PIT_EXIT_DRIVE, SC/VSC cap, or safety bound!)
     const hardSpeedCap = Math.min(
       track.speedCapMs ?? SAFETY_MAX_SPEED_MS,
-      car.puncture ? 48 : SAFETY_MAX_SPEED_MS
+      car.puncture ? 48 : SAFETY_MAX_SPEED_MS,
+      car.pitState === 'PIT_EXIT_DRIVE' ? track.pitLane.speedLimitKmh / 3.6 : SAFETY_MAX_SPEED_MS
     );
 
     const aLongBody =
@@ -922,7 +923,17 @@ function stepCarPhysicsSingle(
     const signedLat = car.lateralOffset * pitDir;
     const isTrackSideCar = car.pitState === 'ON_TRACK' || car.pitState === 'REQUESTED';
     const isPitSideCar =
-      car.pitState === 'ENTERING' || car.pitState === 'FAST_LANE' || car.pitState === 'BOX_RELEASE';
+      car.pitState === 'ENTERING' ||
+      car.pitState === 'FAST_LANE' ||
+      car.pitState === 'BOX_RELEASE' ||
+      car.pitState === 'PIT_EXIT_DRIVE';
+    let effectivePitSideMinLat = pitSideMinLat;
+    if (pit.garagesTrackSide && isPitSideCar) {
+      const remExitM = forwardDeltaT(car.t, pit.exitLineT) * track.lengthMeters;
+      const taperU = remExitM < 38.0 ? smoothstep(1.0 - Math.max(0, remExitM) / 38.0) : 0;
+      const innerEdgeExtra = 8.80 * (1 - taperU) + 1.85 * taperU;
+      effectivePitSideMinLat = currHW + innerEdgeExtra + CAR_HALF_WIDTH;
+    }
 
     if (isTrackSideCar && signedLat > trackSideMaxLat) {
       const targetLat = pitDir * trackSideMaxLat;
@@ -948,8 +959,8 @@ function stepCarPhysicsSingle(
         }
       }
       car.yawRate *= 0.30;
-    } else if (isPitSideCar && signedLat < pitSideMinLat) {
-      const targetLat = pitDir * pitSideMinLat;
+    } else if (isPitSideCar && signedLat < effectivePitSideMinLat) {
+      const targetLat = pitDir * effectivePitSideMinLat;
       const corr = targetLat - car.lateralOffset;
       car.worldX += SCRATCH_SAMPLE.rx * corr;
       car.worldZ += SCRATCH_SAMPLE.rz * corr;
@@ -958,8 +969,17 @@ function stepCarPhysicsSingle(
       if (vInward > 0) {
         car.worldVx += SCRATCH_SAMPLE.rx * pitDir * vInward * 1.08;
         car.worldVz += SCRATCH_SAMPLE.rz * pitDir * vInward * 1.08;
-        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.92;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS) * 0.96;
         car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.30;
+      }
+      if (car.headingOffset * pitDir < -0.05 && (vInward > 0.1 || input.throttle > 0.08)) {
+        const defl = Math.min(0.24, -car.headingOffset * pitDir * 0.35 + 0.06);
+        car.worldYaw = wrapAngle(car.worldYaw - pitDir * defl);
+        car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
+        if (input.throttle > 0.15 && !car.inReverse && car.vLong < 6.0) {
+          car.vLong = Math.max(car.vLong, 6.0);
+          car.speedMs = Math.abs(car.vLong);
+        }
       }
       car.yawRate *= 0.30;
     }
@@ -1074,7 +1094,45 @@ function stepCarPhysicsSingle(
       car.tyreWear + COMPOUND_FULL_GP_WEAR[car.compound] * distFracOfGp * loadMult * presMult
     );
   }
-  car.tunnelYOffset = 0;
+  if (car.pitState === 'PIT_EXIT_TUNNEL') {
+    const tunnelLenM = pit.tunnelLengthM ?? 185;
+    let drivenM = forwardDeltaT(pit.exitLineT, car.t) * track.lengthMeters;
+    if (drivenM > track.lengthMeters * 0.5) drivenM = 0;
+    const u = clamp(drivenM / tunnelLenM, 0, 1);
+    const rejoinDir = (pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1;
+    const startLat = pitDir * (currHW + PIT_FAST_LANE_EXTRA);
+    const endLat = rejoinDir * (currHW + PIT_FAST_LANE_EXTRA);
+    const centerLat = startLat + (endLat - startLat) * smoothstep(u);
+    const minTun = centerLat - 2.15;
+    const maxTun = centerLat + 2.15;
+    if (car.lateralOffset < minTun || car.lateralOffset > maxTun) {
+      const wallSign = car.lateralOffset > maxTun ? 1 : -1;
+      const clampedLat = clamp(car.lateralOffset, minTun, maxTun);
+      const corr = clampedLat - car.lateralOffset;
+      car.worldX += SCRATCH_SAMPLE.rx * corr;
+      car.worldZ += SCRATCH_SAMPLE.rz * corr;
+      car.lateralOffset = clampedLat;
+      const vNorm = (car.worldVx * SCRATCH_SAMPLE.rx + car.worldVz * SCRATCH_SAMPLE.rz) * wallSign;
+      if (vNorm > 0) {
+        car.worldVx -= SCRATCH_SAMPLE.rx * wallSign * vNorm * 1.1;
+        car.worldVz -= SCRATCH_SAMPLE.rz * wallSign * vNorm * 1.1;
+        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, 0, SAFETY_MAX_SPEED_MS);
+      }
+      const tunnelTangentHdg = Math.atan(((endLat - startLat) * 6 * u * (1 - u)) / tunnelLenM);
+      car.headingOffset += (tunnelTangentHdg - car.headingOffset) * 0.35;
+      car.worldYaw = wrapAngle(SCRATCH_SAMPLE.yaw - car.headingOffset);
+      car.vLat *= 0.25;
+      car.yawRate *= 0.35;
+    }
+    car.tunnelYOffset = -4.2 * Math.pow(Math.sin(Math.PI * u), 1.35);
+    if (u >= 1.0) {
+      car.pitState = 'ON_TRACK';
+      car.tunnelYOffset = 0;
+      car.pitExitMergeTimer = 1.0;
+    }
+  } else {
+    car.tunnelYOffset = 0;
+  }
 
   const flatSpotRumble =
     car.tyreFlatSpot > 0.1
@@ -1414,6 +1472,7 @@ function handlePitLaneStateMachine(
     if (prevT > 0.85 && car.t < 0.15 && car.totalProgress >= 0.45) car.lap += 1;
     car.totalProgress = car.lap - 1 + car.t;
 
+    const prevLat = car.lateralOffset;
     const mergeDistM = 22.0;
     const drivenM = forwardDeltaT(car.pitBoxStartT, car.t) * track.lengthMeters;
     const progress = clamp(drivenM / mergeDistM, 0, 1);
@@ -1429,9 +1488,10 @@ function handlePitLaneStateMachine(
     }
     car.lateralOffset = car.pitBoxStartLat + (releaseTargetLat - car.pitBoxStartLat) * sCurve;
 
-    const dSdP = progress < 1 ? 6 * progress * (1 - progress) : 0;
-    const dLatDs = ((releaseTargetLat - car.pitBoxStartLat) * dSdP) / mergeDistM;
-    const targetHdg = clamp(Math.atan(dLatDs), -0.44, 0.44);
+    // Velocity-aligned heading so nose & front wheels ALWAYS follow actual travel direction (zero crab-walk!)
+    const dLat = car.lateralOffset - prevLat;
+    const ds = Math.max(0.05, car.speedMs * dt);
+    const targetHdg = clamp(Math.atan2(dLat, ds), -0.46, 0.46);
     car.headingOffset += (targetHdg - car.headingOffset) * Math.min(1, 14.0 * dt);
     car.steerApplied = clamp(targetHdg * 2.0, -1, 1);
     car.wheelAngleDeg = clamp(car.steerApplied * 90, -90, 90);
@@ -1448,6 +1508,11 @@ function handlePitLaneStateMachine(
         car.tunnelYOffset = 0;
         car.vLong = car.speedMs;
         car.vLat = 0;
+        car.yawRate = 0;
+        if (track.isPlayer) {
+          syncWorldFromTrack(car, track);
+          return false;
+        }
       } else {
         // Hand back 100% real world-space physics smoothly right after the dividing wall ends — ZERO snap!
         car.pitState = 'ON_TRACK';
@@ -1455,13 +1520,46 @@ function handlePitLaneStateMachine(
         car.tunnelYOffset = 0;
         car.vLong = car.speedMs;
         car.vLat = 0;
+        car.yawRate = 0;
+        syncWorldFromTrack(car, track);
       }
+    } else if (track.isPlayer && drivenM >= 18.0 && car.speedMs >= 10.0) {
+      // Hand PLAYER to 100% real world-space driving physics (with Pit Speed Limiter!) once clear of the pit box
+      car.pitState = 'PIT_EXIT_DRIVE';
+      car.vLong = car.speedMs;
+      car.vLat = 0;
+      car.yawRate = 0;
+      syncWorldFromTrack(car, track);
+      return false;
     }
     return true;
   }
 
+  // 6b. PIT_EXIT_DRIVE: Player drives down the Fast Lane to the Pit Exit Line with 100% real steering & limiter!
+  if (car.pitState === 'PIT_EXIT_DRIVE') {
+    const remExitT = forwardDeltaT(car.t, pit.exitLineT);
+    const crossedExit = remExitT > 0.5 || remExitT < 1e-6;
+    if (crossedExit) {
+      car.pitTurnInCountdownSec = null;
+      if (pit.exitStyle === 'yas_marina_tunnel') {
+        car.pitState = 'PIT_EXIT_TUNNEL';
+        car.pitBoxStartT = pit.exitLineT;
+        car.pitBoxStartLat = car.lateralOffset;
+        car.tunnelYOffset = 0;
+      } else {
+        car.pitState = 'ON_TRACK';
+        car.pitExitMergeTimer = 1.0;
+        car.tunnelYOffset = 0;
+      }
+    }
+    return false;
+  }
+
   // 7. PIT_EXIT_TUNNEL: Yas Marina underground pit-exit tunnel beneath Turn 1 -> emerges on LEFT between T2 & T3!
   if (car.pitState === 'PIT_EXIT_TUNNEL') {
+    if (track.isPlayer) {
+      return false;
+    }
     const prevT = car.t;
     const tunnelLenM = pit.tunnelLengthM ?? 185;
     const puPower = car.teamPerf.straightLine ?? 1.0;

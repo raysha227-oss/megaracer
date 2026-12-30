@@ -473,16 +473,26 @@ export class TrackRuntime2026 {
     return out;
   }
 
-  /** Strict spatial clearance test preventing ANY prop, stand, building corner, or landmark from intruding into track space. */
+  /** Strict spatial clearance test preventing ANY prop, stand, building corner, or landmark from intruding into track or pit-lane space. */
   public isClearOfTrack(x: number, y: number, z: number, propRadius: number, ownT: number, ignoreHeight = false): boolean {
+    const pit = this.data.pitLane;
+    const pitDir = pit.side === 'right' ? 1 : -1;
+    const pitEntryStart = wrapT(pit.entryT - 0.024);
+    const pitExitMerge = wrapT(pit.exitLineT + this.getExitMergeM() / this.lengthMeters);
+    const pitCorridorExtra = pit.garagesTrackSide ? INVERTED_PIT_OUTER_EXTRA : 12.2;
     for (let i = 0; i < this.lutCount; i += 3) {
       const t = i / this.lutCount;
       const arcGap = Math.abs(deltaT(ownT, t));
       if (arcGap < 0.005) continue;
       if (!ignoreHeight && Math.abs(y - this.py[i]) > 10.5) continue;
-      const minClear = this.halfWidthLut[i] + propRadius + 5.8;
       const dx = x - this.px[i];
       const dz = z - this.pz[i];
+      let extra = 0;
+      if (isInRangeT(t, pitEntryStart, pitExitMerge)) {
+        const lat = dx * this.rx[i] + dz * this.rz[i];
+        if (lat * pitDir > 0) extra = pitCorridorExtra;
+      }
+      const minClear = this.halfWidthLut[i] + extra + propRadius + 5.8;
       if (dx * dx + dz * dz < minClear * minClear) return false;
     }
     return true;
@@ -618,7 +628,7 @@ export class TrackRuntime2026 {
     const halfW = this.getHalfWidthAt(wt);
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
-    const entryStartT = wrapT(pit.entryT - 0.014);
+    const entryStartT = wrapT(pit.entryT - 0.024);
     const exitMergeM = this.getExitMergeM();
     const exitMergeT = wrapT(pit.exitLineT + exitMergeM / this.lengthMeters);
     const seg = this.getSegmentAt(wt);
@@ -645,7 +655,7 @@ export class TrackRuntime2026 {
           if (remExitM >= 0 && remExitM < 38.0) {
             const u = Math.max(0, Math.min(1, 1.0 - remExitM / 38.0));
             const sT = u * u * (3 - 2 * u);
-            return halfW + pitComplexOuter * (1 - sT) + 6.4 * sT;
+            return halfW + pitComplexOuter * (1 - sT) + 7.6 * sT;
           }
         }
         return halfW + pitComplexOuter; // Full Two-Lane FIA Pit Complex (or inverted Monaco harbour Fast Lane!)
@@ -658,7 +668,7 @@ export class TrackRuntime2026 {
           return normalOff + (entryWide - normalOff) * s0;
         }
         const u1 = Math.max(0, Math.min(1, forwardDeltaT(pit.entryT, wt) / Math.max(1e-4, forwardDeltaT(pit.entryT, pit.entryLineT))));
-        const s1 = u1 * u1 * (3 - 2 * u1);
+        const s1 = pit.garagesTrackSide ? Math.pow(u1, 0.75) : u1 * u1 * (3 - 2 * u1);
         const entryFlare =
           pit.entryStyle === 'chicane'
             ? 2.2 * Math.sin(u1 * Math.PI)
@@ -1480,7 +1490,7 @@ export class TrackRuntime2026 {
       if (isTrackSideGarages) {
         if (frac < entryLineFrac) {
           const u = frac / entryLineFrac;
-          const su = smoothstep(u);
+          const su = Math.pow(u, 0.75);
           // Curves outward smoothly around the entry end of the track-side garages!
           innerExtra = u < 0.45 ? -0.35 : -0.35 + 9.15 * smoothstep((u - 0.45) / 0.55);
           outerExtra = 0.65 + (INVERTED_PIT_OUTER_EXTRA - 0.65) * su;
@@ -1491,14 +1501,14 @@ export class TrackRuntime2026 {
           } else {
             const tu = smoothstep((frac - exitTaperStartFrac) / Math.max(1e-4, exitLineFrac - exitTaperStartFrac));
             innerExtra = 8.80 * (1 - tu) + 1.85 * tu;
-            outerExtra = INVERTED_PIT_OUTER_EXTRA * (1 - tu) + 6.20 * tu;
+            outerExtra = INVERTED_PIT_OUTER_EXTRA * (1 - tu) + 7.60 * tu;
           }
         } else {
           const exitU = (frac - exitLineFrac) / Math.max(0.01, 1 - exitLineFrac);
           const u = smoothstep(exitU);
           const taperU = exitU < 0.55 ? 0 : smoothstep((exitU - 0.55) / 0.45);
           innerExtra = 1.85 * (1 - u) - 0.25 * u;
-          outerExtra = 6.20 * (1 - taperU) + 0.55 * taperU;
+          outerExtra = 7.60 * (1 - taperU) + 0.55 * taperU;
         }
       } else if (frac < entryLineFrac) {
         const eu = frac / entryLineFrac;
@@ -1587,10 +1597,10 @@ export class TrackRuntime2026 {
         wUv.push(frac * 28, 0, frac * 28, 1, frac * 28, 0, frac * 28, 1);
       }
 
-      // Outer harbour retaining wall on Monaco inverted pit lane (frames the outer Fast Lane!)
-      if (isTrackSideGarages && frac >= entryLineFrac && frac <= exitTaperStartFrac) {
-        const oInOff = pitDir * (halfW + INVERTED_PIT_OUTER_EXTRA + 0.05);
-        const oOutOff = pitDir * (halfW + INVERTED_PIT_OUTER_EXTRA + 0.55);
+      // Outer harbour retaining wall on Monaco inverted pit lane (frames the outer Fast Lane seamlessly through exitLineT!)
+      if (isTrackSideGarages && frac >= entryLineFrac && frac <= exitLineFrac) {
+        const oInOff = pitDir * (halfW + outerExtra + 0.05);
+        const oOutOff = pitDir * (halfW + outerExtra + 0.55);
         const oyIn = s.py + bankSin * oInOff;
         const oyOut = s.py + bankSin * oOutOff;
         owPos.push(
@@ -1779,7 +1789,7 @@ export class TrackRuntime2026 {
         this.trackGeo(new THREE.BoxGeometry(0.95, 0.62, 0.10)),
         this.trackMat(new THREE.MeshBasicMaterial({ map: bTex }))
       );
-      const off = Math.max(this.getHalfWidthAt(bt) + 1.2, outerBarrierW - 0.65);
+      const off = outerBarrierW + 0.45;
       bMesh.position.set(s.px + s.rx * pitDir * off, s.py + 0.34, s.pz + s.rz * pitDir * off);
       bMesh.rotation.set(0, s.yaw, 0);
       this.freezeStatic(bMesh);
@@ -2356,7 +2366,7 @@ export class TrackRuntime2026 {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const isMonaco = this.data.id === 'monaco';
-    const pitEntryStart = wrapT(pit.entryT - 0.014);
+    const pitEntryStart = wrapT(pit.entryT - 0.024);
     const pitExitMerge = wrapT(pit.exitLineT + this.getExitMergeM() / this.lengthMeters);
 
     // Helper: smooth continuous barrier offset matched 1:1 to physics getBarrierHalfWidthAt!
@@ -2448,11 +2458,13 @@ export class TrackRuntime2026 {
         const t = adaptiveT[i];
         const halfW = this.getHalfWidthAt(t);
         const inPitOpening = side.dir === pitDir && isInRangeT(t, pitEntryStart, pitExitMerge);
+        const inInvertedOuterWall =
+          Boolean(pit.garagesTrackSide) && side.dir === pitDir && isInRangeT(t, pit.entryLineT, wrapT(pit.exitLineT + 0.0025));
         const inYasPortalBreak =
           isYasTun &&
           ((side.dir === pitDir && isInRangeT(t, wrapT(pit.exitLineT - 0.002), wrapT(pit.exitLineT + 0.014))) ||
            (side.dir === yasRejoinDir && isInRangeT(t, wrapT(yasTunEndT - 0.010), wrapT(yasTunEndT + 0.005))));
-        if (inYasPortalBreak) {
+        if (inYasPortalBreak || inInvertedOuterWall) {
           if (bPairs > 0 || fPairs > 0) {
             flushRibbon(bPos, bUv, bIdx, bPairs, fPos, fUv, fIdx, fPairs);
             bPos.length = 0; bUv.length = 0; bIdx.length = 0; bPairs = 0;
@@ -2462,13 +2474,16 @@ export class TrackRuntime2026 {
         }
         const iPrev = ((i - 1) % ribbonSteps + ribbonSteps) % ribbonSteps;
         const iNext = (i + 1) % ribbonSteps;
-        let off = 0.2 * side.raw[iPrev] + 0.6 * side.raw[i] + 0.2 * side.raw[iNext];
+        let off =
+          pit.garagesTrackSide && inPitOpening
+            ? side.raw[i]
+            : 0.2 * side.raw[iPrev] + 0.6 * side.raw[i] + 0.2 * side.raw[iNext];
 
         this.sampleAt(t, s);
         const bankSin = Math.sin(s.bankRad);
         let useOff = off;
-        // Anti-fold clamp on tight inside corners so barriers NEVER invert or cross centerline
-        if (s.curv * side.dir > 0.015) {
+        // Anti-fold clamp on tight inside corners (NEVER inside a pit opening — keeps pit entry/lane/exit 100% clear!)
+        if (!inPitOpening && s.curv * side.dir > 0.015) {
           useOff = Math.min(useOff, Math.max(halfW + 0.55, 0.80 / Math.abs(s.curv)));
         }
         let bx = s.px + s.rx * side.dir * useOff;
