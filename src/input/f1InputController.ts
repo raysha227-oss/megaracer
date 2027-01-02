@@ -31,6 +31,7 @@ export interface InputCallbacks {
   onSteerSensChange?: (sens: number) => void;
   onStratChange?: (mode: number) => void;
   onCycleHalo?: () => void;
+  onAbortLap?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
 }
 
@@ -150,7 +151,8 @@ export class F1InputController {
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
-      code === 'Space'
+      code === 'Space' ||
+      code === 'Tab'
     ) {
       e.preventDefault();
     }
@@ -224,6 +226,9 @@ export class F1InputController {
           this.steerSensitivity += 1;
           this.callbacks.onSteerSensChange?.(this.steerSensitivity);
         }
+        break;
+      case 'Tab':
+        this.callbacks.onAbortLap?.();
         break;
       default:
         break;

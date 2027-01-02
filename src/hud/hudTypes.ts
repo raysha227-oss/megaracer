@@ -148,6 +148,7 @@ export interface CalmHudSnapshot {
   fastestQualiSec: number | null;
   qualiPhase?: 'QUALI' | 'Q1' | 'Q2' | 'Q3';
   qualiRunState?: 'OUT_LAP' | 'FLYING' | 'COOL_LAP';
+  qualiAbortPending?: boolean;
   qualiCutPosition?: number | null;
   qualiActiveCount?: number;
   timingTower?: TimingTowerEntry[];

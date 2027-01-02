@@ -296,6 +296,7 @@ export class RaceControl2026 {
   public qualiPlayerEliminated = false;
   public qualiStageSummary: QualiStageSummary | null = null;
   private qualiImpedeSec = 0;
+  public qualiAbortConfirmTimerSec = 0;
   private scGapTimerSec = 0;
   private scGapWarned = false;
   public formationPhase: 'NONE' | 'FORMATION_LAP' | 'GRID_BOX_PARKING' | 'GRID_READY' = 'NONE';
@@ -1506,6 +1507,7 @@ export class RaceControl2026 {
     p.weaveWarnings = 0;
     p.weavePenaltyCooldownSec = 0;
     p.qualiSlowTimerSec = 0;
+    this.qualiAbortConfirmTimerSec = 0;
     p.qualiRunState = isQualiOutStart ? 'OUT_LAP' : 'FLYING';
     if (isQuali) {
       p.state.compound = 'SOFT';
@@ -1723,6 +1725,30 @@ export class RaceControl2026 {
 
   public getPlayerGridSlot(): { t: number; lat: number } {
     return { t: this.playerGridSlotT, lat: this.playerGridSlotLat };
+  }
+
+  /** Two-tap Tab manual qualifying lap abort: 1st tap arms 4s confirmation, 2nd tap aborts into COOL_LAP. */
+  public handleQualiAbortPress(): 'IGNORED' | 'ARMED' | 'CONFIRMED' {
+    if (
+      this.sessionMode !== 'QUALIFYING' ||
+      this.qualiStageComplete ||
+      this.raceFinished ||
+      this.player.state.retired ||
+      this.player.qualiRunState !== 'FLYING'
+    ) {
+      return 'IGNORED';
+    }
+    if (this.qualiAbortConfirmTimerSec <= 0) {
+      this.qualiAbortConfirmTimerSec = 4.0;
+      this.emitStewardNotice('PRESS TAB AGAIN TO CONFIRM ABORT LAP', 'warn', 4.0);
+      return 'ARMED';
+    }
+    this.qualiAbortConfirmTimerSec = 0;
+    this.player.qualiRunState = 'COOL_LAP';
+    this.player.state.lapInvalidated = true;
+    this.player.qualiSlowTimerSec = 0;
+    this.emitStewardNotice('LAP ABORTED — COOL / RECHARGE LAP', 'warn', 3.6);
+    return 'CONFIRMED';
   }
 
   public startFormationLap(mode: FormationLapMode = 'FULL'): void {
@@ -2763,32 +2789,14 @@ export class RaceControl2026 {
         r.state.ersCharge = Math.min(100, r.state.ersCharge + 7.5 * stepDt);
       }
 
-      // Dynamic speed-based Qualifying lap abort detection for player
-      if (
-        r.isPlayer &&
-        this.sessionMode === 'QUALIFYING' &&
-        r.qualiRunState === 'FLYING' &&
-        !isInsidePitLane(r.state.pitState) &&
-        !r.state.retired &&
-        r.state.lapTimeSec > 4.0
-      ) {
-        const idealHere = this.sampleIdealLine(r.state.t).speed;
-        const slowNow = r.state.speedMs < idealHere * 0.72;
-        if (slowNow || (r.state.lapInvalidated && playerInput.throttle < 0.25)) {
-          r.qualiSlowTimerSec = (r.qualiSlowTimerSec ?? 0) + stepDt;
-          const threshold = r.state.lapInvalidated ? 1.2 : 2.0;
-          if (r.qualiSlowTimerSec >= threshold) {
-            r.qualiRunState = 'COOL_LAP';
-            r.qualiSlowTimerSec = 0;
-            this.emitStewardNotice('LAP ABORTED — COOL / RECHARGE LAP', 'warn', 3.4);
-          }
-        } else {
-          r.qualiSlowTimerSec = Math.max(0, (r.qualiSlowTimerSec ?? 0) - stepDt * 0.8);
-        }
+      // Tick down two-tap Tab abort confirmation timer (no automatic speed-based aborts!)
+      if (r.isPlayer && this.qualiAbortConfirmTimerSec > 0) {
+        this.qualiAbortConfirmTimerSec = Math.max(0, this.qualiAbortConfirmTimerSec - stepDt);
       }
 
       // Lap Completion (guard staggered Practice/Quali AI out-laps & player 3-lap Quali Lap 1 recharge out-lap)
       if (r.state.lap > prevLap) {
+        if (r.isPlayer) this.qualiAbortConfirmTimerSec = 0;
         const lapTime = r.state.lapTimeSec;
         const isAiStaggeredOutLap = !r.isPlayer && this.sessionMode !== 'RACE' && prevLap === 1;
         const isPlayerQualiOutLap =
@@ -2801,14 +2809,10 @@ export class RaceControl2026 {
           if (finishedStage) {
             this.completeQualiStage(nowMs);
           } else {
-            const sfIdeal = this.sampleIdealLine(0).speed;
-            const atFlyingPace = r.state.speedMs >= sfIdeal * 0.62 || prevLap === 1;
-            r.qualiRunState = atFlyingPace ? 'FLYING' : 'OUT_LAP';
+            r.qualiRunState = 'FLYING';
             r.qualiSlowTimerSec = 0;
-            if (r.qualiRunState === 'FLYING') {
-              r.state.ersCharge = 100;
-              r.state.lapInvalidated = false;
-            }
+            r.state.ersCharge = 100;
+            r.state.lapInvalidated = false;
           }
         } else if (countsAsFullLap) {
           this.recordSector(r, 2, lapTime - r.state.sectorStartSec);

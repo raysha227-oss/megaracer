@@ -359,6 +359,13 @@ export class F1GameEngine {
         onTogglePause: () => this.setPaused(!this.paused),
         onToggleAutopilot: () => this.publishCalmSnapshot(performance.now()),
         onSteerSensChange: () => this.publishCalmSnapshot(performance.now()),
+        onAbortLap: () => {
+          if (this.paused || this.preGridBriefingActive) return;
+          const res = this.raceCtrl.handleQualiAbortPress();
+          if (res !== 'IGNORED') {
+            this.publishCalmSnapshot(performance.now());
+          }
+        },
       },
       {}
     );
@@ -1216,6 +1223,7 @@ export class F1GameEngine {
       fastestQualiSec: this.raceCtrl.fastestQualiSec,
       qualiPhase: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiPhase : undefined,
       qualiRunState: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.player.qualiRunState : undefined,
+      qualiAbortPending: this.config.sessionMode === 'QUALIFYING' && this.raceCtrl.qualiAbortConfirmTimerSec > 0,
       qualiCutPosition: this.config.sessionMode === 'QUALIFYING' ? this.raceCtrl.qualiCutPosition : null,
       qualiActiveCount:
         this.config.sessionMode === 'QUALIFYING'

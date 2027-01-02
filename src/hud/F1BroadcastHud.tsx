@@ -655,7 +655,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <span className="f1-chip f1-chip-dark chip-sky">OUT LAP · RECHARGE</span>
             )}
             {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'FLYING' && (
-              <span className="f1-chip f1-chip-dark chip-purple">FLYING LAP</span>
+              snap.qualiAbortPending ? (
+                <span className="f1-chip f1-chip-dark chip-amber">PRESS TAB AGAIN TO ABORT</span>
+              ) : (
+                <span className="f1-chip f1-chip-dark chip-purple">FLYING LAP · TAB ABORT</span>
+              )
             )}
             {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'COOL_LAP' && (
               <span className="f1-chip f1-chip-dark chip-amber">ABORTED · COOL LAP</span>
