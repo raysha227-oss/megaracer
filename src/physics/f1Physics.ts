@@ -1555,7 +1555,7 @@ function handlePitLaneStateMachine(
       } else {
         // Hand back 100% real world-space physics smoothly right after the dividing wall ends — ZERO snap!
         car.pitState = 'ON_TRACK';
-        car.pitExitMergeTimer = 4.5;
+        car.pitExitMergeTimer = Math.max(4.5, getPitExitMergeMeters(pit) / 28.0);
         car.tunnelYOffset = 0;
         car.vLong = car.speedMs;
         car.vLat = 0;
@@ -1591,7 +1591,7 @@ function handlePitLaneStateMachine(
         car.tunnelYOffset = 0;
       } else {
         car.pitState = 'ON_TRACK';
-        car.pitExitMergeTimer = 4.5;
+        car.pitExitMergeTimer = Math.max(4.5, getPitExitMergeMeters(pit) / 28.0);
         car.tunnelYOffset = 0;
       }
     }

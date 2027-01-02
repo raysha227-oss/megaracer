@@ -474,7 +474,15 @@ export class TrackRuntime2026 {
   }
 
   /** Strict spatial clearance test preventing ANY prop, stand, building corner, or landmark from intruding into track or pit-lane space. */
-  public isClearOfTrack(x: number, y: number, z: number, propRadius: number, ownT: number, ignoreHeight = false): boolean {
+  public isClearOfTrack(
+    x: number,
+    y: number,
+    z: number,
+    propRadius: number,
+    ownT: number,
+    ignoreHeight = false,
+    ignoreOwnPitCorridor = false
+  ): boolean {
     const pit = this.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const pitEntryStart = wrapT(pit.entryT - 0.024);
@@ -484,15 +492,17 @@ export class TrackRuntime2026 {
       const t = i / this.lutCount;
       const arcGap = Math.abs(deltaT(ownT, t));
       if (arcGap < 0.005) continue;
+      if (ignoreOwnPitCorridor && arcGap < 0.032 && isInRangeT(t, pitEntryStart, pitExitMerge)) continue;
       if (!ignoreHeight && Math.abs(y - this.py[i]) > 10.5) continue;
       const dx = x - this.px[i];
       const dz = z - this.pz[i];
       let extra = 0;
-      if (isInRangeT(t, pitEntryStart, pitExitMerge)) {
+      if (!ignoreOwnPitCorridor && isInRangeT(t, pitEntryStart, pitExitMerge)) {
         const lat = dx * this.rx[i] + dz * this.rz[i];
         if (lat * pitDir > 0) extra = pitCorridorExtra;
       }
-      const minClear = this.halfWidthLut[i] + extra + propRadius + 5.8;
+      const pad = ignoreOwnPitCorridor ? 2.5 : 5.8;
+      const minClear = this.halfWidthLut[i] + extra + propRadius + pad;
       if (dx * dx + dz * dz < minClear * minClear) return false;
     }
     return true;
@@ -1884,7 +1894,19 @@ export class TrackRuntime2026 {
     const pitBoxTex = this.trackTex(createPitBoxMarkingTexture(this.maxAniso));
     const boxGeo = this.trackGeo(new THREE.PlaneGeometry(3.5, 7.0));
     boxGeo.rotateX(-Math.PI / 2);
-    const boxMat = this.trackMat(new THREE.MeshBasicMaterial({ map: pitBoxTex, transparent: true }));
+    const boxMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: pitBoxTex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const bayGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 3.1, garageLen * 0.64));
+    const bayMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
     const boomGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.16, 0.30));
     const crewGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.30, 1.48, 6));
     const crewMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
@@ -1894,7 +1916,25 @@ export class TrackRuntime2026 {
     const boxLaneExtra = getPitBoxLaneExtra(pit);
     const boxTurnDir = getPitBoxTurnDir(pit);
 
-    const validGarages: Array<{ g: number; bx: number; bz: number; ax: number; az: number; px: number; pz: number; wx: number; wz: number; py: number; yaw: number; hex: number; rx: number; rz: number; hasBuilding: boolean }> = [];
+    const validGarages: Array<{
+      g: number;
+      bx: number;
+      bz: number;
+      ax: number;
+      az: number;
+      px: number;
+      pz: number;
+      wx: number;
+      wz: number;
+      py: number;
+      bankRad: number;
+      gh: number;
+      yaw: number;
+      hex: number;
+      rx: number;
+      rz: number;
+      hasBuilding: boolean;
+    }> = [];
     for (let g = 0; g < numGarages; g++) {
       const frac = getTeamGarageFrac(this.data.id, g, numGarages);
       const t = wrapT(garageStartT + frac * spanT);
@@ -1904,24 +1944,32 @@ export class TrackRuntime2026 {
       const aOff = isTrackSideGarages ? 9.0 : 11.4;
       const bx = s.px + s.rx * pitDir * (gh + bOff);
       const bz = s.pz + s.rz * pitDir * (gh + bOff);
-      const hasBuilding = this.isClearOfTrack(bx, s.py, bz, isTrackSideGarages ? 4.8 : 8.2, t);
+      const hasBuilding = this.isClearOfTrack(bx, s.py, bz, isTrackSideGarages ? 2.4 : 4.2, t, false, true);
       validGarages.push({
-        g, bx, bz, hasBuilding,
+        g,
+        bx,
+        bz,
+        hasBuilding,
         ax: s.px + s.rx * pitDir * (gh + aOff),
         az: s.pz + s.rz * pitDir * (gh + aOff),
         px: s.px + s.rx * pitDir * (gh + boxLaneExtra),
         pz: s.pz + s.rz * pitDir * (gh + boxLaneExtra),
         wx: s.px + s.rx * pitDir * (gh + 1.85),
         wz: s.pz + s.rz * pitDir * (gh + 1.85),
-        py: s.py, yaw: s.yaw,
+        py: s.py,
+        bankRad: s.bankRad,
+        gh,
+        yaw: s.yaw,
         hex: TEAM_AWNING_COLORS[g % TEAM_AWNING_COLORS.length],
-        rx: s.rx, rz: s.rz,
+        rx: s.rx,
+        rz: s.rz,
       });
     }
 
     if (validGarages.length > 0) {
       const bCount = validGarages.filter((vg) => vg.hasBuilding).length;
       const bMesh = bCount > 0 ? new THREE.InstancedMesh(bGeo, bMat, bCount) : null;
+      const bayMesh = bCount > 0 ? new THREE.InstancedMesh(bayGeo, bayMat, bCount) : null;
       const aMesh = new THREE.InstancedMesh(aGeo, aMat, validGarages.length);
       const boxMesh = new THREE.InstancedMesh(boxGeo, boxMat, validGarages.length);
       const boomMesh = new THREE.InstancedMesh(boomGeo, gateMat, validGarages.length);
@@ -1931,18 +1979,34 @@ export class TrackRuntime2026 {
       const dummy = new THREE.Object3D();
       const col = new THREE.Color();
       let bi = 0;
+      let bayI = 0;
       let ci = 0;
       let canI = 0;
       let legI = 0;
+      const bOff = isTrackSideGarages ? 5.45 : 16.6;
+      const bayWallShift = isTrackSideGarages ? bWidth * 0.5 + 0.06 : -(bWidth * 0.5 + 0.06);
 
       for (let i = 0; i < validGarages.length; i++) {
         const vg = validGarages[i];
+        const bankSin = Math.sin(vg.bankRad);
+        const bY = vg.py + bankSin * pitDir * (vg.gh + bOff);
         if (bMesh && vg.hasBuilding) {
-          dummy.position.set(vg.bx, vg.py + bHeight * 0.5, vg.bz);
+          dummy.position.set(vg.bx, bY + bHeight * 0.5, vg.bz);
           dummy.rotation.set(0, vg.yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           bMesh.setMatrixAt(bi++, dummy.matrix);
+          if (bayMesh) {
+            dummy.position.set(
+              vg.bx + vg.rx * pitDir * bayWallShift,
+              bY + 1.55,
+              vg.bz + vg.rz * pitDir * bayWallShift
+            );
+            dummy.rotation.set(0, vg.yaw, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            bayMesh.setMatrixAt(bayI++, dummy.matrix);
+          }
         }
 
         dummy.position.set(vg.ax, vg.py + 3.85, vg.az);
@@ -1952,7 +2016,8 @@ export class TrackRuntime2026 {
         aMesh.setMatrixAt(i, dummy.matrix);
         aMesh.setColorAt(i, col.setHex(vg.hex));
 
-        dummy.position.set(vg.px, vg.py + 0.036, vg.pz);
+        const boxY = vg.py + bankSin * pitDir * (vg.gh + boxLaneExtra) + 0.045;
+        dummy.position.set(vg.px, boxY, vg.pz);
         dummy.rotation.set(0, vg.yaw, 0);
         dummy.updateMatrix();
         boxMesh.setMatrixAt(i, dummy.matrix);
@@ -1995,6 +2060,7 @@ export class TrackRuntime2026 {
         canopyLegMesh.count = legI;
         toFreeze.push(canopyMesh, canopyLegMesh);
       }
+      if (bayMesh) toFreeze.unshift(bayMesh);
       if (bMesh) toFreeze.unshift(bMesh);
       for (const m of toFreeze) {
         m.instanceMatrix.needsUpdate = true;

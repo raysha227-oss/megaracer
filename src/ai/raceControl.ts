@@ -5,6 +5,35 @@ import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, getPitFa
 import { deltaT, forwardDeltaT, getTeamGarageFrac, isInRangeT, wrapT, type FrenetSample, type TrackData2026, type TrackRuntime2026 } from '../track/trackRuntime2026';
 import { driverFullName, type RaceEngineer } from '../radio/raceEngineer';
 import type { QualifyingGridSlot } from '../hub/SessionHub';
+import {
+  buildCornerFeatures,
+  RL_NUM_FEATURES,
+  selectCornerRacingLine,
+  type RacingLineId,
+} from './racingLinePolicy';
+
+export type { RacingLineId };
+
+export interface CornerZone {
+  id: number;
+  entryT: number;
+  apexT: number;
+  exitT: number;
+  turnDir: -1 | 1;
+  peakCurv: number;
+  minSpeedMs: number;
+  isTurn1: boolean;
+  isChicane: boolean;
+  isHeavyBraking: boolean;
+  exitStraightM: number;
+}
+
+interface LineLut {
+  lat: Float32Array;
+  curv: Float32Array;
+  slope: Float32Array;
+  speed: Float32Array;
+}
 
 const REAL_F1_POLE_SEC: Record<string, number> = {
   melbourne: 78.518, shanghai: 92.064, suzuka: 88.778, miami: 87.798, montreal: 72.578,
@@ -133,6 +162,13 @@ export interface GridRacer {
   qualiLockedPos: number | null;
   qualiLockedBestLapSec: number | null;
   teamOrderYieldTimerSec?: number;
+  teamOrderYieldTargetId?: string | null;
+  teamOrderYieldSide?: -1 | 0 | 1;
+  activeLine: RacingLineId;
+  prevLine: RacingLineId;
+  lineBlend: number;
+  committedCornerId: number;
+  lineSelectSeed: number;
 }
 
 export interface QualiStageSummary {
@@ -231,7 +267,19 @@ export class RaceControl2026 {
   private readonly idealSpeedBase = new Float32Array(1024);
   private readonly safeMinLatLut = new Float32Array(1024);
   private readonly safeMaxLatLut = new Float32Array(1024);
+  private readonly racingLines: [LineLut, LineLut, LineLut, LineLut] = [
+    { lat: this.idealLat, curv: this.idealCurv, slope: this.idealSlopeRad, speed: this.idealSpeedBase },
+    { lat: new Float32Array(1024), curv: new Float32Array(1024), slope: new Float32Array(1024), speed: new Float32Array(1024) },
+    { lat: new Float32Array(1024), curv: new Float32Array(1024), slope: new Float32Array(1024), speed: new Float32Array(1024) },
+    { lat: new Float32Array(1024), curv: new Float32Array(1024), slope: new Float32Array(1024), speed: new Float32Array(1024) },
+  ];
+  public corners: CornerZone[] = [];
   private readonly tmpIdeal = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpSel = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpSelFf = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpLineA = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpLineB = { lat: 0, curv: 0, slope: 0, speed: 60 };
+  private readonly tmpRlFeatures = new Float64Array(RL_NUM_FEATURES);
   private readonly tmpBounds = { minLat: -4.0, maxLat: 4.0 };
   public qualiPhase: 'Q1' | 'Q2' | 'Q3' = 'Q1';
   public qualiCutPosition: number | null = null;
@@ -399,6 +447,13 @@ export class RaceControl2026 {
           qualiEliminatedIn: null,
           qualiLockedPos: null,
           qualiLockedBestLapSec: null,
+          teamOrderYieldTargetId: null,
+          teamOrderYieldSide: 0,
+          activeLine: 0,
+          prevLine: 0,
+          lineBlend: 1,
+          committedCornerId: -1,
+          lineSelectSeed: ((drv.number * 37 + flat.length * 13) % 97) / 97,
         };
         r.state.teamPitBoxT = teamBoxT;
         flat.push(r);
@@ -516,21 +571,21 @@ export class RaceControl2026 {
     let mx = 1.0;
     for (const s of [-1, 1] as const) {
       const bSide = this.track.getBarrierHalfWidthAt ? this.track.getBarrierHalfWidthAt(wt, s) : hw + 4.0;
-      const wallSafe = Math.max(0.8, bSide - 1.48);
+      const wallSafe = Math.max(0.8, bSide - 1.56);
       const surfEdge = this.track.getSurfaceAt(wt, s * (hw + 0.18));
       const surfOuter = this.track.getSurfaceAt(wt, s * (hw + 0.55));
       const surfFar = this.track.getSurfaceAt(wt, s * (hw + 0.92));
+      void surfFar;
       let bound: number;
       if (bSide - hw < 2.4 || hw < 5.2) {
         bound = Math.min(hw - 1.28, wallSafe);
       } else if (
         (surfEdge === 'kerb' || surfEdge === 'painted') &&
-        (surfOuter === 'kerb' || surfOuter === 'painted') &&
-        (surfFar === 'kerb' || surfFar === 'painted')
+        (surfOuter === 'kerb' || surfOuter === 'painted')
       ) {
-        bound = Math.min(hw - 0.65, wallSafe);
+        bound = Math.min(hw - 0.62, wallSafe);
       } else if (surfEdge === 'kerb' || surfEdge === 'painted') {
-        bound = Math.min(hw - 0.95, wallSafe);
+        bound = Math.min(hw - 0.92, wallSafe);
       } else {
         bound = Math.min(hw - 1.38, wallSafe);
       }
@@ -756,13 +811,13 @@ export class RaceControl2026 {
     const spanWide = Math.max(2, Math.round(15.0 / dsNom));
     const spanMed = Math.max(2, Math.round(10.0 / dsNom));
     const spanTight = Math.max(1, Math.round(6.0 / dsNom));
-    const calcChordCurv = (i: number, sp: number): number => {
+    const calcChordCurv = (pxA: Float64Array, pzA: Float64Array, i: number, sp: number): number => {
       const a = (i - sp + N) % N;
       const b = (i + sp) % N;
-      const v1x = px[i] - px[a];
-      const v1z = pz[i] - pz[a];
-      const v2x = px[b] - px[i];
-      const v2z = pz[b] - pz[i];
+      const v1x = pxA[i] - pxA[a];
+      const v1z = pzA[i] - pzA[a];
+      const v2x = pxA[b] - pxA[i];
+      const v2z = pzA[b] - pzA[i];
       const l1 = Math.max(0.5, Math.hypot(v1x, v1z));
       const l2 = Math.max(0.5, Math.hypot(v2x, v2z));
       const t1x = v1x / l1;
@@ -771,111 +826,283 @@ export class RaceControl2026 {
       const t2z = v2z / l2;
       return ((t2x - t1x) * (-t1z) + (t2z - t1z) * t1x) / (0.5 * (l1 + l2));
     };
-    for (let i = 0; i < N; i++) {
-      const nxt = (i + 1) % N;
-      ds[i] = Math.max(0.5, Math.hypot(px[nxt] - px[i], pz[nxt] - pz[i]));
-      const kw = calcChordCurv(i, spanWide);
-      const km = calcChordCurv(i, spanMed);
-      const kt = calcChordCurv(i, spanTight);
-      const absTrkC = Math.abs(trkCurvN[i]);
-      const blend = clamp(Math.max((Math.abs(km) - 0.018) / 0.014, (absTrkC - 0.044) / 0.012), 0, 1);
-      rawCurv[i] = kw * (1 - blend) + kt * blend;
-    }
-    for (let i = 0; i < N; i++) {
-      const cSm = 0.25 * rawCurv[(i - 1 + N) % N] + 0.5 * rawCurv[i] + 0.25 * rawCurv[(i + 1) % N];
-      this.idealCurv[i] = clamp(cSm, -0.14, 0.14);
-      const m2 = (i - 2 + N) % N;
-      const p2 = (i + 2) % N;
-      const dpx = px[p2] - px[m2];
-      const dpz = pz[p2] - pz[m2];
-      this.idealSlopeRad[i] = clamp(Math.atan2(dpx * rxArr[i] + dpz * rzArr[i], dpx * txArr[i] + dpz * tzArr[i]), -0.28, 0.28);
-    }
 
-    const spanChicane = Math.max(2, Math.round(35.0 / dsNom));
-    const chicaneGuard = new Uint8Array(N);
-    for (let i = 0; i < N; i++) {
-      const c0 = trkCurvN[i];
-      if (Math.abs(c0) <= 0.046) continue;
-      for (let d = 1; d <= spanChicane; d++) {
-        const j = (i + d) % N;
-        const c1 = trkCurvN[j];
-        if (c0 * c1 < 0 && Math.abs(c1) > 0.046) {
-          for (let k = 0; k <= d; k++) chicaneGuard[(i + k) % N] = 1;
-          break;
-        }
+    const solveLineKinematics = (latIn: ArrayLike<number>, lut: LineLut): number => {
+      for (let i = 0; i < N; i++) {
+        const lat = clamp(latIn[i], this.safeMinLatLut[i], this.safeMaxLatLut[i]);
+        lut.lat[i] = lat;
+        this.track.sampleAt(i / N, this.tmpSample);
+        px[i] = this.tmpSample.px + this.tmpSample.rx * lat;
+        pz[i] = this.tmpSample.pz + this.tmpSample.rz * lat;
       }
-    }
-
-    // 2-Pass Forward-Backward Optimal Velocity Profile matching f1Physics.ts 1.00G baseline (zero double-counting!)
-    const v = new Float64Array(N);
-    const envG = 1.00;
-    const m = 18.4;
-    for (let i = 0; i < N; i++) {
-      let absC = Math.abs(this.idealCurv[i]);
-      const nxtC = this.idealCurv[(i + spanTight) % N];
-      if (this.idealCurv[i] * nxtC < 0 && absC > 0.025 && Math.abs(nxtC) > 0.025) {
-        absC = Math.max(absC, absC * 1.15);
-      }
-      if (chicaneGuard[i]) {
-        absC = Math.max(absC, Math.abs(rawCurv[i]) * 1.15, 0.030);
-      }
-      if (absC < 0.001) {
-        v[i] = 99;
-        continue;
-      }
-      let vc = 45;
-      for (let k = 0; k < 4; k++) {
-        const aeroSq = Math.min(1.52, (vc / 75) * (vc / 75));
-        const aeroA = 3.88 * 9.81 * aeroSq;
-        const fCap = 0.482 * m * Math.pow((0.482 * m + 0.43 * aeroA) / (0.482 * m), 0.90) * envG;
-        const rCap = 0.518 * m * Math.pow((0.518 * m + 0.57 * aeroA) / (0.518 * m), 0.90) * envG;
-        const bankHelp =
-          Math.abs(bank[i]) > 0.002
-            ? -Math.sin(bank[i]) * 9.81 * Math.sign(this.idealCurv[i])
-            : 0;
-        vc = clamp(Math.sqrt(Math.max(4, fCap + rCap + bankHelp) / absC), 10, 99);
-      }
-      if (vc >= 83.0 && absC <= 0.022) {
-        v[i] = 99;
-      } else {
-        const hwHere = this.track.getHalfWidthAt(i / N);
-        const margin =
-          hwHere < 5.2 && absC > 0.022
-            ? 0.85
-            : absC > 0.038
-              ? 0.92
-              : absC > 0.024
-                ? 0.96
-                : 0.995;
-        v[i] = vc * margin;
-      }
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = N - 1; i >= 0; i--) {
-        const nxt = (i + 1) % N;
-        const vRef = v[nxt];
-        const vMid = Math.min(92, vRef + 1.8);
-        const aeroSq = Math.min(1.52, (vMid / 75) * (vMid / 75));
-        const aeroDragB = 0.000738 * vMid * vMid;
-        const engBrkB = 2.6 + 3.8 * Math.min(1, vMid / 85);
-        const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.96 + 0.88 * (aeroDragB + engBrkB);
-        v[i] = Math.min(v[i], Math.sqrt(vRef * vRef + 2 * aBrk * ds[i]));
-      }
-    }
-    const vEst = new Float64Array(v);
-    for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < N; i++) {
         const nxt = (i + 1) % N;
-        const sp = vEst[i];
-        const drive = Math.min(20.5, 680 / Math.max(12, sp)) - 0.000738 * 0.86 * sp * sp;
-        vEst[nxt] = Math.min(vEst[nxt], Math.sqrt(Math.max(1, sp * sp + 2 * Math.max(1.4, drive) * ds[i])));
+        ds[i] = Math.max(0.5, Math.hypot(px[nxt] - px[i], pz[nxt] - pz[i]));
+        const kw = calcChordCurv(px, pz, i, spanWide);
+        const km = calcChordCurv(px, pz, i, spanMed);
+        const kt = calcChordCurv(px, pz, i, spanTight);
+        const blend = clamp((Math.abs(km) - 0.022) / 0.016, 0, 1);
+        rawCurv[i] = kw * (1 - blend) + kt * blend;
+      }
+      for (let i = 0; i < N; i++) {
+        const cSm = 0.25 * rawCurv[(i - 1 + N) % N] + 0.5 * rawCurv[i] + 0.25 * rawCurv[(i + 1) % N];
+        lut.curv[i] = clamp(cSm, -0.14, 0.14);
+        const m2 = (i - 2 + N) % N;
+        const p2 = (i + 2) % N;
+        const dpx = px[p2] - px[m2];
+        const dpz = pz[p2] - pz[m2];
+        lut.slope[i] = clamp(Math.atan2(dpx * rxArr[i] + dpz * rzArr[i], dpx * txArr[i] + dpz * tzArr[i]), -0.28, 0.28);
+      }
+
+      const v = new Float64Array(N);
+      const envG = 1.00;
+      const m = 18.4;
+      for (let i = 0; i < N; i++) {
+        let absC = Math.abs(lut.curv[i]);
+        const nxtC = lut.curv[(i + spanTight) % N];
+        // Light S-bend transient weight-transfer factor ONLY on actual straightened path curvature
+        if (lut.curv[i] * nxtC < 0 && absC > 0.028 && Math.abs(nxtC) > 0.028) {
+          absC *= 1.12;
+        }
+        if (absC < 0.001) {
+          v[i] = 99;
+          continue;
+        }
+        let vc = 45;
+        for (let k = 0; k < 4; k++) {
+          const aeroSq = Math.min(1.52, (vc / 75) * (vc / 75));
+          const aeroA = 3.88 * 9.81 * aeroSq;
+          const fCap = 0.482 * m * Math.pow((0.482 * m + 0.43 * aeroA) / (0.482 * m), 0.90) * envG;
+          const rCap = 0.518 * m * Math.pow((0.518 * m + 0.57 * aeroA) / (0.518 * m), 0.90) * envG;
+          const bankHelp =
+            Math.abs(bank[i]) > 0.002
+              ? -Math.sin(bank[i]) * 9.81 * Math.sign(lut.curv[i])
+              : 0;
+          vc = clamp(Math.sqrt(Math.max(4, fCap + rCap + bankHelp) / absC), 10, 99);
+        }
+        // Genuine flat-out fast corners & straightened chicanes!
+        if (vc >= 80.5 && absC <= 0.0175) {
+          v[i] = 99;
+        } else {
+          const hwHere = this.track.getHalfWidthAt(i / N);
+          const margin =
+            hwHere < 5.2 && absC > 0.022
+              ? 0.85
+              : absC > 0.036
+                ? 0.90
+                : absC > 0.022
+                  ? 0.94
+                  : 0.992;
+          v[i] = vc * margin;
+        }
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = N - 1; i >= 0; i--) {
+          const nxt = (i + 1) % N;
+          const vRef = v[nxt];
+          const vMid = Math.min(92, vRef + 1.8);
+          const aeroSq = Math.min(1.52, (vMid / 75) * (vMid / 75));
+          const aeroDragB = 0.000738 * vMid * vMid;
+          const engBrkB = 2.6 + 3.8 * Math.min(1, vMid / 85);
+          const aBrk = (17.6 + 3.95 * 3.88 * aeroSq) * 0.96 + 0.88 * (aeroDragB + engBrkB);
+          v[i] = Math.min(v[i], Math.sqrt(vRef * vRef + 2 * aBrk * ds[i]));
+        }
+      }
+      const vEst = new Float64Array(v);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < N; i++) {
+          const nxt = (i + 1) % N;
+          const sp = vEst[i];
+          const drive = Math.min(20.5, 680 / Math.max(12, sp)) - 0.000738 * 0.86 * sp * sp;
+          vEst[nxt] = Math.min(vEst[nxt], Math.sqrt(Math.max(1, sp * sp + 2 * Math.max(1.4, drive) * ds[i])));
+        }
+      }
+      let lapSec = 0;
+      for (let i = 0; i < N; i++) {
+        lut.speed[i] = v[i];
+        lapSec += ds[i] / Math.max(5, vEst[i]);
+      }
+      return lapSec;
+    };
+
+    // Solve Line 0 (OPTIMAL Menger minimum-curvature line)
+    const optLapSec = solveLineKinematics(this.idealLat, this.racingLines[0]);
+
+    // Extract CornerZone topology from Line 0
+    const rawCorners: Array<{ sIdx: number; eIdx: number; apexIdx: number; dir: -1 | 1; peakC: number; minV: number }> = [];
+    let cStart = -1;
+    let cDir: -1 | 1 = 1;
+    let cPeak = 0;
+    let cApex = 0;
+    let cMinV = 999;
+    const thrC = 0.013;
+    for (let i = 0; i < N; i++) {
+      const cv = this.idealCurv[i];
+      const ac = Math.abs(cv);
+      const sd: -1 | 1 = cv >= 0 ? 1 : -1;
+      if (ac > thrC) {
+        if (cStart < 0) {
+          cStart = i;
+          cDir = sd;
+          cPeak = ac;
+          cApex = i;
+          cMinV = this.idealSpeedBase[i];
+        } else if (sd === cDir) {
+          if (ac > cPeak) {
+            cPeak = ac;
+            cApex = i;
+          }
+          if (this.idealSpeedBase[i] < cMinV) cMinV = this.idealSpeedBase[i];
+        } else {
+          rawCorners.push({ sIdx: cStart, eIdx: (i - 1 + N) % N, apexIdx: cApex, dir: cDir, peakC: cPeak, minV: cMinV });
+          cStart = i;
+          cDir = sd;
+          cPeak = ac;
+          cApex = i;
+          cMinV = this.idealSpeedBase[i];
+        }
+      } else if (cStart >= 0) {
+        rawCorners.push({ sIdx: cStart, eIdx: (i - 1 + N) % N, apexIdx: cApex, dir: cDir, peakC: cPeak, minV: cMinV });
+        cStart = -1;
       }
     }
-    let optLapSec = 0;
-    for (let i = 0; i < N; i++) {
-      this.idealSpeedBase[i] = v[i];
-      optLapSec += ds[i] / Math.max(5, vEst[i]);
+    if (cStart >= 0) {
+      rawCorners.push({ sIdx: cStart, eIdx: N - 1, apexIdx: cApex, dir: cDir, peakC: cPeak, minV: cMinV });
     }
+    // Merge same-sign segments separated by < 22m
+    const merged: typeof rawCorners = [];
+    for (const rc of rawCorners) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.dir === rc.dir && forwardDeltaT(prev.eIdx / N, rc.sIdx / N) * lenM < 22) {
+        prev.eIdx = rc.eIdx;
+        if (rc.peakC > prev.peakC) {
+          prev.peakC = rc.peakC;
+          prev.apexIdx = rc.apexIdx;
+        }
+        prev.minV = Math.min(prev.minV, rc.minV);
+      } else {
+        merged.push({ ...rc });
+      }
+    }
+    this.corners = [];
+    let t1Assigned = false;
+    for (let k = 0; k < merged.length; k++) {
+      const c = merged[k];
+      const nxt = merged[(k + 1) % merged.length];
+      const gapToNextM = forwardDeltaT(c.eIdx / N, nxt.sIdx / N) * lenM;
+      const isChicane = c.dir !== nxt.dir && gapToNextM < 45;
+      const apexT = c.apexIdx / N;
+      const isTurn1 = !t1Assigned && apexT > 0.015 && c.minV < 65;
+      if (isTurn1) t1Assigned = true;
+      this.corners.push({
+        id: k,
+        entryT: c.sIdx / N,
+        apexT,
+        exitT: c.eIdx / N,
+        turnDir: c.dir,
+        peakCurv: c.peakC * c.dir,
+        minSpeedMs: c.minV,
+        isTurn1,
+        isChicane,
+        isHeavyBraking: c.minV < 48,
+        exitStraightM: Math.max(0, Math.min(lenM * 0.4, gapToNextM)),
+      });
+    }
+
+    // Build smooth periodic helper for alternate racing lines 1 (INSIDE), 2 (OUTSIDE), 3 (SWITCHBACK)
+    const smoothPeriodic = (arr: Float64Array, passes: number): void => {
+      const tmp = new Float64Array(N);
+      for (let p = 0; p < passes; p++) {
+        for (let i = 0; i < N; i++) {
+          tmp[i] = 0.25 * arr[(i - 1 + N) % N] + 0.5 * arr[i] + 0.25 * arr[(i + 1) % N];
+        }
+        for (let i = 0; i < N; i++) {
+          arr[i] = clamp(tmp[i], this.safeMinLatLut[i], this.safeMaxLatLut[i]);
+        }
+      }
+    };
+
+    const latInside = new Float64Array(this.idealLat);
+    const latOutside = new Float64Array(this.idealLat);
+    const latSwitch = new Float64Array(this.idealLat);
+
+    const smoothstepLocal = (x: number): number => {
+      const cx = x < 0 ? 0 : x > 1 ? 1 : x;
+      return cx * cx * (3 - 2 * cx);
+    };
+
+    for (const c of this.corners) {
+      const d = c.turnDir; // +1 right turn, -1 left turn
+      const inEntryM = 65;
+      const inExitM = 25;
+      const outEntryM = 55;
+      const outExitM = 35;
+      const swEntryM = 60;
+      const swExitM = 45;
+      const cornerSpanM = Math.max(8, forwardDeltaT(c.entryT, c.exitT) * lenM);
+      const lateApexShiftM = clamp(14 + (c.isHeavyBraking ? 10 : 4), 12, cornerSpanM * 0.55);
+      const lateApexT = wrapT(c.apexT + lateApexShiftM / lenM);
+
+      const applyEnvelope = (
+        arr: Float64Array,
+        startT: number,
+        endT: number,
+        fn: (u: number, idx: number, opt: number, mn: number, mx: number) => number
+      ): void => {
+        const span = Math.max(1e-4, forwardDeltaT(startT, endT));
+        const steps = Math.max(4, Math.ceil(span * N));
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const t = wrapT(startT + u * span);
+          const idx = Math.floor(t * N) % N;
+          const opt = this.idealLat[idx];
+          arr[idx] = clamp(fn(u, idx, opt, this.safeMinLatLut[idx], this.safeMaxLatLut[idx]), this.safeMinLatLut[idx], this.safeMaxLatLut[idx]);
+        }
+      };
+
+      // Line 1: INSIDE defensive / dive-bomb apex line
+      applyEnvelope(latInside, wrapT(c.entryT - inEntryM / lenM), wrapT(c.exitT + inExitM / lenM), (u, _idx, opt, mn, mx) => {
+        const env = 0.5 * (1 - Math.cos(Math.PI * 2 * u));
+        const target = d > 0 ? mx - 0.15 : mn + 0.15;
+        return opt + (target - opt) * env * 0.85;
+      });
+
+      // Line 2: OUTSIDE high-momentum carry / wide T1 sweep
+      applyEnvelope(latOutside, wrapT(c.entryT - outEntryM / lenM), wrapT(c.exitT + outExitM / lenM), (u, _idx, opt, mn, mx) => {
+        const env = 0.5 * (1 - Math.cos(Math.PI * 2 * u));
+        const shift = -d * 3.1;
+        const target = d > 0 ? Math.max(mn + 0.25, opt + shift) : Math.min(mx - 0.25, opt + shift);
+        return opt + (target - opt) * env * 0.90;
+      });
+
+      // Line 3: SWITCHBACK (wide entry -> delayed late apex -> straighter exit drive!)
+      const swStartT = wrapT(c.entryT - swEntryM / lenM);
+      const swEndT = wrapT(c.exitT + swExitM / lenM);
+      const swSpan = Math.max(1e-4, forwardDeltaT(swStartT, swEndT));
+      const apexFrac = clamp(forwardDeltaT(swStartT, lateApexT) / swSpan, 0.35, 0.78);
+      applyEnvelope(latSwitch, swStartT, swEndT, (u, _idx, opt, mn, mx) => {
+        const wideTarget = d > 0 ? Math.max(mn + 0.25, opt - d * 3.0) : Math.min(mx - 0.25, opt - d * 3.0);
+        const insideTarget = d > 0 ? mx - 0.15 : mn + 0.15;
+        if (u < apexFrac) {
+          const v = u / apexFrac;
+          const entryWide = Math.sin(Math.min(1, v * 1.45) * Math.PI * 0.5);
+          const cutIn = v > 0.55 ? smoothstepLocal((v - 0.55) / 0.45) : 0;
+          const goal = wideTarget * (1 - cutIn) + insideTarget * cutIn;
+          return opt + (goal - opt) * (0.25 + 0.75 * entryWide);
+        }
+        const v = (u - apexFrac) / Math.max(1e-4, 1 - apexFrac);
+        const outBlend = smoothstepLocal(v);
+        return insideTarget * (1 - outBlend) + opt * outBlend;
+      });
+    }
+
+    smoothPeriodic(latInside, 3);
+    smoothPeriodic(latOutside, 3);
+    smoothPeriodic(latSwitch, 3);
+    solveLineKinematics(latInside, this.racingLines[1]);
+    solveLineKinematics(latOutside, this.racingLines[2]);
+    solveLineKinematics(latSwitch, this.racingLines[3]);
+
     // Mild equal Real-F1 calibration ONLY if GeoJSON track geometry is slightly slow vs official 2026 F1 pole
     const poleSec = REAL_F1_POLE_SEC[this.track.data.id] ?? 85;
     const qualiEst = optLapSec * 0.945;
@@ -906,6 +1133,48 @@ export class RaceControl2026 {
     this.tmpIdeal.slope = this.idealSlopeRad[i0] + (this.idealSlopeRad[i1] - this.idealSlopeRad[i0]) * a;
     this.tmpIdeal.speed = this.idealSpeedBase[i0] + (this.idealSpeedBase[i1] - this.idealSpeedBase[i0]) * a;
     return this.tmpIdeal;
+  }
+
+  public sampleRacingLine(
+    lineId: RacingLineId,
+    t: number,
+    out: { lat: number; curv: number; slope: number; speed: number }
+  ): { lat: number; curv: number; slope: number; speed: number } {
+    const lut = this.racingLines[lineId] ?? this.racingLines[0];
+    const N = this.idealN;
+    const f = wrapT(t) * N;
+    const i0 = Math.floor(f) % N;
+    const i1 = (i0 + 1) % N;
+    const a = f - Math.floor(f);
+    out.lat = lut.lat[i0] + (lut.lat[i1] - lut.lat[i0]) * a;
+    out.curv = lut.curv[i0] + (lut.curv[i1] - lut.curv[i0]) * a;
+    out.slope = lut.slope[i0] + (lut.slope[i1] - lut.slope[i0]) * a;
+    out.speed = lut.speed[i0] + (lut.speed[i1] - lut.speed[i0]) * a;
+    return out;
+  }
+
+  private sampleBlendedLine(
+    fromId: RacingLineId,
+    toId: RacingLineId,
+    alpha: number,
+    t: number,
+    out: { lat: number; curv: number; slope: number; speed: number }
+  ): { lat: number; curv: number; slope: number; speed: number } {
+    const u = clamp(alpha, 0, 1);
+    if (fromId === toId || u >= 0.999) {
+      return this.sampleRacingLine(toId, t, out);
+    }
+    if (u <= 0.001) {
+      return this.sampleRacingLine(fromId, t, out);
+    }
+    const su = u * u * (3 - 2 * u);
+    const a = this.sampleRacingLine(fromId, t, this.tmpLineA);
+    const b = this.sampleRacingLine(toId, t, this.tmpLineB);
+    out.lat = a.lat + (b.lat - a.lat) * su;
+    out.curv = a.curv + (b.curv - a.curv) * su;
+    out.slope = a.slope + (b.slope - a.slope) * su;
+    out.speed = a.speed + (b.speed - a.speed) * su;
+    return out;
   }
 
   private getQualiStageEvolution(phase: 'Q1' | 'Q2' | 'Q3' = this.qualiPhase): number {
@@ -2280,17 +2549,34 @@ export class RaceControl2026 {
 
     const lenM = this.track.lengthMeters;
     const p = this.player;
-    if (this.teamOrderCooldownSec <= 0 && this.flag === 'GREEN' && p.state.lap >= 1) {
+    if (this.teamOrderCooldownSec <= 0 && this.flag === 'GREEN' && (p.state.lap >= 2 || p.state.totalProgress * lenM > 900)) {
       const mate = this.racers.find((o) => !o.isPlayer && o.teamId === p.teamId && !o.state.retired && !isInsidePitLane(o.state.pitState));
       if (mate) {
         const gapM = (mate.state.totalProgress - p.state.totalProgress) * lenM;
-        const playerFaster = p.state.speedMs > mate.state.speedMs + 1.8 || p.state.tyreWear + 0.12 < mate.state.tyreWear;
+        this.track.sampleAt(mate.state.t, this.tmpSample);
+        const curvAtMate = Math.abs(this.tmpSample.curv);
+        const playerFaster =
+          p.state.tyreWear + 0.10 < mate.state.tyreWear ||
+          (p.state.speedMs > mate.state.speedMs + 2.2 && curvAtMate < 0.012);
         const mateFaster = mate.state.speedMs > p.state.speedMs + 2.8 && mate.state.tyreWear + 0.14 < p.state.tyreWear;
-        if (gapM > 4.0 && gapM < 32.0 && playerFaster) {
-          mate.teamOrderYieldTimerSec = 4.5;
+        // Never trigger team orders if a non-teammate rival is right behind mate (prevents multi-car stoppage!)
+        let trainBehindMate = false;
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o === mate || o === p || o.teamId === mate.teamId || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const behindM = (mate.state.totalProgress - o.state.totalProgress) * lenM;
+          if (behindM > 0 && behindM < 16.0) {
+            trainBehindMate = true;
+            break;
+          }
+        }
+        if (gapM > 4.0 && gapM < 24.0 && playerFaster && !trainBehindMate) {
+          mate.teamOrderYieldTimerSec = 3.2;
+          mate.teamOrderYieldTargetId = p.driverId;
+          mate.teamOrderYieldSide = 0;
           this.teamOrderCooldownSec = 45;
           this.engineer.reportTeamOrder(`Team orders — ${driverFullName(mate.driverCode)} has been told to let you through.`, nowMs, mate.driverCode, 'LET_PASS');
-        } else if (gapM < -4.0 && gapM > -26.0 && mateFaster) {
+        } else if (gapM < -4.0 && gapM > -24.0 && mateFaster) {
           this.teamOrderCooldownSec = 45;
           this.engineer.reportTeamOrder(`${driverFullName(mate.driverCode)} is on fresher tyres — let your teammate through.`, nowMs, mate.driverCode, 'YIELD');
         }
@@ -2763,9 +3049,78 @@ export class RaceControl2026 {
     return true;
   }
 
+  /** Shared damped bicycle-model + Stanley + yaw-PD steering helper used across racing, pit exit, and tunnel. */
+  private computeDampedBicycleSteer(
+    r: GridRacer,
+    dt: number,
+    targetLat: number,
+    refCurv: number,
+    refSlope: number,
+    gripRatio: number,
+    maxSteerSlew: number,
+    stanleyGain: number,
+    isStraight: boolean
+  ): number {
+    const L = r.state.teamPerf.wheelbaseM ?? 3.38;
+    const aeroSq = Math.min(1.52, (r.state.speedMs / 75.0) * (r.state.speedMs / 75.0));
+    const aeroA = 3.88 * 9.81 * aeroSq;
+    const mBase = 18.4;
+    const fCapEst = 0.482 * mBase * Math.pow((0.482 * mBase + 0.43 * aeroA) / (0.482 * mBase), 0.90);
+    const rCapEst = 0.518 * mBase * Math.pow((0.518 * mBase + 0.57 * aeroA) / (0.518 * mBase), 0.90);
+    const estLat = (fCapEst + rCapEst) * 1.00;
+    const ayMax = Math.max(10, estLat * gripRatio);
+    const ayReq = r.state.speedMs * r.state.speedMs * refCurv;
+    const loadFrac = clamp(Math.abs(ayReq) / ayMax, 0, 0.94);
+    const slipDiff =
+      Math.sign(ayReq) *
+      (0.098 - 0.076) *
+      ((0.5 * Math.log((1 + loadFrac) / (1 - loadFrac))) / 1.72) *
+      1.25;
+    const ackAng = Math.atan((L * estLat) / Math.max(32, r.state.speedMs * r.state.speedMs));
+    const hsTaper = 1.0 - 0.54 * clamp((r.state.speedMs - 36) / 48, 0, 1);
+    const lowSpeedLockBonus = 0.12 * (1 - clamp((r.state.speedMs - 16) / 16, 0, 1));
+    const maxFrontAngle = clamp(ackAng + 0.098 * 1.05 * hsTaper + lowSpeedLockBonus, 0.048, 0.60);
+    const neededFrontAngle = Math.atan(refCurv * L) + slipDiff;
+    const ffNorm = clamp(neededFrontAngle / Math.max(0.045, maxFrontAngle), -0.96, 0.96);
+
+    const speedRatio = clamp(r.state.speedMs / 98.5, 0, 1);
+    const maxTargetHdg = 0.48 - 0.20 * speedRatio;
+    const latErr = targetLat - r.state.lateralOffset;
+    const stanleyTerm = Math.atan2(stanleyGain * latErr, Math.max(10.0, r.state.speedMs));
+    const targetHeading = clamp(refSlope + stanleyTerm, -maxTargetHdg, maxTargetHdg);
+
+    const absSlipAngle = Math.abs(r.state.slipAngle);
+    const excessSlip = absSlipAngle > 0.055 ? Math.sign(r.state.slipAngle) * (absSlipAngle - 0.055) : 0;
+    const counterSteer = clamp(excessSlip * 2.4, -0.45, 0.45);
+    const targetYawRate = r.state.speedMs * refCurv;
+    const pdCorrection =
+      (targetHeading - r.state.headingOffset) * (3.2 + 1.2 * speedRatio) -
+      (r.state.yawRate - targetYawRate) * 0.28 +
+      counterSteer;
+    const desiredShaped = clamp(ffNorm + pdCorrection, -1, 1);
+
+    // Exact inverse of f1Physics.ts shapedSteer curve at high speed
+    const hsB = clamp((r.state.speedMs - 42) / 42, 0, 1);
+    const shapeC = 0.42 * hsB * hsB * (3 - 2 * hsB);
+    const absDs = Math.abs(desiredShaped);
+    const invAbs =
+      shapeC > 0.005
+        ? (-(1 - shapeC) + Math.sqrt((1 - shapeC) * (1 - shapeC) + 4 * shapeC * absDs)) / (2 * shapeC)
+        : absDs;
+    const rawSteer = Math.sign(desiredShaped) * invAbs;
+    let outSteer = rawSteer;
+    if (isStraight || maxSteerSlew < 100) {
+      const maxDelta = maxSteerSlew * dt;
+      outSteer = clamp(rawSteer, r.prevSteer - maxDelta, r.prevSteer + maxDelta);
+    }
+    r.prevSteer = outSteer;
+    return outSteer;
+  }
+
   /**
    * Disciplined 5-State Smart AI & Autopilot Controller:
    * - Multi-horizon braking look-ahead using true F1 lateral G grip formula
+   * - 4-line RL corner strategy (OPTIMAL, INSIDE, OUTSIDE, SWITCHBACK) with C1 blending
    * - Curvature-feedforward steering (clean apex tracking, zero oscillation)
    * - Verified clear-lane overtaking (never slashes across into rival cars!)
    * - Smooth early split around stalled/parked cars (zero start-line wing clips)
@@ -2785,6 +3140,9 @@ export class RaceControl2026 {
       return;
     }
 
+    // Advance smooth C1 blend between previous and active racing line
+    r.lineBlend = Math.min(1, r.lineBlend + 2.2 * dt);
+
     const lenM = this.track.lengthMeters;
     const halfW = this.track.getHalfWidthAt(r.state.t);
     const weatherPace = this.weather === 'WET' ? 0.95 * r.wetSkill : this.weather === 'DAMP' ? 0.97 * r.wetSkill : 1.0;
@@ -2798,23 +3156,24 @@ export class RaceControl2026 {
       this.getSectorForT(r.state.t) === this.incidentSector;
     const noOvertakeFlag = inYellowSectorAi || this.flag === 'SC' || this.flag === 'VSC';
 
-    // Sample centerline + precomputed Menger minimum-curvature racing line at current t (no double-lead!)
+    // Sample centerline + smoothly blended selected racing line at current t (no double-lead!)
     this.track.sampleAt(r.state.t, this.tmpSample);
     const curvNow = this.tmpSample.curv;
     this.track.sampleAt(wrapT(r.state.t + 36 / lenM), this.tmpSample);
     const curvAhead36 = this.tmpSample.curv;
     this.track.sampleAt(wrapT(r.state.t + 85 / lenM), this.tmpSample);
     const curvAhead85 = this.tmpSample.curv;
-    const idNowRaw = this.sampleIdealLine(r.state.t);
+    const idNowRaw = this.sampleBlendedLine(r.prevLine, r.activeLine, r.lineBlend, r.state.t, this.tmpSel);
     const idNowLat = idNowRaw.lat;
     const idNowCurv = idNowRaw.curv;
     const idNowSlope = idNowRaw.slope;
     const idNowSpeedBase = idNowRaw.speed;
     const ffLookM = clamp(r.state.speedMs * 0.082, 2.0, 6.0);
-    const idFfRaw = this.sampleIdealLine(wrapT(r.state.t + ffLookM / lenM));
+    const idFfRaw = this.sampleBlendedLine(r.prevLine, r.activeLine, r.lineBlend, wrapT(r.state.t + ffLookM / lenM), this.tmpSelFf);
+    // Smooth S-bend / chicane transition blending across curvature reversals
     const idealCurvLook =
       idNowCurv * idFfRaw.curv < 0
-        ? idNowCurv * 0.88
+        ? idNowCurv * 0.65 + idFfRaw.curv * 0.35
         : Math.abs(idFfRaw.curv) > Math.abs(idNowCurv)
           ? idNowCurv * 0.55 + idFfRaw.curv * 0.45
           : idNowCurv * 0.82 + idFfRaw.curv * 0.18;
@@ -2854,14 +3213,14 @@ export class RaceControl2026 {
       (Math.abs(r.state.lateralOffset) > halfW + 0.65 ? 0.72 : 1.0);
     const speedScale = Math.sqrt(Math.max(0.40, gripRatio)) * clamp(basePace * diffCorner, 0.84, 1.008);
     let targetSpeed = Math.min(108, idNowSpeedBase * speedScale);
-    const latOffIdeal = Math.abs(r.state.lateralOffset - idNowLat);
-    if (latOffIdeal > 2.0 && (Math.abs(idNowCurv) > 0.014 || Math.abs(curvNow) > 0.016 || Math.abs(curvAhead36) > 0.020)) {
-      targetSpeed *= clamp(1.0 - (latOffIdeal - 1.5) * 0.032, 0.84, 0.95);
+    const latOffSelected = Math.abs(r.state.lateralOffset - idNowLat);
+    // Only apply a mild safety trim if genuinely off the SELECTED line by > 2.2m in a sharp corner
+    if (latOffSelected > 2.2 && (Math.abs(idNowCurv) > 0.018 || Math.abs(curvNow) > 0.020)) {
+      targetSpeed *= clamp(1.0 - (latOffSelected - 2.2) * 0.022, 0.93, 0.97);
     }
 
     // Determine AI state & smooth ramp-rate-limited safe corner bounds (shared with Menger optimizer!)
     const distFromStart = r.state.totalProgress * lenM;
-    const edgePad = halfW < 5.0 ? 1.25 : 1.35;
     const sb = this.sampleSafeBounds(r.state.t);
     let safeMinLat = sb.minLat;
     let safeMaxLat = sb.maxLat;
@@ -2877,7 +3236,7 @@ export class RaceControl2026 {
       }
     }
 
-    if (distFromStart < 140 && this.sessionMode === 'RACE') {
+    if (distFromStart < 110 && this.sessionMode === 'RACE') {
       r.brain = 'START_AVOID';
     } else if (r.errorTimerSec > 0) {
       r.brain = 'ERROR_RECOVERY';
@@ -2893,8 +3252,8 @@ export class RaceControl2026 {
       r.brain = 'RACE_AND_DEFEND';
     }
 
-    // True Menger minimum-curvature racing line target using full safe asphalt & kerbs
-    let steerTargetLat = clamp(r.preferredLane * 0.45, -(halfW - edgePad), halfW - edgePad);
+    // Hold clean staggered grid lanes off the line (no center-funnel highway!), then track blended RL racing line!
+    let steerTargetLat = clamp(r.preferredLane * 0.92, -(halfW - 1.35), halfW - 1.35);
     if (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') {
       steerTargetLat = clamp(idNowLat, safeMinLat, safeMaxLat);
     }
@@ -2953,17 +3312,125 @@ export class RaceControl2026 {
       }
     }
 
-    // 9-point dynamic braking guard with pack-traffic safety margin (clean Lap 1 T1 braking!)
+    // RL Multi-Line Tactical Selector (commits once 35..145m before corner entry -> ZERO moving under braking!)
+    if (
+      !r.isPlayer &&
+      this.sessionMode === 'RACE' &&
+      !noOvertakeFlag &&
+      this.corners.length > 0 &&
+      r.state.pitState === 'ON_TRACK' &&
+      (r.brain === 'RACE_AND_DEFEND' || (r.brain === 'START_AVOID' && distFromStart >= 90))
+    ) {
+      let nextCorner: CornerZone | null = null;
+      let nextDistM = 9999;
+      for (let ci = 0; ci < this.corners.length; ci++) {
+        const c = this.corners[ci];
+        const dm = forwardDeltaT(r.state.t, c.entryT) * lenM;
+        if (dm < nextDistM) {
+          nextDistM = dm;
+          nextCorner = c;
+        }
+      }
+      if (nextCorner && nextDistM >= 35 && nextDistM <= 145 && r.committedCornerId !== nextCorner.id) {
+        const d = nextCorner.turnDir; // +1 right, -1 left
+        let packAhead = 0;
+        let insideBlocked = 0;
+        let outsideBlocked = 0;
+        let rivalDefendingInside = 0;
+        let closingRate = 0;
+        let attackerBehind = 0;
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o === r || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const dL = deltaT(r.state.t, o.state.t) * lenM;
+          if (dL > 2 && dL < 40) {
+            packAhead = Math.min(1, packAhead + 0.35);
+            const relLat = o.state.lateralOffset * d;
+            if (relLat > 0.6) {
+              insideBlocked = Math.max(insideBlocked, dL < 18 ? 1.0 : 0.6);
+              if (dL < 28 && relLat > 1.2) rivalDefendingInside = 1.0;
+            } else if (relLat < -0.6) {
+              outsideBlocked = Math.max(outsideBlocked, dL < 18 ? 1.0 : 0.6);
+            }
+            const cl = (r.state.speedMs - o.state.speedMs) / 8.0;
+            if (cl > closingRate) closingRate = cl;
+          } else if (dL < -2 && dL > -22 && o.state.speedMs > r.state.speedMs + 0.8) {
+            attackerBehind = 1.0;
+          }
+        }
+        const hasBattle =
+          (nextCorner.isTurn1 && r.state.lap === 1) ||
+          packAhead > 0 ||
+          attackerBehind > 0 ||
+          alongsideLeft !== null ||
+          alongsideRight !== null;
+        let chosen: RacingLineId = 0;
+        if (hasBattle) {
+          const insideAlreadyTaken =
+            (d > 0 && alongsideRight !== null) || (d < 0 && alongsideLeft !== null);
+          const outsideAlreadyTaken =
+            (d > 0 && alongsideLeft !== null) || (d < 0 && alongsideRight !== null);
+          const legalMask: readonly [boolean, boolean, boolean, boolean] = [
+            true,
+            !insideAlreadyTaken && !(halfW < 4.9 && !nextCorner.isTurn1 && insideBlocked > 0.8),
+            !outsideAlreadyTaken && halfW >= 4.6,
+            !outsideAlreadyTaken && nextCorner.isHeavyBraking && halfW >= 4.8,
+          ];
+          buildCornerFeatures(
+            {
+              isTurn1: nextCorner.isTurn1 && r.state.lap === 1,
+              packAhead,
+              insideBlocked,
+              outsideBlocked,
+              rivalDefendingInside,
+              closingRate,
+              attackerBehind,
+              exitStraightM: nextCorner.exitStraightM,
+              peakCurv: nextCorner.peakCurv,
+              aggression: r.aggression,
+              halfW,
+            },
+            this.tmpRlFeatures
+          );
+          // Deterministic T1 fan-out seed so 22 cars naturally spread across lines at Lap 1 T1
+          const useSeed =
+            nextCorner.isTurn1 && r.state.lap === 1
+              ? (r.lineSelectSeed + (r.number * 0.17 + nextCorner.id * 0.31)) % 1
+              : undefined;
+          chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, useSeed, 0.85);
+        }
+        if (chosen !== r.activeLine) {
+          r.prevLine = r.activeLine;
+          r.activeLine = chosen;
+          r.lineBlend = 0;
+        }
+        r.committedCornerId = nextCorner.id;
+      } else if (r.committedCornerId >= 0 && r.committedCornerId < this.corners.length) {
+        const curC = this.corners[r.committedCornerId];
+        const pastExitM = forwardDeltaT(curC.exitT, r.state.t) * lenM;
+        if (pastExitM > 45 && pastExitM < lenM * 0.5 && nextDistM > 145) {
+          if (r.activeLine !== 0) {
+            r.prevLine = r.activeLine;
+            r.activeLine = 0;
+            r.lineBlend = 0;
+          }
+          r.committedCornerId = -1;
+        }
+      }
+    }
+
+    // 9-point dynamic braking guard with lane-aware pack margin (no T1 grid brake domino!)
+    const aheadSameLane = closestAhead !== null && Math.abs(closestAhead.state.lateralOffset - r.state.lateralOffset) < 1.9;
     const packBrakeMult =
-      closestAhead && closestDist < 24
-        ? 0.91
+      aheadSameLane && closestDist < 16
+        ? 0.94
         : alongsideLeft || alongsideRight
-          ? 0.94
+          ? 0.985
           : 1.0;
     const lookDist = [8, 18, 32, 50, 72, 98, 130, 168, 210];
     for (let h = 0; h < lookDist.length; h++) {
       const dm = lookDist[h];
-      const vAhead = this.sampleIdealLine(wrapT(r.state.t + dm / lenM)).speed * speedScale;
+      const vAhead = this.sampleBlendedLine(r.prevLine, r.activeLine, r.lineBlend, wrapT(r.state.t + dm / lenM), this.tmpSelFf).speed * speedScale;
       const vMid = 0.5 * (r.state.speedMs + vAhead);
       const aeroMid = Math.min(1.52, (vMid / 75) * (vMid / 75));
       const aeroDragMid = 0.000738 * vMid * vMid;
@@ -3395,18 +3862,59 @@ export class RaceControl2026 {
     applyAlongsideSpace();
     if ((alongsideLeft || alongsideRight) && inOrExitingCorner) {
       if (alongsideLeft && alongsideRight) {
-        targetSpeed *= 0.89;
+        targetSpeed *= 0.945;
       } else {
         const turnSign = Math.abs(curvNow) > 0.008 ? Math.sign(curvNow) : Math.abs(curvBehind18) > 0.008 ? Math.sign(curvBehind18) : Math.sign(idNowCurv);
         const rivalOnOutside = (turnSign > 0 && alongsideLeft !== null) || (turnSign < 0 && alongsideRight !== null);
-        targetSpeed *= rivalOnOutside ? 0.87 : 0.91;
+        targetSpeed *= rivalOnOutside ? 0.955 : 0.975;
       }
     }
+    // Natural team-order yielding: straight-only gentle lift, latch one side, cancel immediately after pass, NEVER brake-check!
+    let isGentleTeamLift = false;
+    let doubleStackGentleLift = false;
     if (!r.isPlayer && (r.teamOrderYieldTimerSec ?? 0) > 0) {
-      const yieldSide = idNowCurv !== 0 ? -Math.sign(idNowCurv) : 1;
-      const yieldLat = yieldSide * Math.max(1.8, halfW - 1.55);
-      if (this.isLaneClear(r, yieldLat, -8, 12, 2.1)) steerTargetLat = yieldLat;
-      targetSpeed *= 0.86;
+      const targetMate = r.teamOrderYieldTargetId
+        ? this.racers.find((o) => o.driverId === r.teamOrderYieldTargetId) ?? null
+        : null;
+      const mateAheadM = targetMate ? (targetMate.state.totalProgress - r.state.totalProgress) * lenM : 99;
+      if (
+        !targetMate ||
+        targetMate.state.retired ||
+        isInsidePitLane(targetMate.state.pitState) ||
+        mateAheadM > 3.5 ||
+        mateAheadM < -38.0
+      ) {
+        r.teamOrderYieldTimerSec = 0;
+        r.teamOrderYieldTargetId = null;
+        r.teamOrderYieldSide = 0;
+      } else {
+        let rivalCloseBehind = false;
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o === r || o === targetMate || o.teamId === r.teamId || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const behindM = (r.state.totalProgress - o.state.totalProgress) * lenM;
+          if (behindM > 0 && behindM < 15.0 && Math.abs(o.state.lateralOffset - r.state.lateralOffset) < 2.6) {
+            rivalCloseBehind = true;
+            break;
+          }
+        }
+        const safeStraight =
+          !approachingCorner && !approachingBrake && Math.abs(curvNow) < 0.012 && Math.abs(curvAhead36) < 0.014;
+        if (safeStraight && !rivalCloseBehind) {
+          if (!r.teamOrderYieldSide) {
+            r.teamOrderYieldSide =
+              Math.abs(targetMate.state.lateralOffset) > 0.6
+                ? (targetMate.state.lateralOffset > 0 ? -1 : 1)
+                : idNowCurv !== 0
+                  ? (idNowCurv > 0 ? -1 : 1)
+                  : 1;
+          }
+          const yieldLat = r.teamOrderYieldSide * Math.max(1.8, halfW - 1.55);
+          if (this.isLaneClear(r, yieldLat, -8, 12, 2.1)) steerTargetLat = yieldLat;
+          targetSpeed = Math.min(targetSpeed, Math.max(targetMate.state.speedMs - 2.5, r.state.speedMs * 0.965));
+          isGentleTeamLift = true;
+        }
+      }
     }
     steerTargetLat = clamp(steerTargetLat, safeMinLat, safeMaxLat);
 
@@ -3470,7 +3978,7 @@ export class RaceControl2026 {
               if (rPen > matePen + 0.1) {
                 const gapBehindM = (r.state.totalProgress - mate.state.totalProgress) * lenM;
                 if (gapBehindM > 0 && gapBehindM < 65) {
-                  r.teamOrderYieldTimerSec = 2.0;
+                  doubleStackGentleLift = true;
                 }
               }
             } else if (
@@ -3507,7 +4015,7 @@ export class RaceControl2026 {
         ) {
           const gapBehindM = (r.state.totalProgress - mate.state.totalProgress) * lenM;
           if (gapBehindM > 0 && gapBehindM < 55) {
-            r.teamOrderYieldTimerSec = 2.5;
+            doubleStackGentleLift = true;
           }
         }
       }
@@ -3542,8 +4050,10 @@ export class RaceControl2026 {
       }
     }
 
-    // Natural FIA Pit-Exit Acceleration & Blend-Line Merge (full throttle down exit road -> smooth blend onto track!)
+    // Natural FIA Pit-Exit Acceleration & Blend-Line Merge (continuous with PIT_EXIT_DRIVE, full grip through curved exits!)
     let inPitExitMerge = false;
+    let pitExitMergeBlendU = 1.0;
+    let pitExitRefSlope: number | null = null;
     if (r.state.pitState === 'ON_TRACK' && r.state.pitExitMergeTimer > 0) {
       r.state.pitExitMergeTimer = Math.max(0, r.state.pitExitMergeTimer - dt);
       const exitMergeM = pit.exitMergeM ?? 165;
@@ -3554,21 +4064,51 @@ export class RaceControl2026 {
       const exitDistM = forwardDeltaT(mergeStartT, r.state.t) * lenM;
       if (exitDistM >= 0 && exitDistM < exitMergeM) {
         const mergeU = exitDistM / exitMergeM;
+        pitExitMergeBlendU = mergeU;
         const rejoinDir =
           pit.exitStyle === 'yas_marina_tunnel'
             ? (pit.exitRejoinSide ?? 'left') === 'right'
               ? 1
               : -1
             : pitDir;
-        if (mergeU < 0.55) {
+        const startExitOff = pit.garagesTrackSide ? 3.85 : 3.95;
+        if (mergeU < 0.54) {
           inPitExitMerge = true;
-          steerTargetLat = rejoinDir * (halfW + 2.8 * (1 - mergeU * 0.45));
+          const pu = mergeU / 0.54;
+          const off = startExitOff + (2.85 - startExitOff) * pu;
+          steerTargetLat = rejoinDir * (halfW + off);
+          pitExitRefSlope = Math.atan((rejoinDir * (2.85 - startExitOff)) / Math.max(12, exitMergeM * 0.54));
+          // Cap speed physically on curved pit exits & approaching corners (e.g., Monaco Sainte Devote, Montreal T1)
+          const exitCurv = curvNow / Math.max(0.55, 1.0 - curvNow * r.state.lateralOffset);
+          const aheadExitCurv = Math.max(Math.abs(exitCurv), Math.abs(curvAhead36) * 0.9);
+          if (aheadExitCurv > 0.015) {
+            targetSpeed = Math.min(targetSpeed, Math.sqrt(Math.max(8, 12.5 * gripRatio) / aheadExitCurv));
+          }
+        } else if (Math.abs(curvNow) > 0.020 || Math.abs(curvAhead36) > 0.022) {
+          // Past the blend line and entering a real corner (e.g., Monaco Sainte Devote) — take racing line cleanly!
+          r.state.pitExitMergeTimer = 0;
+          inPitExitMerge = false;
         } else {
-          inPitExitMerge = mergeU < 0.78;
-          const bu = clamp((mergeU - 0.55) / 0.45, 0, 1);
+          inPitExitMerge = true;
+          const bu = clamp((mergeU - 0.54) / 0.46, 0, 1);
           const sbu = bu * bu * (3 - 2 * bu);
-          const exitLaneLat = rejoinDir * (halfW + 2.1);
-          steerTargetLat = exitLaneLat + (steerTargetLat - exitLaneLat) * sbu;
+          // Check oncoming main-track traffic before pulling onto racing line after blend line ends
+          let oncomingOnMain = false;
+          for (let i = 0; i < this.racers.length; i++) {
+            const o = this.racers[i];
+            if (o === r || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+            const dLong = deltaT(r.state.t, o.state.t) * lenM;
+            if (dLong >= -30 && dLong <= 16 && Math.abs(o.state.lateralOffset - steerTargetLat) < 3.0) {
+              oncomingOnMain = true;
+              break;
+            }
+          }
+          const exitLaneLat = rejoinDir * (halfW + 2.85 * (1 - sbu) - 1.55 * sbu);
+          if (oncomingOnMain) {
+            steerTargetLat = rejoinDir * (halfW - 1.55);
+          } else {
+            steerTargetLat = exitLaneLat + (steerTargetLat - exitLaneLat) * sbu;
+          }
         }
         applyAlongsideSpace();
       } else {
@@ -3576,55 +4116,71 @@ export class RaceControl2026 {
       }
     }
 
-    // AI & Autopilot timed turn-in inside FAST_LANE when reaching their team pit box!
-    if (r.state.pitState === 'FAST_LANE') {
-      if (!this.physicsCtx.pitBoxOccupied && r.state.pitTurnInCountdownSec !== null && r.state.pitTurnInCountdownSec <= 0.14) {
-        inp.steer = getPitBoxTurnDir(pit) * 0.85;
-      } else {
-        inp.steer = 0;
+    // Keep smoothedTargetLat synced in all pit-lane states so ON_TRACK handoff NEVER jumps!
+    if (
+      r.state.pitState === 'FAST_LANE' ||
+      r.state.pitState === 'BOX_TURN_IN' ||
+      r.state.pitState === 'SERVICING' ||
+      r.state.pitState === 'BOX_RELEASE'
+    ) {
+      r.smoothedTargetLat = r.state.lateralOffset;
+      if (r.state.pitState === 'FAST_LANE') {
+        if (!this.physicsCtx.pitBoxOccupied && r.state.pitTurnInCountdownSec !== null && r.state.pitTurnInCountdownSec <= 0.14) {
+          inp.steer = getPitBoxTurnDir(pit) * 0.85;
+        } else {
+          inp.steer = 0;
+        }
+        inp.throttle = this.physicsCtx.pitBoxOccupied ? 0 : 0.4;
+        inp.brake = this.physicsCtx.pitBoxOccupied ? 0.5 : 0;
+        return;
       }
-      inp.throttle = this.physicsCtx.pitBoxOccupied ? 0 : 0.4;
-      inp.brake = this.physicsCtx.pitBoxOccupied ? 0.5 : 0;
       return;
     }
     if (r.state.pitState === 'PIT_EXIT_DRIVE') {
+      r.smoothedTargetLat = r.state.lateralOffset;
       const fastExtra = getPitFastLaneExtra(pit);
       let targetExtra = fastExtra;
+      let refSlope = 0;
       if (pit.garagesTrackSide) {
         const remExitM = forwardDeltaT(r.state.t, pit.exitLineT) * lenM;
         if (remExitM < 38.0) {
-          const u = Math.max(0, Math.min(1, 1.0 - remExitM / 38.0));
+          const u = clamp(1.0 - remExitM / 38.0, 0, 1);
           const su = u * u * (3 - 2 * u);
           targetExtra = fastExtra * (1 - su) + 4.0 * su;
+          const dLatDs = (pitDir * (4.0 - fastExtra) * 6 * u * (1 - u)) / 38.0;
+          refSlope = Math.atan(dLatDs);
         }
       }
       const targetLat = pitDir * (halfW + targetExtra);
-      const latErr = targetLat - r.state.lateralOffset;
-      const aimHdg = clamp(Math.atan2(latErr, 18.0), -0.35, 0.35);
-      let maxAheadCurv = 0;
-      let signedAheadCurv = 0;
-      for (const distM of [10, 22, 36]) {
-        this.track.sampleAt(wrapT(r.state.t + distM / lenM), this.tmpSample);
-        const ac = Math.abs(this.tmpSample.curv);
-        if (ac > maxAheadCurv) {
-          maxAheadCurv = ac;
-          signedAheadCurv = this.tmpSample.curv;
-        }
-      }
-      inp.steer = clamp(
-        (aimHdg - r.state.headingOffset) * 2.8 + clamp(signedAheadCurv * 26.0, -0.82, 0.82),
-        -1,
-        1
+      const pitCurv = curvNow / Math.max(0.55, 1.0 - curvNow * r.state.lateralOffset);
+      inp.steer = this.computeDampedBicycleSteer(
+        r,
+        dt,
+        targetLat,
+        pitCurv,
+        refSlope,
+        Math.max(0.85, gripRatio),
+        8.0,
+        3.2,
+        Math.abs(pitCurv) < 0.012
       );
       const leadGap = this.physicsCtx.pitFastLaneLeadGapM;
-      const pitCornerCap = maxAheadCurv > 0.025 ? Math.sqrt(11.5 / maxAheadCurv) : 99;
-      const leadCap = leadGap !== undefined && leadGap < 18 ? (leadGap < 7.5 ? 0 : Math.sqrt(2 * 10.0 * Math.max(0, leadGap - 7.5))) : 99;
-      const effCap = Math.min(pitCornerCap, leadCap);
-      inp.throttle = r.state.speedMs > effCap ? 0 : 1.0;
-      inp.brake = r.state.speedMs > effCap + 1.5 ? 0.65 : 0;
+      const pitLimitMs = pit.speedLimitKmh / 3.6;
+      const pitCornerCap = Math.abs(pitCurv) > 0.025 ? Math.sqrt(11.5 / Math.abs(pitCurv)) : pitLimitMs;
+      const leadCap =
+        leadGap !== undefined && leadGap < 18
+          ? leadGap < 7.5
+            ? 0
+            : Math.sqrt(2 * 9.0 * Math.max(0, leadGap - 7.5))
+          : pitLimitMs;
+      const effCap = Math.min(pitLimitMs, pitCornerCap, leadCap);
+      const speedErr = effCap - r.state.speedMs;
+      inp.throttle = speedErr > 0.2 ? clamp(0.45 + speedErr * 0.25, 0.45, 1.0) : clamp(0.45 + speedErr * 0.35, 0, 0.45);
+      inp.brake = speedErr < -1.0 ? clamp((-speedErr - 1.0) * 0.38, 0, 0.72) : 0;
       return;
     }
     if (r.state.pitState === 'PIT_EXIT_TUNNEL') {
+      r.smoothedTargetLat = r.state.lateralOffset;
       const tunnelLenM = pit.tunnelLengthM ?? 185;
       let drivenM = forwardDeltaT(pit.exitLineT, r.state.t) * lenM;
       if (drivenM > lenM * 0.5) drivenM = 0;
@@ -3635,15 +4191,24 @@ export class RaceControl2026 {
       const endLat = rejoinDir * (halfW + 4.15);
       const centerLat = startLat + (endLat - startLat) * su;
       const dLatDs = ((endLat - startLat) * 6 * u * (1 - u)) / tunnelLenM;
-      const aimHdg = clamp(Math.atan(dLatDs) + Math.atan2(centerLat - r.state.lateralOffset, 16.0), -0.58, 0.58);
-      this.track.sampleAt(wrapT(r.state.t + 14 / lenM), this.tmpSample);
-      inp.steer = clamp(
-        (aimHdg - r.state.headingOffset) * 2.6 + clamp(this.tmpSample.curv * 20.0, -0.65, 0.65),
-        -1,
-        1
+      const refSlope = clamp(Math.atan(dLatDs), -0.42, 0.42);
+      const tunCurv = curvNow / Math.max(0.55, 1.0 - curvNow * r.state.lateralOffset);
+      inp.steer = this.computeDampedBicycleSteer(
+        r,
+        dt,
+        centerLat,
+        tunCurv,
+        refSlope,
+        Math.max(0.85, gripRatio),
+        8.5,
+        3.4,
+        false
       );
-      inp.throttle = r.state.speedMs < 40 ? 0.85 : 0.2;
-      inp.brake = r.state.speedMs > 44 ? 0.45 : 0;
+      // Smoothly ramp target exit speed from 40 m/s inside tunnel toward 50 m/s at tunnel mouth
+      const tunnelTargetMs = 40.0 + 10.0 * su;
+      const speedErr = tunnelTargetMs - r.state.speedMs;
+      inp.throttle = clamp(0.55 + speedErr * 0.16, 0, 1.0);
+      inp.brake = speedErr < -2.0 ? clamp((-speedErr - 2.0) * 0.25, 0, 0.50) : 0;
       return;
     }
 
@@ -3654,7 +4219,7 @@ export class RaceControl2026 {
       else steerTargetLat = Math.max(steerTargetLat, -safeInside);
     }
 
-    // Active corner-exit white-line containment reflex (prevents drifting 4 wheels off-track, never pulls into an alongside rival!)
+    // Smooth proportional curb-edge containment (ZERO mid-exit twitching!)
     const isPitting = r.state.pitState === 'REQUESTED' || r.state.pitState === 'ENTERING';
     const isPitCorridor = isPitting || inPitExitMerge;
     if (!isPitCorridor) {
@@ -3662,15 +4227,17 @@ export class RaceControl2026 {
       const latSign = r.state.lateralOffset >= 0 ? 1 : -1;
       const blockedByLeft = latSign > 0 && alongsideLeft !== null && r.state.lateralOffset - alongsideLeft.state.lateralOffset < 3.2;
       const blockedByRight = latSign < 0 && alongsideRight !== null && alongsideRight.state.lateralOffset - r.state.lateralOffset < 3.2;
-      if (edgeDist < 0.95 && !blockedByLeft && !blockedByRight) {
+      if (edgeDist < 0.88 && !blockedByLeft && !blockedByRight) {
         const outwardDrift =
-          r.state.headingOffset * latSign > 0.010 ||
-          r.state.lateralVel * latSign > 0.35 ||
-          Math.abs(r.state.lateralOffset) > halfW - 0.15;
+          r.state.headingOffset * latSign > 0.012 ||
+          r.state.lateralVel * latSign > 0.40 ||
+          Math.abs(r.state.lateralOffset) > halfW + 0.05;
         if (outwardDrift) {
-          const pullIn = latSign > 0 ? Math.min(steerTargetLat, halfW - 1.30) : Math.max(steerTargetLat, -(halfW - 1.30));
-          steerTargetLat = clamp(pullIn - latSign * 0.45, safeMinLat, safeMaxLat);
-          targetSpeed *= Math.abs(r.state.lateralOffset) > halfW - 0.2 ? 0.86 : 0.93;
+          const u = clamp((0.88 - edgeDist) / 0.90, 0, 1);
+          const su = u * u * (3 - 2 * u);
+          const pullIn = latSign > 0 ? Math.min(steerTargetLat, halfW - 1.15) : Math.max(steerTargetLat, -(halfW - 1.15));
+          steerTargetLat = clamp(pullIn - latSign * 0.45 * su, safeMinLat, safeMaxLat);
+          targetSpeed *= 1.0 - 0.08 * su;
         }
       }
       applyAlongsideSpace();
@@ -3717,83 +4284,62 @@ export class RaceControl2026 {
           : offSafeEdge
             ? 7.5
             : 2.4;
-    const minSmLat = isPitCorridor ? -(halfW + 5.2) : safeMinLat;
-    const maxSmLat = isPitCorridor ? halfW + 5.2 : safeMaxLat;
+    let minSmLat = isPitCorridor ? -(halfW + 5.2) : safeMinLat;
+    let maxSmLat = isPitCorridor ? halfW + 5.2 : safeMaxLat;
+    if (inPitExitMerge && pitExitMergeBlendU > 0.54) {
+      const mbu = clamp((pitExitMergeBlendU - 0.54) / 0.46, 0, 1);
+      minSmLat = -(halfW + 5.2) * (1 - mbu) + safeMinLat * mbu;
+      maxSmLat = (halfW + 5.2) * (1 - mbu) + safeMaxLat * mbu;
+    }
     if (!isPitCorridor && (r.state.lateralOffset < safeMinLat || r.state.lateralOffset > safeMaxLat)) {
       steerTargetLat = clamp(steerTargetLat, minSmLat, maxSmLat);
     }
     const latStep = clamp(steerTargetLat - r.smoothedTargetLat, -maxLatRate * dt, maxLatRate * dt);
     r.smoothedTargetLat = clamp(r.smoothedTargetLat + latStep, minSmLat, maxSmLat);
 
-    // Stanley heading law + Dynamic Bicycle Feedforward (ALPHA_PEAK_F - ALPHA_PEAK_R) + exact shapedSteer inversion!
-    const L = r.state.teamPerf.wheelbaseM ?? 3.38;
-    const aeroSq = Math.min(1.52, (r.state.speedMs / 75.0) * (r.state.speedMs / 75.0));
-    const aeroA = 3.88 * 9.81 * aeroSq;
-    const mBase = 18.4;
-    const fCapEst = 0.482 * mBase * Math.pow((0.482 * mBase + 0.43 * aeroA) / (0.482 * mBase), 0.90);
-    const rCapEst = 0.518 * mBase * Math.pow((0.518 * mBase + 0.57 * aeroA) / (0.518 * mBase), 0.90);
-    const estLat = (fCapEst + rCapEst) * 1.00;
-    const ayMax = Math.max(10, estLat * gripRatio);
-    const ayReq = r.state.speedMs * r.state.speedMs * idealCurvLook;
-    const loadFrac = clamp(Math.abs(ayReq) / ayMax, 0, 0.94);
-    const slipDiff = Math.sign(ayReq) * (0.098 - 0.076) * ((0.5 * Math.log((1 + loadFrac) / (1 - loadFrac))) / 1.72) * 1.25;
-    const ackAng = Math.atan((L * estLat) / Math.max(32, r.state.speedMs * r.state.speedMs));
-    const hsTaper = 1.0 - 0.54 * clamp((r.state.speedMs - 36) / 48, 0, 1);
-    const lowSpeedLockBonus = 0.12 * (1 - clamp((r.state.speedMs - 16) / 16, 0, 1));
-    const maxFrontAngle = clamp(ackAng + 0.098 * 1.05 * hsTaper + lowSpeedLockBonus, 0.048, 0.60);
-    const neededFrontAngle = Math.atan(idealCurvLook * L) + slipDiff;
-    const ffNorm = clamp(neededFrontAngle / Math.max(0.045, maxFrontAngle), -0.96, 0.96);
-
-    const speedRatio = clamp(r.state.speedMs / 98.5, 0, 1);
-    const maxTargetHdg = 0.42 - 0.16 * speedRatio;
-    const lineDist = Math.abs(steerTargetLat - idNowLat);
-    const slopeBlend = clamp(1 - (lineDist - 0.85) / 1.8, 0, 1);
-    const lineSlope =
-      !isPitting &&
-      !underBlueFlag &&
-      (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') &&
-      !r.defendActiveOnStraight &&
-      r.passCommitLane === null &&
-      r.towTargetId === null &&
-      !alongsideLeft &&
-      !alongsideRight &&
-      slopeBlend > 0
-        ? idNowSlope * slopeBlend
-        : 0;
-    const latErr = r.smoothedTargetLat - r.state.lateralOffset;
-    const stanleyGain = alongsideLeft || alongsideRight ? 5.5 : 4.1;
-    const stanleyTerm = Math.atan2(stanleyGain * latErr, Math.max(10.0, r.state.speedMs));
-    const targetHeading = clamp(lineSlope + stanleyTerm, -maxTargetHdg, maxTargetHdg);
-
-    // Deadzoned counter-steer reflex (never fights normal 1-3 deg cornering slip!)
+    // Parallel-curve curvature correction when shifted off the selected line (e.g., side-by-side racing!)
+    const deltaLatFromSel = clamp(r.smoothedTargetLat - idNowLat, -4.0, 4.0);
+    const effCurv = clamp(idealCurvLook / Math.max(0.55, 1.0 - idealCurvLook * deltaLatFromSel), -0.14, 0.14);
+    const useSlope =
+      pitExitRefSlope !== null
+        ? pitExitRefSlope
+        : !isPitting &&
+            !underBlueFlag &&
+            (r.brain === 'RACE_AND_DEFEND' || r.brain === 'PIT_STRATEGY') &&
+            !r.defendActiveOnStraight &&
+            r.passCommitLane === null &&
+            r.towTargetId === null
+          ? idNowSlope * clamp(1 - Math.abs(deltaLatFromSel) / 4.2, 0.25, 1.0)
+          : 0;
+    const stanleyGain = alongsideLeft || alongsideRight ? 5.2 : 4.1;
     const absSlipAngle = Math.abs(r.state.slipAngle);
-    const excessSlip = absSlipAngle > 0.055 ? Math.sign(r.state.slipAngle) * (absSlipAngle - 0.055) : 0;
-    const counterSteer = clamp(excessSlip * 2.4, -0.45, 0.45);
-    const targetYawRate = r.state.speedMs * idealCurvLook;
-    const pdCorrection = (targetHeading - r.state.headingOffset) * (3.2 + 1.2 * speedRatio) - (r.state.yawRate - targetYawRate) * 0.26 + counterSteer;
-    const desiredShaped = clamp(ffNorm + pdCorrection, -1, 1);
+    const maxSteerSlew =
+      r.brain === 'HAZARD_REACT' || absSlipAngle > 0.14 || (!isStraightLine && !inPitExitMerge)
+        ? 999
+        : inPitExitMerge
+          ? 7.5
+          : alongsideLeft || alongsideRight
+            ? 8.5
+            : 4.5;
+    inp.steer = this.computeDampedBicycleSteer(
+      r,
+      dt,
+      r.smoothedTargetLat,
+      effCurv,
+      useSlope,
+      gripRatio,
+      maxSteerSlew,
+      stanleyGain,
+      isStraightLine && maxSteerSlew < 20
+    );
 
-    // Exact inverse of f1Physics.ts shapedSteer curve at high speed
-    const hsB = clamp((r.state.speedMs - 42) / 42, 0, 1);
-    const shapeC = 0.42 * hsB * hsB * (3 - 2 * hsB);
-    const absDs = Math.abs(desiredShaped);
-    const invAbs =
-      shapeC > 0.005
-        ? (-(1 - shapeC) + Math.sqrt((1 - shapeC) * (1 - shapeC) + 4 * shapeC * absDs)) / (2 * shapeC)
-        : absDs;
-    const rawSteer = Math.sign(desiredShaped) * invAbs;
-    if (r.brain === 'HAZARD_REACT' || absSlipAngle > 0.14 || !isStraightLine) {
-      inp.steer = rawSteer;
-    } else {
-      const maxSteerDelta = (alongsideLeft || alongsideRight ? 8.5 : 4.5) * dt;
-      inp.steer = clamp(rawSteer, r.prevSteer - maxSteerDelta, r.prevSteer + maxSteerDelta);
-    }
-    r.prevSteer = inp.steer;
-
-    // True F1 stomp-then-trail-braking modulation (firm straight-line stomp -> smooth trail bleed into apex!)
+    // True F1 stomp-then-trail-braking modulation (gentle coast/lift only for team orders!)
     const absSteer = Math.abs(inp.steer);
     if (absSlipAngle > 0.145 && r.state.speedMs > 12) {
       inp.throttle = 0;
+      inp.brake = 0;
+    } else if (isGentleTeamLift && r.state.speedMs > targetSpeed) {
+      inp.throttle = 0.22;
       inp.brake = 0;
     } else if (r.state.speedMs > targetSpeed + 0.4) {
       const excess = r.state.speedMs - targetSpeed;
@@ -3814,11 +4360,15 @@ export class RaceControl2026 {
       }
     } else {
       const slipMod = absSlipAngle > 0.095 ? clamp((absSlipAngle - 0.095) * 8.5, 0, 0.60) : 0;
-      inp.throttle = clamp(1.0 - slipMod, 0.40, 1.0);
+      let maxThrot = 1.0;
+      if (doubleStackGentleLift && isStraightLine && !hasPackTraffic) {
+        maxThrot = 0.95;
+      }
+      inp.throttle = clamp(maxThrot - slipMod, 0.40, maxThrot);
       inp.brake = 0;
     }
 
-    // Smart & aggressive pro AI ERS strategy: deploy strictly above wheel-torque-limited gears (112+ km/h)!
+    // Smart & aggressive pro AI ERS strategy: launch deploy from 72 km/h so grid starts match player!
     const isQualiFlying = this.sessionMode === 'QUALIFYING' && r.qualiRunState === 'FLYING';
     if (!r.isPlayer) {
       if (isQualiFlying && r.state.ersCharge > 2) r.state.ersSetting = 'DEPLOY';
@@ -3829,7 +4379,7 @@ export class RaceControl2026 {
     const speedKmh = r.state.speedMs * 3.6;
     const aiChasingOt = r.state.overtakeEligible;
     const straightAhead = Math.abs(curvAhead85) < 0.024;
-    const aiLaunchDeploy = r.state.lap === 1 && distFromStart < 600 && speedKmh > 95 && r.state.ersCharge > 12;
+    const aiLaunchDeploy = r.state.lap === 1 && distFromStart < 600 && speedKmh > 72 && r.state.ersCharge > 12;
     const aiQualiDeploy = isQualiFlying && speedKmh > 112 && speedKmh < 342 && r.state.ersCharge > 2 && Math.abs(idNowCurv) < 0.024;
     const aiCanDeployLead = !aiChasingOt && speedKmh > 112 && speedKmh < 330 && r.state.ersCharge > 8 && (straightAhead || r.state.ersCharge > 45);
     const aiCanDeployChase = aiChasingOt && speedKmh > 112 && speedKmh < 348 && r.state.ersCharge > 4;
@@ -3837,6 +4387,8 @@ export class RaceControl2026 {
     inp.deploy =
       !r.isPlayer &&
       !noOvertakeFlag &&
+      !isGentleTeamLift &&
+      !doubleStackGentleLift &&
       inp.throttle > 0.78 &&
       (aiQualiDeploy ||
         (inp.throttle > 0.85 && Math.abs(idNowCurv) < 0.028 && (aiLaunchDeploy || aiCanDeployChase || aiCanDeployDefend || aiCanDeployLead)));
