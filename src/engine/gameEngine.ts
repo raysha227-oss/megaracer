@@ -5,7 +5,7 @@ import { F1CameraController } from '../car/f1CameraController';
 import { TrackRuntime2026, forwardDeltaT, deltaT, getDefaultTimeOfDay, type FrenetSample, type TimeOfDay, type TrackData2026 } from '../track/trackRuntime2026';
 import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
-import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
+import { RaceControl2026, type FormationLapMode, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
 import { resetCarToTrack, getPitBoxTurnDir, clamp } from '../physics/f1Physics';
 import type { CarState } from '../physics/types';
 import type { AiDifficulty, CalmHudSnapshot, FastHudFrame, HudBridge, MinimapDot, PowerMode, RearMirrorBlip } from '../hud/hudTypes';
@@ -505,11 +505,16 @@ export class F1GameEngine {
     this.publishCalmSnapshot(performance.now());
   }
 
-  public confirmPreGridBriefing(opts: { startingCompound: TyreCompound; runFormationLap: boolean }): void {
+  public confirmPreGridBriefing(opts: {
+    startingCompound: TyreCompound;
+    runFormationLap?: boolean;
+    formationMode?: FormationLapMode;
+  }): void {
     this.raceCtrl.setStartingCompound(opts.startingCompound);
     this.preGridBriefingActive = false;
-    if (this.config.sessionMode === 'RACE' && opts.runFormationLap) {
-      this.raceCtrl.startFormationLap();
+    const fMode: FormationLapMode = opts.formationMode ?? (opts.runFormationLap ? 'FULL' : 'OFF');
+    if (this.config.sessionMode === 'RACE' && fMode !== 'OFF') {
+      this.raceCtrl.startFormationLap(fMode);
     }
     this.publishCalmSnapshot(performance.now());
   }

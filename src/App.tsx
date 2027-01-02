@@ -11,7 +11,7 @@ import {
 import { F1BroadcastHud } from './hud/F1BroadcastHud';
 import { createHudBridge, type AiDifficulty, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
-import type { FullTeamEntry } from './ai/raceControl';
+import type { FormationLapMode, FullTeamEntry } from './ai/raceControl';
 import { getDefaultTimeOfDay, type TimeOfDay, type TrackData2026 } from './track/trackRuntime2026';
 
 const ALL_TRACKS = tracksJson.tracks as unknown as TrackData2026[];
@@ -192,7 +192,9 @@ const GameViewport: React.FC<{
   const [startingTyre, setStartingTyre] = useState<'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET'>(
     config.sessionMode === 'QUALIFYING' ? 'SOFT' : 'MEDIUM'
   );
-  const [runFormationLap, setRunFormationLap] = useState<boolean>(config.sessionMode === 'RACE');
+  const [formationMode, setFormationMode] = useState<FormationLapMode>(
+    config.sessionMode === 'RACE' ? 'SHORT' : 'OFF'
+  );
 
   useEffect(() => {
     const el = mountRef.current;
@@ -439,13 +441,24 @@ const GameViewport: React.FC<{
                 </button>
                 <div className="f1-briefing-actions-right">
                   {config.sessionMode === 'RACE' && (
-                    <button
-                      type="button"
-                      className={`f1-btn ${runFormationLap ? 'f1-btn-toggle-on' : ''}`}
-                      onClick={() => setRunFormationLap((v) => !v)}
-                    >
-                      Formation Lap: {runFormationLap ? 'ON' : 'OFF'}
-                    </button>
+                    <div className="f1-formation-picker" role="group" aria-label="Formation lap mode">
+                      <span className="f1-formation-label">FORMATION</span>
+                      {([
+                        { id: 'OFF', label: 'Off' },
+                        { id: 'SHORT', label: 'Final Sector', badge: 'FAST' },
+                        { id: 'FULL', label: 'Full Lap' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`f1-tod-btn ${formationMode === opt.id ? 'active' : ''}`}
+                          onClick={() => setFormationMode(opt.id)}
+                        >
+                          {opt.label}
+                          {'badge' in opt && opt.badge && <span className="f1-tod-def">{opt.badge}</span>}
+                        </button>
+                      ))}
+                    </div>
                   )}
                   <button
                     type="button"
@@ -453,15 +466,17 @@ const GameViewport: React.FC<{
                     onClick={() => {
                       engineRef.current?.confirmPreGridBriefing({
                         startingCompound: startingTyre,
-                        runFormationLap: config.sessionMode === 'RACE' && runFormationLap,
+                        formationMode: config.sessionMode === 'RACE' ? formationMode : 'OFF',
                       });
                       setBriefingOpen(false);
                     }}
                   >
                     {config.sessionMode === 'RACE'
-                      ? runFormationLap
-                        ? 'Start Formation Lap →'
-                        : 'Lights Out! Start Race →'
+                      ? formationMode === 'SHORT'
+                        ? 'Start Final Sector Formation →'
+                        : formationMode === 'FULL'
+                          ? 'Start Full Formation Lap →'
+                          : 'Lights Out! Start Race →'
                       : config.sessionMode === 'QUALIFYING'
                         ? 'Start Qualifying →'
                         : 'Start Practice →'}

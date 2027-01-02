@@ -14,6 +14,7 @@ import {
 } from './racingLinePolicy';
 
 export type { RacingLineId };
+export type FormationLapMode = 'OFF' | 'SHORT' | 'FULL';
 
 export interface CornerZone {
   id: number;
@@ -311,7 +312,9 @@ export class RaceControl2026 {
   private recoveryLoadEndSec = 10;
   private recoveryHaulEndSec = 22;
   private recoveryOnTrackAnnouncedFor: string | null = null;
+  private formationMode: FormationLapMode = 'FULL';
   private formationProgressMap = new Map<string, number>();
+  private formationDrivenMap = new Map<string, number>();
   private formationElapsedSec = 0;
   private formationPlayerStalledSec = 0;
   private formationPackPassWarned = false;
@@ -1298,6 +1301,55 @@ export class RaceControl2026 {
     return bestT;
   }
 
+  /**
+   * Curvature-verified straight spawn in the final sector (last few corners) for fast Formation Lap.
+   * Ensures enough room for the full 22-car formation pack, real corners ahead to warm tyres,
+   * and zero wall/corner spawns on all 23 F1 circuits.
+   */
+  public findSafeFormationShortSpawnT(): number {
+    const lenM = this.track.lengthMeters;
+    const pit = this.track.data.pitLane;
+    const pitStart = wrapT(pit.entryT - 0.025);
+    const pitEnd = wrapT(pit.exitLineT + 0.025);
+    const minDistM = Math.max(820, lenM * 0.18);
+    const maxDistM = Math.min(2150, lenM * 0.44);
+    const targetDistM = clamp(lenM * 0.28, 900, 1550);
+    const minT = Math.max(0.50, 1.0 - maxDistM / lenM);
+    const maxT = Math.min(0.86, 1.0 - minDistM / lenM);
+
+    let bestT = clamp(1.0 - targetDistM / lenM, minT, maxT);
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let t = minT; t <= maxT; t += 0.004) {
+      const wt = wrapT(t);
+      if (isInRangeT(wt, pitStart, pitEnd)) continue;
+      const distToFinishM = (1.0 - wt) * lenM;
+      let immCurv = 0;
+      let lookCurv = 0;
+      for (let dm = -25; dm <= 170; dm += 10) {
+        this.track.sampleAt(wrapT(wt + dm / lenM), this.tmpSample);
+        const ac = Math.abs(this.tmpSample.curv);
+        if (dm >= -20 && dm <= 115 && ac > immCurv) immCurv = ac;
+        if (ac > lookCurv) lookCurv = ac;
+      }
+      // Require real corners remaining between spawn+90m and final straight so tyres warm meaningfully
+      let remCornerCurv = 0;
+      const remEndM = distToFinishM - 120;
+      for (let dm = 90; dm < remEndM; dm += 25) {
+        this.track.sampleAt(wrapT(wt + dm / lenM), this.tmpSample);
+        const ac = Math.abs(this.tmpSample.curv);
+        if (ac > remCornerCurv) remCornerCurv = ac;
+      }
+      const noCornerPenalty = remCornerCurv < 0.010 ? 0.045 : 0;
+      const distPenalty = (Math.abs(distToFinishM - targetDistM) / 2500) * 0.004;
+      const score = immCurv * 4.2 + lookCurv * 0.7 + distPenalty + noCornerPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestT = wt;
+      }
+    }
+    return bestT;
+  }
+
   private setupNonRaceGrid(seedBankers: boolean): void {
     const lenM = this.track.lengthMeters;
     const isQuali = this.sessionMode === 'QUALIFYING';
@@ -1673,27 +1725,69 @@ export class RaceControl2026 {
     return { t: this.playerGridSlotT, lat: this.playerGridSlotLat };
   }
 
-  public startFormationLap(): void {
-    if (this.sessionMode !== 'RACE') return;
+  public startFormationLap(mode: FormationLapMode = 'FULL'): void {
+    if (this.sessionMode !== 'RACE' || mode === 'OFF') return;
     const lenM = this.track.lengthMeters;
-    // TRUE STANDING START FROM ACTUAL GRID BOXES (never rolling!)
+    this.formationMode = mode;
     this.formationProgressMap.clear();
-    for (const r of this.racers) {
-      const slot = this.aiGridSlots.get(r.driverId);
-      if (slot) {
-        r.state.t = slot.t;
-        r.state.lateralOffset = slot.lat;
+    this.formationDrivenMap.clear();
+
+    if (mode === 'SHORT') {
+      // FAST FINAL-SECTOR FORMATION: rolling pack on a curvature-verified straight before the last few corners!
+      const playerSpawnT = this.findSafeFormationShortSpawnT();
+      const playerGridPos = this.player.startingGridPos ?? 10;
+      const slotSpacingM = 12.5;
+      for (const r of this.racers) {
+        const gridPos = r.startingGridPos ?? 10;
+        const deltaSlots = playerGridPos - gridPos;
+        const spawnT = wrapT(playerSpawnT + (deltaSlots * slotSpacingM) / lenM);
+        const halfW = this.track.getHalfWidthAt(spawnT);
+        const staggerLat = r.isPlayer
+          ? 0
+          : (gridPos % 2 === 1 ? -1 : 1) * Math.min(1.6, Math.max(0.5, halfW - 2.6));
+        let maxC = 0;
+        for (const dm of [0, 20, 45, 75, 110]) {
+          this.track.sampleAt(wrapT(spawnT + dm / lenM), this.tmpSample);
+          maxC = Math.max(maxC, Math.abs(this.tmpSample.curv));
+        }
+        const initSpeed = clamp(Math.sqrt(9.5 / Math.max(0.0025, maxC)), 16, 27);
+        r.state.t = spawnT;
+        r.state.lateralOffset = staggerLat;
+        r.state.headingOffset = 0;
+        r.state.speedMs = initSpeed;
+        r.state.vLong = initSpeed;
+        r.state.vLat = 0;
+        r.state.lap = 1;
+        r.state.gear = initSpeed > 22 ? 3 : 2;
+        const backM = forwardDeltaT(spawnT, 0) * lenM;
+        r.state.totalProgress = backM < lenM * 0.5 ? -backM / lenM : 0;
+        r.state.tyreTempC = r.state.compound === 'WET' ? 54 : r.state.compound === 'INTER' ? 64 : 75;
+        const slot = this.aiGridSlots.get(r.driverId);
+        const initDistToSlotM = slot ? forwardDeltaT(spawnT, slot.t) * lenM : backM;
+        this.formationProgressMap.set(r.driverId, Math.max(0, lenM - initDistToSlotM));
+        this.formationDrivenMap.set(r.driverId, 0);
+        syncWorldFromTrack(r.state, this.physicsCtx);
       }
-      r.state.headingOffset = 0;
-      r.state.speedMs = 0;
-      r.state.vLong = 0;
-      r.state.vLat = 0;
-      r.state.lap = 1;
-      const backM = forwardDeltaT(r.state.t, 0) * lenM;
-      r.state.totalProgress = backM < lenM * 0.5 ? -backM / lenM : 0;
-      r.state.tyreTempC = r.state.compound === 'WET' ? 50 : r.state.compound === 'INTER' ? 58 : 66;
-      this.formationProgressMap.set(r.driverId, 0);
-      syncWorldFromTrack(r.state, this.physicsCtx);
+    } else {
+      // TRUE STANDING START FROM ACTUAL GRID BOXES (never rolling!)
+      for (const r of this.racers) {
+        const slot = this.aiGridSlots.get(r.driverId);
+        if (slot) {
+          r.state.t = slot.t;
+          r.state.lateralOffset = slot.lat;
+        }
+        r.state.headingOffset = 0;
+        r.state.speedMs = 0;
+        r.state.vLong = 0;
+        r.state.vLat = 0;
+        r.state.lap = 1;
+        const backM = forwardDeltaT(r.state.t, 0) * lenM;
+        r.state.totalProgress = backM < lenM * 0.5 ? -backM / lenM : 0;
+        r.state.tyreTempC = r.state.compound === 'WET' ? 50 : r.state.compound === 'INTER' ? 58 : 66;
+        this.formationProgressMap.set(r.driverId, 0);
+        this.formationDrivenMap.set(r.driverId, 0);
+        syncWorldFromTrack(r.state, this.physicsCtx);
+      }
     }
     this.formationPhase = 'FORMATION_LAP';
     this.formationElapsedSec = 0;
@@ -1708,7 +1802,13 @@ export class RaceControl2026 {
     this.gridBoxDistM = null;
     this.gridBoxLatErrM = null;
     this.gridBoxQuality = 'NONE';
-    this.emitStewardNotice('FORMATION LAP — PULL AWAY FROM GRID, WARM TYRES', 'nfa', 4.5);
+    this.emitStewardNotice(
+      mode === 'SHORT'
+        ? 'FINAL SECTOR FORMATION — WARM TYRES THROUGH LAST CORNERS'
+        : 'FORMATION LAP — PULL AWAY FROM GRID, WARM TYRES',
+      'nfa',
+      4.5
+    );
     this.engineer.reportFormationStart?.(performance.now());
   }
 
@@ -1786,6 +1886,8 @@ export class RaceControl2026 {
       const distToBoxM = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
       const signedDistM = distToBoxM > lenM * 0.5 ? distToBoxM - lenM : distToBoxM;
       let pProg = this.formationProgressMap.get(p.driverId) ?? 0;
+      let pDriven = this.formationDrivenMap.get(p.driverId) ?? 0;
+      const isShortForm = this.formationMode === 'SHORT';
 
       // Track if player is stalled/super-slow after 4.5s launch grace
       if (this.formationElapsedSec > 4.5 && this.formationPhase === 'FORMATION_LAP' && p.state.speedMs < 6.0) {
@@ -1794,8 +1896,14 @@ export class RaceControl2026 {
         this.formationPlayerStalledSec = Math.max(0, this.formationPlayerStalledSec - stepDt * 1.5);
       }
 
-      // Only open GRID_BOX_PARKING after player has driven most of the formation lap!
-      if (this.formationPhase === 'FORMATION_LAP' && pProg > lenM * 0.65 && signedDistM <= 220 && signedDistM > -12) {
+      // Only open GRID_BOX_PARKING after player has driven most of the formation lap (or final sector corners)!
+      if (
+        this.formationPhase === 'FORMATION_LAP' &&
+        pProg > lenM * 0.65 &&
+        pDriven > (isShortForm ? 180 : 300) &&
+        signedDistM <= 220 &&
+        signedDistM > -12
+      ) {
         this.formationPhase = 'GRID_BOX_PARKING';
         this.emitStewardNotice('PULL INTO YOUR GRID BOX', 'nfa', 3.6);
       }
@@ -1803,16 +1911,17 @@ export class RaceControl2026 {
       const ordered = [...this.racers].sort((a, b) => (a.startingGridPos ?? 99) - (b.startingGridPos ?? 99));
       const playerGridPos = p.startingGridPos ?? 10;
 
-      // Advance AI smoothly from standing grid with staggered pull-away, visible tyre-warming weave, and waiting behind player
+      // Advance AI smoothly from standing grid (or rolling pack in SHORT) with visible tyre-warming weave & waiting behind player
       for (let idx = 0; idx < ordered.length; idx++) {
         const r = ordered[idx];
         if (r.isPlayer) continue;
         const gridPos = r.startingGridPos ?? (idx + 1);
         const slot = this.aiGridSlots.get(r.driverId);
         let rProg = this.formationProgressMap.get(r.driverId) ?? 0;
+        let rDriven = this.formationDrivenMap.get(r.driverId) ?? 0;
 
-        // Staggered standing pull-away from grid boxes
-        if (this.formationElapsedSec < (gridPos - 1) * 0.18) {
+        // Staggered standing pull-away from grid boxes (FULL formation only)
+        if (!isShortForm && this.formationElapsedSec < (gridPos - 1) * 0.18) {
           r.state.speedMs = 0;
           r.state.vLong = 0;
           r.state.headingOffset = 0;
@@ -1823,7 +1932,7 @@ export class RaceControl2026 {
         const rSignedM = rDistM > lenM * 0.5 ? rDistM - lenM : rDistM;
 
         // Park neatly into exact grid slot at end of formation lap
-        if (rProg > lenM * 0.65 && slot && rSignedM <= 18 && rSignedM > -6) {
+        if (rProg > lenM * 0.65 && rDriven > 120 && slot && rSignedM <= 18 && rSignedM > -6) {
           r.state.t = slot.t;
           r.state.lateralOffset = slot.lat;
           r.state.headingOffset = 0;
@@ -1886,8 +1995,11 @@ export class RaceControl2026 {
         }
         r.state.vLong = r.state.speedMs;
         r.state.t = wrapT(r.state.t + (r.state.speedMs / lenM) * stepDt);
-        rProg += r.state.speedMs * stepDt;
+        const rStepM = r.state.speedMs * stepDt;
+        rProg += rStepM;
+        rDriven += rStepM;
         this.formationProgressMap.set(r.driverId, rProg);
+        this.formationDrivenMap.set(r.driverId, rDriven);
 
         // Realistic F1 AI tyre-warming weave: moderate cadence, tapers smoothly & STOPS once tyres reach operating temp!
         const halfW = this.track.getHalfWidthAt(r.state.t);
@@ -1899,7 +2011,7 @@ export class RaceControl2026 {
         if (
           tempDeficit > 0.8 &&
           r.state.speedMs > 12 &&
-          rProg > 45 &&
+          rDriven > (isShortForm ? 15 : 45) &&
           !(rProg > lenM * 0.65 && rSignedM < 130) &&
           maxAbsC < 0.0085
         ) {
@@ -1917,8 +2029,9 @@ export class RaceControl2026 {
         r.state.lateralOffset += (targetLat - r.state.lateralOffset) * Math.min(1, blendRate * stepDt);
         const vLatEst = (r.state.lateralOffset - prevLat) / Math.max(stepDt, 1e-4);
         r.state.headingOffset = r.state.speedMs > 4 ? clamp(vLatEst / Math.max(10, r.state.speedMs), -0.16, 0.16) : 0;
-        // Realistic tyre warming from scrubbing (reaches operating temp ~35-45% through lap, then cruises tidy)
-        const scrubWarm = weaveActive ? 2.45 : 0.45;
+        // Realistic tyre warming from scrubbing (slightly brisker in SHORT final-sector mode so tyres hit green temp!)
+        const warmMult = isShortForm ? 1.35 : 1.0;
+        const scrubWarm = (weaveActive ? 2.45 : 0.45) * warmMult;
         r.state.tyreTempC = Math.min(targetWarmTemp + 4, r.state.tyreTempC + scrubWarm * stepDt);
         syncWorldFromTrack(r.state, this.physicsCtx);
       }
@@ -1926,10 +2039,14 @@ export class RaceControl2026 {
       // Advance player under full real physics during Formation Lap / Grid Box Parking
       this.physicsCtx.speedCapMs = 46; // ~165 km/h formation lap speed guidance
       stepCarPhysics(p.state, playerInput, this.physicsCtx, stepDt);
-      pProg += Math.max(0, p.state.speedMs) * stepDt;
+      const pStepM = Math.max(0, p.state.speedMs) * stepDt;
+      pProg += pStepM;
+      pDriven += pStepM;
       this.formationProgressMap.set(p.driverId, pProg);
+      this.formationDrivenMap.set(p.driverId, pDriven);
+      const pWarmMult = isShortForm ? 1.35 : 1.0;
       const weaveWarm = Math.abs(playerInput.steer) * 2.1 + playerInput.brake * 2.6;
-      p.state.tyreTempC = clamp(p.state.tyreTempC + (0.35 + weaveWarm) * stepDt, 50, 112);
+      p.state.tyreTempC = clamp(p.state.tyreTempC + (0.35 + weaveWarm) * pWarmMult * stepDt, 50, 112);
 
       const pDistAfter = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
       const pSignedAfter = pDistAfter > lenM * 0.5 ? pDistAfter - lenM : pDistAfter;
