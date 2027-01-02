@@ -8,6 +8,7 @@ import type {
 import type { TyreCompound } from '../car/carRig2026';
 import { drawRearMirror2D } from './rearMirror2D';
 import { drawDriverTags2D } from './driverTags2D';
+import { WeatherRadarSvg } from './WeatherRadarSvg';
 import './f1BroadcastHud.css';
 
 export interface F1BroadcastHudProps {
@@ -671,7 +672,21 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <span className="f1-pen-pill">PENALTY +{snap.timePenaltySec}s</span>
             )}
             {snap.weather !== 'DRY' && (
-              <span className={`f1-chip f1-chip-dark weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+              <span className={`f1-chip f1-chip-dark weather-${snap.weather.toLowerCase()}`}>
+                {snap.weather} {snap.weatherForecast && snap.weatherForecast !== 'CLEAR SKIES' ? `· ${snap.weatherForecast}` : ''}
+              </span>
+            )}
+            {(snap.weather !== 'DRY' || (snap.radarCells && snap.radarCells.length > 0 && snap.weatherForecast !== 'CLEAR SKIES')) && (
+              <div className="f1-live-radar-card" title={`Wind ${snap.windKmh ?? 0} km/h from ${snap.windDir ?? 'N'} · ${snap.weatherForecast ?? ''}`}>
+                <WeatherRadarSvg
+                  size={74}
+                  windDeg={snap.windDeg ?? 0}
+                  windDir={snap.windDir ?? 'N'}
+                  windKmh={snap.windKmh ?? 0}
+                  cells={snap.radarCells ?? []}
+                  compact
+                />
+              </div>
             )}
             <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
               OFF TRACK

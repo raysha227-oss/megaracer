@@ -163,6 +163,12 @@ export interface CalmHudSnapshot {
   trackTempC?: number;
   airTempC?: number;
   rainChancePct?: number;
+  windKmh?: number;
+  windDeg?: number;
+  windDir?: string;
+  trackWetness?: number;
+  weatherForecast?: string;
+  radarCells?: Array<{ x: number; y: number; rx: number; ry: number; intensity: number }>;
   preGridBriefingActive?: boolean;
   formationPhase?: 'NONE' | 'FORMATION_LAP' | 'GRID_BOX_PARKING' | 'GRID_READY';
   gridBoxQuality?: 'NONE' | 'OPTIMAL' | 'CLOSE' | 'OFF';

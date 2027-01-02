@@ -9,6 +9,7 @@ import {
   type TeamIdentity,
 } from './hub/SessionHub';
 import { F1BroadcastHud } from './hud/F1BroadcastHud';
+import { WeatherRadarSvg } from './hud/WeatherRadarSvg';
 import { createHudBridge, type AiDifficulty, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
 import type { FormationLapMode, FullTeamEntry } from './ai/raceControl';
@@ -215,7 +216,10 @@ const GameViewport: React.FC<{
       },
     });
     engineRef.current = engine;
-    setInitialSnap(engine.getInitialSnapshot());
+    const initSnap = engine.getInitialSnapshot();
+    setInitialSnap(initSnap);
+    if (initSnap.weather === 'WET') setStartingTyre('WET');
+    else if (initSnap.weather === 'DAMP') setStartingTyre('INTER');
     setBriefingOpen(engine.isPreGridBriefingActive());
     setTimeOfDay(engine.getTimeOfDay());
 
@@ -298,9 +302,11 @@ const GameViewport: React.FC<{
         const trackC = initialSnap.trackTempC ?? 36;
         const td = ALL_TRACKS.find((t) => t.id === config.track.id);
         const estMin = Math.max(2, Math.round((config.lapsToRun * (td ? td.lengthKm * 16.5 : 90)) / 60));
-        const windKmh = 8 + ((config.track.round * 3) % 12);
-        const windDirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
-        const windDir = windDirs[config.track.round % windDirs.length];
+        const windKmh = initialSnap.windKmh ?? 12;
+        const windDeg = initialSnap.windDeg ?? 0;
+        const windDir = initialSnap.windDir ?? 'N';
+        const wxForecast = initialSnap.weatherForecast ?? 'CLEAR SKIES';
+        const radarCells = initialSnap.radarCells ?? [];
         const gripLabel = wx === 'WET' ? 'LOW' : wx === 'DAMP' ? 'MEDIUM' : 'HIGH';
         const localTimeLabel = timeOfDay === 'NIGHT' ? '20:00 LOCAL' : timeOfDay === 'SUNSET' ? '17:00 LOCAL' : '15:00 LOCAL';
         const sessionLabel =
@@ -358,26 +364,13 @@ const GameViewport: React.FC<{
 
                 <div className="f1-briefing-radar-wrap">
                   <div className="f1-radar-box" aria-label="Weather radar">
-                    <svg width="88" height="88" viewBox="0 0 88 88">
-                      <circle cx="44" cy="44" r="41" fill="rgba(15,23,42,0.52)" stroke="rgba(148,163,184,0.32)" strokeWidth="1" />
-                      <circle cx="44" cy="44" r="28" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="0.8" strokeDasharray="3 3" />
-                      <circle cx="44" cy="44" r="14" fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="0.8" />
-                      <line x1="44" y1="3" x2="44" y2="85" stroke="rgba(148,163,184,0.16)" strokeWidth="0.7" />
-                      <line x1="3" y1="44" x2="85" y2="44" stroke="rgba(148,163,184,0.16)" strokeWidth="0.7" />
-                      {rainPct >= 15 && (
-                        <>
-                          <ellipse cx="56" cy="30" rx={10 + rainPct * 0.12} ry={8 + rainPct * 0.08} fill="rgba(56,189,248,0.28)" />
-                          <ellipse cx="60" cy="32" rx={5 + rainPct * 0.07} ry={4 + rainPct * 0.05} fill="rgba(34,197,94,0.34)" />
-                        </>
-                      )}
-                      {rainPct >= 50 && (
-                        <ellipse cx="32" cy="54" rx="14" ry="9" fill="rgba(59,130,246,0.35)" />
-                      )}
-                      <circle cx="44" cy="44" r="2.4" fill="#facc15" />
-                      <g className="f1-radar-sweep">
-                        <path d="M44,44 L44,4 A40,40 0 0,1 72,16 Z" fill="rgba(56,189,248,0.24)" />
-                      </g>
-                    </svg>
+                    <WeatherRadarSvg
+                      size={104}
+                      windDeg={windDeg}
+                      windDir={windDir}
+                      windKmh={windKmh}
+                      cells={radarCells}
+                    />
                   </div>
                   <div className="f1-briefing-wx-grid">
                     <span className={`f1-wx-badge wx-${wx.toLowerCase()}`}>{wx}</span>
@@ -386,6 +379,9 @@ const GameViewport: React.FC<{
                     <span>RAIN <strong>{rainPct}%</strong></span>
                     <span>WIND <strong>{windKmh} {windDir}</strong></span>
                     <span>GRIP <strong>{gripLabel}</strong></span>
+                    <span style={{ gridColumn: '1 / -1', fontSize: 10, color: '#7dd3fc', letterSpacing: '0.06em', fontWeight: 700 }}>
+                      {wxForecast}
+                    </span>
                   </div>
                 </div>
               </div>

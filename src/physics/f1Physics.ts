@@ -316,6 +316,7 @@ function stepCarPhysicsSingle(
 
   const prevT = car.t;
   car.contactDamageCooldownSec = Math.max(0, (car.contactDamageCooldownSec ?? 0) - stepDt);
+  car.contactScrubSec = Math.max(0, (car.contactScrubSec ?? 0) - stepDt);
   track.sampleAt(car.t, SCRATCH_SAMPLE);
   const halfW = getTrackHalfW(track, car.t);
   const roadCurv = SCRATCH_SAMPLE.curv;
@@ -418,9 +419,47 @@ function stepCarPhysicsSingle(
   }
   const drsOpen = car.drsActive && input.brake < 0.05 && input.throttle > 0.20;
 
-  // Natural rubbered racing groove & off-line marbles grip differential (NO rail force!)
+  // Natural rubbered racing groove & off-line marbles (DRY) vs wet-line raw asphalt & slick paint (DAMP/WET)
   let lineGripMult = 1.0;
-  if (car.surface === 'asphalt' && absCurv > 0.008) {
+  let wetPaintUnstable = false;
+  let puddleDrag = 0;
+  if (track.weather === 'DAMP' || track.weather === 'WET') {
+    const wetSeverity = track.weather === 'WET' ? 1.0 : 0.55;
+    if (car.surface === 'asphalt' && absCurv > 0.008) {
+      const curvSign = Math.sign(roadCurv);
+      const idealApexLat = curvSign * halfW * 0.64;
+      const distFromApex = Math.abs(car.lateralOffset - idealApexLat);
+      if (distFromApex < halfW * 0.45) {
+        // The dry rubbered line becomes slick ice in the rain
+        lineGripMult = 1.0 - (1 - distFromApex / (halfW * 0.45)) * (0.17 * wetSeverity);
+      } else if (car.lateralOffset * curvSign < -halfW * 0.12 && Math.abs(car.lateralOffset) < halfW - 0.75) {
+        // Outer raw asphalt has unrubbered coarse stone texture -> extra wet bite!
+        lineGripMult = 1.0 + 0.095 * wetSeverity;
+      }
+    }
+    // Wet painted curbs & white track-edge lines have minimal friction
+    const onWetPaint =
+      surfL === 'kerb' ||
+      surfR === 'kerb' ||
+      surfL === 'painted' ||
+      surfR === 'painted' ||
+      Math.abs(car.lateralOffset) > halfW - 0.55;
+    if (onWetPaint) {
+      lineGripMult *= 1.0 - 0.34 * wetSeverity;
+      if (input.throttle > 0.70 || input.brake > 0.70) wetPaintUnstable = true;
+    }
+    // Drainage puddles pooling along the low gutter on cambered corners in heavy WET
+    if (
+      track.weather === 'WET' &&
+      Math.abs(SCRATCH_SAMPLE.bankRad) > 0.015 &&
+      Math.sign(car.lateralOffset) === Math.sign(SCRATCH_SAMPLE.bankRad) &&
+      Math.abs(car.lateralOffset) > halfW * 0.58 &&
+      speedMs > 42
+    ) {
+      lineGripMult *= 0.90;
+      puddleDrag = 0.8;
+    }
+  } else if (car.surface === 'asphalt' && absCurv > 0.008) {
     const curvSign = Math.sign(roadCurv);
     const idealApexLat = curvSign * halfW * 0.64;
     const distFromApex = Math.abs(car.lateralOffset - idealApexLat);
@@ -621,7 +660,7 @@ function stepCarPhysicsSingle(
   const rollingDrag = speedMs > 0.2 ? 0.14 : 0;
   const twoWheelsOnTrack =
     (surfL === 'asphalt' || surfL === 'kerb') !== (surfR === 'asphalt' || surfR === 'kerb');
-  const surfaceDrag = avgSurfDrag * (twoWheelsOnTrack ? 0.014 : 0.026) * speedMs * speedMs;
+  const surfaceDrag = avgSurfDrag * (twoWheelsOnTrack ? 0.014 : 0.026) * speedMs * speedMs + puddleDrag;
   const bogPenalty = avgSink > 0 && speedKmh < 35 ? 1 - avgSink * 0.5 : 1.0;
 
   // Authentic F1 lift-off engine braking / MGU-K regen drag when off throttle
@@ -733,11 +772,15 @@ function stepCarPhysicsSingle(
   // - 100% brake + turn saturates frontBrakeDemand -> plowing understeer
   // - 15-35% trail-brake keeps frontBrakeDemand low while +weightShift increases frontCapRaw -> sharp apex rotation!
   // - Tightened rearSpinExposure eliminates icy snap-oversteer while preserving throttle modulation feedback
-  const frontLatCap = frontCapRaw * Math.sqrt(Math.max(0.14, 1 - 0.90 * frontBrakeDemand * frontBrakeDemand));
+  const contactScrubMult = 1.0 - 0.22 * clamp((car.contactScrubSec ?? 0) / 0.28, 0, 1);
+  const frontLatCap = frontCapRaw * contactScrubMult * Math.sqrt(Math.max(0.14, 1 - 0.90 * frontBrakeDemand * frontBrakeDemand));
   const rearSpinExposure =
     car.tcAbsLevel === 'HIGH' ? 0.04 : car.tcAbsLevel === 'LOW' ? 0.06 : 0.56;
+  const wetPaintRearMult = wetPaintUnstable ? 0.86 : 1.0;
   const rearLatCap =
     rearCapRaw *
+    contactScrubMult *
+    wetPaintRearMult *
     Math.sqrt(Math.max(0.15, 1 - rearSpinExposure * rearDriveDemand * rearDriveDemand));
 
   // 5. 2-DOF Dynamic Bicycle Axle Forces + Unconditionally Stable 2x2 Implicit Update

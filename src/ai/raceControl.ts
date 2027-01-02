@@ -177,6 +177,9 @@ export interface GridRacer {
   diveTendency: number;
   switchbackTendency: number;
   exitDefendTendency: number;
+  cornerCorridor?: 'NONE' | 'INNER' | 'OUTER';
+  cornerCorridorId?: number;
+  yieldSwitchbackTimerSec?: number;
 }
 
 export interface QualiStageSummary {
@@ -324,6 +327,16 @@ export class RaceControl2026 {
   public airTempC = 24;
   public trackTempC = 34;
   public rainChancePct = 10;
+  public windDeg = 0;
+  public windDir = 'N';
+  public windKmh = 12;
+  private windDriftX = 0;
+  private windDriftY = 1;
+  public trackWetness = 0; // 0..1 continuous wetness
+  public weatherForecast = 'CLEAR SKIES';
+  public radarCells: Array<{ x: number; y: number; rx: number; ry: number; intensity: number }> = [];
+  private weatherCellSpeed = 0.008;
+  private lastAnnouncedWeather: WeatherState = 'DRY';
   private baseEstLapSec = 85;
   private readonly track: TrackRuntime2026;
   private readonly engineer: RaceEngineer;
@@ -392,26 +405,118 @@ export class RaceControl2026 {
     };
     const id = opts.track.data.id;
     const climate = TRACK_CLIMATE_2026[id] ?? { rainPct: 12, airC: 23, trackC: 34 };
+    const isCoastal = ['zandvoort', 'silverstone', 'baku', 'melbourne', 'miami', 'monaco'].includes(id);
     this.rainChancePct = climate.rainPct;
-    this.airTempC = climate.airC + Math.round((Math.random() - 0.5) * 3);
-    this.trackTempC = climate.trackC + Math.round((Math.random() - 0.5) * 4);
-    if (opts.sessionMode !== 'RACE') {
-      this.targetWeather = 'DRY';
-      this.weatherShiftLap = 999;
-    } else {
-      const roll = Math.random() * 100;
-      const wetCutoff = climate.rainPct * 0.32;
-      if (roll < wetCutoff) {
-        this.targetWeather = 'WET';
-        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.35 + Math.random() * 0.25)));
-      } else if (roll < climate.rainPct) {
+    this.airTempC = climate.airC + Math.round((Math.random() - 0.5) * 6);
+    this.trackTempC = Math.max(this.airTempC + 2, climate.trackC + Math.round((Math.random() - 0.5) * 8));
+
+    // Truly random wind bearing & speed (blowing FROM windDeg, pushing clouds TOWARD windDeg + 180°)
+    const windDirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+    this.windDeg = Math.floor(Math.random() * 360);
+    this.windDir = windDirs[Math.round(this.windDeg / 45) % 8];
+    this.windKmh = Math.round(6 + Math.random() * 22 + (isCoastal ? 6 : 0));
+    const driftRad = ((this.windDeg + 180) * Math.PI) / 180;
+    this.windDriftX = Math.sin(driftRad);
+    this.windDriftY = -Math.cos(driftRad);
+    const perpX = -this.windDriftY;
+    const perpY = this.windDriftX;
+    this.weatherCellSpeed = 0.0038 + (this.windKmh / 35) * 0.0075;
+
+    // 5 stochastic F1 weather scenarios weighted by circuit climate + daily pressure variance
+    const effRainPct = clamp(climate.rainPct + (Math.random() - 0.5) * 12, 2, 78);
+    const roll = Math.random() * 100;
+    this.radarCells = [];
+    this.trackWetness = 0;
+    this.weather = 'DRY';
+    this.targetWeather = 'DRY';
+    this.weatherForecast = 'CLEAR SKIES';
+    this.weatherShiftLap = 999;
+
+    if (roll < effRainPct) {
+      const scenarioRoll = Math.random();
+      if (scenarioRoll < 0.34) {
+        // Scenario 1: Dry start -> Approaching shower / heavy storm cell upwind
+        this.targetWeather = Math.random() < 0.42 ? 'WET' : 'DAMP';
+        this.weatherForecast = 'CELL APPROACHING';
+        const dist = 0.58 + Math.random() * 0.42;
+        const side = (Math.random() - 0.5) * 0.24;
+        this.radarCells.push({
+          x: -this.windDriftX * dist + perpX * side,
+          y: -this.windDriftY * dist + perpY * side,
+          rx: 0.28 + Math.random() * 0.16,
+          ry: 0.24 + Math.random() * 0.14,
+          intensity: this.targetWeather === 'WET' ? 0.85 + Math.random() * 0.15 : 0.48 + Math.random() * 0.20,
+        });
+        if (Math.random() < 0.65) {
+          this.radarCells.push({
+            x: -this.windDriftX * (dist + 0.42) + perpX * (side + (Math.random() - 0.5) * 0.32),
+            y: -this.windDriftY * (dist + 0.42) + perpY * (side + (Math.random() - 0.5) * 0.32),
+            rx: 0.20 + Math.random() * 0.14,
+            ry: 0.18 + Math.random() * 0.12,
+            intensity: 0.38 + Math.random() * 0.34,
+          });
+        }
+        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.28 + Math.random() * 0.30)));
+      } else if (scenarioRoll < 0.62) {
+        // Scenario 2: Fast passing shower mid-session then drying out
         this.targetWeather = 'DAMP';
-        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.40 + Math.random() * 0.25)));
-      } else {
+        this.weatherForecast = 'PASSING SHOWER';
+        const dist = 0.48 + Math.random() * 0.28;
+        this.radarCells.push({
+          x: -this.windDriftX * dist,
+          y: -this.windDriftY * dist,
+          rx: 0.20 + Math.random() * 0.10,
+          ry: 0.18 + Math.random() * 0.08,
+          intensity: 0.56 + Math.random() * 0.22,
+        });
+        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.25 + Math.random() * 0.22)));
+      } else if (scenarioRoll < 0.82) {
+        // Scenario 3: Damp start -> Drying out (cell already clearing downwind!)
+        this.weather = 'DAMP';
         this.targetWeather = 'DRY';
-        this.weatherShiftLap = 999;
+        this.trackWetness = 0.38 + Math.random() * 0.14;
+        this.weatherForecast = 'TRACK DRYING';
+        this.radarCells.push({
+          x: this.windDriftX * (0.22 + Math.random() * 0.24),
+          y: this.windDriftY * (0.22 + Math.random() * 0.24),
+          rx: 0.28 + Math.random() * 0.12,
+          ry: 0.24 + Math.random() * 0.10,
+          intensity: 0.44 + Math.random() * 0.18,
+        });
+      } else {
+        // Scenario 4: Wet start with heavy storm core over the circuit
+        this.weather = 'WET';
+        this.targetWeather = 'WET';
+        this.trackWetness = 0.72 + Math.random() * 0.20;
+        this.weatherForecast = 'HEAVY RAIN CELL';
+        this.radarCells.push({
+          x: (Math.random() - 0.5) * 0.16,
+          y: (Math.random() - 0.5) * 0.16,
+          rx: 0.36 + Math.random() * 0.14,
+          ry: 0.32 + Math.random() * 0.12,
+          intensity: 0.88 + Math.random() * 0.12,
+        });
+        this.radarCells.push({
+          x: -this.windDriftX * 0.52 + perpX * (Math.random() - 0.5) * 0.26,
+          y: -this.windDriftY * 0.52 + perpY * (Math.random() - 0.5) * 0.26,
+          rx: 0.26 + Math.random() * 0.12,
+          ry: 0.24 + Math.random() * 0.10,
+          intensity: 0.60 + Math.random() * 0.25,
+        });
       }
+    } else if (Math.random() < 0.38) {
+      // Scenario 5: Dry with harmless peripheral radar cell passing well off-circuit
+      const sideSign = Math.random() < 0.5 ? -1 : 1;
+      this.radarCells.push({
+        x: -this.windDriftX * 0.35 + perpX * sideSign * (0.68 + Math.random() * 0.22),
+        y: -this.windDriftY * 0.35 + perpY * sideSign * (0.68 + Math.random() * 0.22),
+        rx: 0.18 + Math.random() * 0.10,
+        ry: 0.16 + Math.random() * 0.08,
+        intensity: 0.34 + Math.random() * 0.18,
+      });
     }
+    this.lastAnnouncedWeather = this.weather;
+    this.weatherProgress = this.trackWetness;
 
     this.physicsCtx = {
       lengthMeters: opts.track.lengthMeters,
@@ -421,8 +526,8 @@ export class RaceControl2026 {
       sampleAt: (t, out) => opts.track.sampleAt(t, out),
       projectWorldToTrack: (wx, wz, ht, out, outP) => opts.track.projectWorldToTrack(wx, wz, ht, out, outP),
       pitLane: opts.track.data.pitLane,
-      weather: 'DRY',
-      weatherGripMult: 1.0,
+      weather: this.weather,
+      weatherGripMult: this.weather === 'WET' ? 0.64 : this.weather === 'DAMP' ? 0.80 : 1.0,
       slipstreamBonus: 0,
       speedCapMs: undefined,
       getSurfaceAt: (t, lat) => opts.track.getSurfaceAt(t, lat),
@@ -480,7 +585,14 @@ export class RaceControl2026 {
           state: createInitialCarState({
             t: 0,
             lateralOffset: 0,
-            compound: isPlayer || opts.sessionMode === 'QUALIFYING' ? 'SOFT' : (drv.number % 2 === 0 ? 'SOFT' : 'MEDIUM'),
+            compound:
+              this.weather === 'WET'
+                ? 'WET'
+                : this.weather === 'DAMP'
+                  ? 'INTER'
+                  : isPlayer || opts.sessionMode === 'QUALIFYING'
+                    ? 'SOFT'
+                    : (drv.number % 2 === 0 ? 'SOFT' : 'MEDIUM'),
             teamBaseStopSec: team.pitCrew.baseStopSec,
             pitCrewErrorProb: team.pitCrew.errorProb,
             teamPerf: team.performance,
@@ -721,7 +833,7 @@ export class RaceControl2026 {
           trkCurvM[(i + 1) % M] +
           trkCurvM[(i + 2) % M]) *
         0.2;
-      wLenM[i] = 0.000015 + (smC > 0.030 ? 0.0022 * clamp((smC - 0.030) / 0.018, 0, 1) : 0);
+      wLenM[i] = 0.000015 + (smC > 0.025 ? 0.0028 * clamp((smC - 0.025) / 0.018, 0, 1) : 0);
     }
 
     // 2-pass inward ramp-rate smoothing: eliminates kerb step-cliffs without ever expanding into grass/gravel!
@@ -757,10 +869,11 @@ export class RaceControl2026 {
       [2, 0.85],
       [4, 0.65],
       [8, 0.45],
+      [12, 0.28],
     ];
     const step = 6000 * Math.pow(ds0 / 10, 4);
 
-    for (let it = 0; it < 200; it++) {
+    for (let it = 0; it < 360; it++) {
       for (let i = 0; i < M; i++) {
         pxM[i] = cxM[i] + rxM[i] * yLat[i];
         pzM[i] = czM[i] + rzM[i] * yLat[i];
@@ -1116,7 +1229,7 @@ export class RaceControl2026 {
     for (const c of this.corners) {
       const d = c.turnDir; // +1 right turn, -1 left turn
       const inEntryM = 65;
-      const inExitM = 25;
+      const inExitM = 42;
       const outEntryM = 55;
       const outExitM = 35;
       const swEntryM = 60;
@@ -1142,16 +1255,16 @@ export class RaceControl2026 {
         }
       };
 
-      // Line 1: INSIDE defensive / dive-bomb apex line (moves inside early in braking, holds tight on inner kerb)
+      // Line 1: INSIDE defensive / dive-bomb apex line (moves inside early in braking, holds tight on inner kerb through exit!)
       applyEnvelope(latInside, wrapT(c.entryT - inEntryM / lenM), wrapT(c.exitT + inExitM / lenM), (u, _idx, opt, mn, mx) => {
         const env =
-          u < 0.24
-            ? smoothstepLocal(u / 0.24)
-            : u > 0.66
-              ? 1 - smoothstepLocal((u - 0.66) / 0.34)
+          u < 0.22
+            ? smoothstepLocal(u / 0.22)
+            : u > 0.78
+              ? 1 - smoothstepLocal((u - 0.78) / 0.22)
               : 1.0;
         const target = d > 0 ? mx - 0.12 : mn + 0.12;
-        return opt + (target - opt) * env * 0.92;
+        return opt + (target - opt) * env * 0.96;
       });
 
       // Line 2: OUTSIDE high-momentum carry / wide T1 sweep
@@ -2225,11 +2338,58 @@ export class RaceControl2026 {
       this.launchPhase = 'HIDDEN';
     }
 
-    // 2. Smooth Dynamic Weather Transitions (DRY -> DAMP -> WET)
-    if (this.sessionMode === 'RACE' && this.player.state.lap >= this.weatherShiftLap && this.targetWeather !== 'DRY') {
-      this.weatherProgress = Math.min(1, this.weatherProgress + 0.018 * stepDt);
-      if (this.weatherProgress > 0.72 && this.targetWeather === 'WET') this.weather = 'WET';
-      else if (this.weatherProgress > 0.25) this.weather = 'DAMP';
+    // 2. Live O(1) Multi-Cell Doppler Weather & Wind Drift (works smoothly in Race, Quali & Practice!)
+    let maxRainHere = 0;
+    let cellApproaching = false;
+    for (let i = 0; i < this.radarCells.length; i++) {
+      const cell = this.radarCells[i];
+      if (this.raceStarted || this.sessionMode !== 'RACE') {
+        cell.x += this.windDriftX * this.weatherCellSpeed * stepDt;
+        cell.y += this.windDriftY * this.weatherCellSpeed * stepDt;
+      }
+      const nx = cell.x / Math.max(0.08, cell.rx);
+      const ny = cell.y / Math.max(0.08, cell.ry);
+      const dSq = nx * nx + ny * ny;
+      if (dSq < 1.0) {
+        const rate = cell.intensity * (1.0 - dSq);
+        if (rate > maxRainHere) maxRainHere = rate;
+      } else {
+        // Check if cell is upwind and moving toward circuit center (0, 0)
+        const dotToward = (-cell.x * this.windDriftX + -cell.y * this.windDriftY) / Math.max(0.01, Math.hypot(cell.x, cell.y));
+        const dist = Math.hypot(cell.x, cell.y);
+        if (dotToward > 0.45 && dist < 1.15 && cell.intensity >= 0.42) {
+          cellApproaching = true;
+        }
+      }
+    }
+    if (this.raceStarted || this.sessionMode !== 'RACE') {
+      if (maxRainHere > 0.05) {
+        this.trackWetness = Math.min(1, this.trackWetness + 0.022 * maxRainHere * stepDt);
+      } else {
+        const dryRate = 0.008 * (0.7 + this.trackTempC / 50);
+        this.trackWetness = Math.max(0, this.trackWetness - dryRate * stepDt);
+      }
+    }
+    this.weatherProgress = this.trackWetness;
+    const prevWx = this.weather;
+    this.weather = this.trackWetness >= 0.65 ? 'WET' : this.trackWetness >= 0.24 ? 'DAMP' : 'DRY';
+    if (maxRainHere >= 0.62) this.weatherForecast = 'HEAVY RAIN CELL';
+    else if (maxRainHere >= 0.14) this.weatherForecast = 'RAIN OVER CIRCUIT';
+    else if (cellApproaching) this.weatherForecast = 'CELL APPROACHING';
+    else if (this.trackWetness > 0.08) this.weatherForecast = 'TRACK DRYING';
+    else this.weatherForecast = 'CLEAR SKIES';
+
+    if (this.weather !== prevWx && this.weather !== this.lastAnnouncedWeather) {
+      this.lastAnnouncedWeather = this.weather;
+      const noticeText =
+        this.weather === 'WET'
+          ? 'WEATHER: HEAVY RAIN — FULL WET CONDITIONS'
+          : this.weather === 'DAMP'
+            ? prevWx === 'WET'
+              ? 'WEATHER: RAIN EASING — TRACK DAMP'
+              : 'WEATHER: RAIN ARRIVING — INTERSWindow'
+            : 'WEATHER: TRACK DRY — SLICK CONDITIONS';
+      this.emitStewardNotice(noticeText.replace('INTERSWindow', 'INTERS RECOMMENDED'), this.weather === 'DRY' ? 'nfa' : 'warn', 4.0);
     }
     this.physicsCtx.weather = this.weather;
     this.physicsCtx.weatherGripMult = this.weather === 'WET' ? 0.64 : this.weather === 'DAMP' ? 0.80 : 1.0;
@@ -4071,8 +4231,8 @@ export class RaceControl2026 {
           closestBehind = o;
         }
       }
-      const stdOverlap = dLongSigned > -6.2 && dLongSigned < 6.0 && !(Math.abs(dLongSigned) >= 4.2 && latDiff < 1.2);
-      const earlyCloseOverlap = dLongSigned >= -8.8 && dLongSigned <= -6.2 && o.state.speedMs > r.state.speedMs + 1.4 && latDiff >= 1.65;
+      const stdOverlap = dLongSigned > -6.8 && dLongSigned < 6.6 && !(Math.abs(dLongSigned) >= 4.6 && latDiff < 1.25);
+      const earlyCloseOverlap = dLongSigned >= -10.5 && dLongSigned <= -6.8 && o.state.speedMs > r.state.speedMs + 1.2 && latDiff >= 1.55;
       if ((stdOverlap || earlyCloseOverlap) && latDiff < 5.0) {
         if (dLatSigned < 0 && latDiff < alongsideLeftDist) {
           alongsideLeftDist = latDiff;
@@ -4170,10 +4330,11 @@ export class RaceControl2026 {
               ? (r.lineSelectSeed + (r.number * 0.17 + nextCorner.id * 0.31)) % 1
               : undefined;
           chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, useSeed, 0.85);
-          // Driver-tendency override: legal late-braking inner-apex dive-bomb (Line 1) or switchback (Line 3)
+          // Driver-tendency override: asymmetric attacking gap perception for legal inside dive-bomb (Line 1) or switchback (Line 3)
+          const insideGapOpenThr = closingRate > 0.22 && r.diveTendency > 0.55 ? 0.65 : 0.45;
           if (chosen === 0 && packAhead > 0.0) {
             const diveRoll = ((r.lineSelectSeed * 13 + r.state.lap * 0.37 + nextCorner.id * 0.19) % 1);
-            if (legalMask[1] && insideBlocked < 0.45 && (closingRate > 0.06 || nextCorner.isHeavyBraking) && diveRoll < r.diveTendency * 0.78) {
+            if (legalMask[1] && insideBlocked < insideGapOpenThr && (closingRate > 0.06 || nextCorner.isHeavyBraking) && diveRoll < r.diveTendency * 0.78) {
               chosen = 1;
             } else if (legalMask[3] && rivalDefendingInside > 0.5 && diveRoll < r.switchbackTendency * 0.62) {
               chosen = 3;
@@ -4186,13 +4347,19 @@ export class RaceControl2026 {
               chosen = 1;
             }
           }
-        } else if (this.sessionMode === 'RACE' && (nextCorner.exitStraightM > 240 || halfW >= 5.0)) {
-          // Vary clean-air lines to optimize speed: tight inner apex vs delayed late-apex V-line onto long straights
+        } else if ((this.weather === 'WET' || this.weather === 'DAMP') && halfW >= 4.7 && r.wetSkill >= 0.88) {
+          // Wet-line AI: seek unrubbered raw-asphalt outer line for extra wet braking & cornering bite!
+          chosen = 2;
+        } else if (
+          this.sessionMode === 'RACE' &&
+          nextCorner.exitStraightM > 360 &&
+          nextCorner.isHeavyBraking &&
+          halfW >= 5.4
+        ) {
+          // Rare clean-air late-apex V-line onto massive straights (otherwise hold exact converged Line 0!)
           const varRoll = ((r.lineSelectSeed * 19 + r.state.lap * 0.41 + nextCorner.id * 0.29) % 1);
-          if (nextCorner.exitStraightM > 240 && nextCorner.isHeavyBraking && halfW >= 4.8 && varRoll < r.switchbackTendency * 0.42) {
+          if (varRoll < r.switchbackTendency * 0.22) {
             chosen = 3;
-          } else if (halfW >= 5.0 && varRoll > 1 - r.diveTendency * 0.28) {
-            chosen = 1;
           }
         }
         if (chosen !== r.activeLine) {
@@ -4215,10 +4382,11 @@ export class RaceControl2026 {
       }
     }
 
-    // 9-point dynamic braking guard with lane-aware pack margin & safe inside dive-bomb late braking
+    // 9-point dynamic braking guard with straight-line-only dive-bomb late braking & lane-aware pack margin
     const aheadSameLane = closestAhead !== null && Math.abs(closestAhead.state.lateralOffset - r.state.lateralOffset) < 1.9;
+    const straightDiveApproach = Math.abs(curvNow) < 0.008 && Math.abs(curvAhead36) < 0.015;
     const diveBrakeMult =
-      r.activeLine === 1 && closestAhead !== null && closestDist < 28 && !aheadSameLane ? 1.055 : 1.0;
+      r.activeLine === 1 && straightDiveApproach && closestAhead !== null && closestDist < 28 && !aheadSameLane ? 1.022 : 1.0;
     const packBrakeMult =
       aheadSameLane && closestDist < 16
         ? 0.94
@@ -4647,8 +4815,8 @@ export class RaceControl2026 {
       }
     }
 
-    // 2026 FIA Leaving-Space Mandate: >= 1 full car width to the white line & corner-exit anti-understeer!
-    const minClearance = Math.min(2.62, Math.max(2.28, halfW * 0.56));
+    // 2026 FIA Leaving-Space Mandate + Locked Parallel In-Corner Corridors (INNER / OUTER) + Lost-Corner Yield!
+    const minClearance = Math.min(2.85, Math.max(2.42, halfW * 0.58));
     const applyAlongsideSpace = (): void => {
       if (alongsideLeft && alongsideRight) {
         steerTargetLat = 0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset);
@@ -4669,16 +4837,56 @@ export class RaceControl2026 {
         }
       }
     };
-    applyAlongsideSpace();
-    if ((alongsideLeft || alongsideRight) && inOrExitingCorner) {
-      if (alongsideLeft && alongsideRight) {
-        targetSpeed *= 0.945;
-      } else {
-        const turnSign = Math.abs(curvNow) > 0.008 ? Math.sign(curvNow) : Math.abs(curvBehind18) > 0.008 ? Math.sign(curvBehind18) : Math.sign(idNowCurv);
-        const rivalOnOutside = (turnSign > 0 && alongsideLeft !== null) || (turnSign < 0 && alongsideRight !== null);
-        targetSpeed *= rivalOnOutside ? 0.955 : 0.975;
+
+    const turnSignNow =
+      Math.abs(curvNow) > 0.008
+        ? Math.sign(curvNow)
+        : Math.abs(curvAhead36) > 0.008
+          ? Math.sign(curvAhead36)
+          : Math.abs(curvBehind18) > 0.008
+            ? Math.sign(curvBehind18)
+            : Math.sign(idNowCurv);
+
+    // Lock parallel cornering corridor at turn-in (zero mid-corner tug-of-war or erratic switching!)
+    if (inOrExitingCorner && turnSignNow !== 0 && (alongsideLeft || alongsideRight || (r.activeLine === 1 && closestAhead !== null && closestDist < 22))) {
+      const rivalOnOutside = (turnSignNow > 0 && alongsideLeft !== null) || (turnSignNow < 0 && alongsideRight !== null);
+      const rivalOnInside = (turnSignNow > 0 && alongsideRight !== null) || (turnSignNow < 0 && alongsideLeft !== null);
+      if (!r.cornerCorridor || r.cornerCorridor === 'NONE') {
+        if (rivalOnOutside && !rivalOnInside) r.cornerCorridor = 'INNER';
+        else if (rivalOnInside && !rivalOnOutside) r.cornerCorridor = 'OUTER';
+        else if (r.activeLine === 1) r.cornerCorridor = 'INNER';
       }
+      if (r.cornerCorridor === 'INNER') {
+        // Inside dive-bomb / inner corridor: brake deeper to rotate tightly & stay locked inside!
+        targetSpeed *= rivalOnOutside ? 0.915 : 0.945;
+        const insideLock =
+          turnSignNow > 0
+            ? Math.min(safeMaxLat, Math.max(0.35, halfW * 0.25))
+            : Math.max(safeMinLat, Math.min(-0.35, -halfW * 0.25));
+        steerTargetLat = turnSignNow > 0 ? Math.max(steerTargetLat, insideLock) : Math.min(steerTargetLat, insideLock);
+      } else if (r.cornerCorridor === 'OUTER') {
+        const insideRival = turnSignNow > 0 ? alongsideRight : alongsideLeft;
+        const insideAdvSpeed = insideRival ? insideRival.state.speedMs - r.state.speedMs : 0;
+        const insideLongDiff = insideRival ? deltaT(r.state.t, insideRival.state.t) * lenM : -99;
+        if (insideRival && insideLongDiff > -3.2 && insideAdvSpeed > 2.2) {
+          // Lost-corner yield: hold outer arc & gentle lift so attacker clears cleanly for a switchback!
+          targetSpeed *= 0.92;
+          r.yieldSwitchbackTimerSec = 1.8;
+        } else {
+          targetSpeed *= 0.975;
+        }
+      } else if (alongsideLeft && alongsideRight) {
+        targetSpeed *= 0.94;
+      }
+    } else if (!inOrExitingCorner && !alongsideLeft && !alongsideRight) {
+      r.cornerCorridor = 'NONE';
     }
+    if ((r.yieldSwitchbackTimerSec ?? 0) > 0) {
+      r.yieldSwitchbackTimerSec = Math.max(0, (r.yieldSwitchbackTimerSec ?? 0) - dt);
+    }
+
+    // Re-apply alongside minimum clearance so locked corridors never squeeze a rival off track!
+    applyAlongsideSpace();
     // Natural team-order yielding: straight-only gentle lift, latch one side, cancel immediately after pass, NEVER brake-check!
     let isGentleTeamLift = false;
     let doubleStackGentleLift = false;
@@ -5341,8 +5549,8 @@ export class RaceControl2026 {
             const posB = Math.max(0, bIntoA);
             const tot = Math.max(0.5, posA + posB);
             const fracA = clamp(0.32 + 0.40 * (posA / tot), 0.32, 0.72);
-            wA = fracA * 1.04;
-            wB = (1 - fracA) * 1.04;
+            wA = fracA * 1.01;
+            wB = (1 - fracA) * 1.01;
           }
           const pushA = penLat * wA * dir;
           const pushB = penLat * wB * dir;
@@ -5392,18 +5600,23 @@ export class RaceControl2026 {
             }
           }
 
-          // Crisp separation velocity nudge, damp spin-into-wall yawRate, & preserve >= 94% forward momentum!
+          // Proportional, gentle wheel-to-wheel separation + natural contact tire-scrub slide (preserves >= 94% momentum!)
+          const sepKick = clamp(0.28 + closingLat * 0.14, 0.28, 1.35);
           if (dir > 0) {
-            a.state.vLat = clamp(Math.min(a.state.vLat, -0.8), -4.5, 4.5);
-            b.state.vLat = clamp(Math.max(b.state.vLat, 0.8), -4.5, 4.5);
+            a.state.vLat = clamp(Math.min(a.state.vLat, -sepKick), -2.4, 2.4);
+            b.state.vLat = clamp(Math.max(b.state.vLat, sepKick), -2.4, 2.4);
           } else {
-            a.state.vLat = clamp(Math.max(a.state.vLat, 0.8), -4.5, 4.5);
-            b.state.vLat = clamp(Math.min(b.state.vLat, -0.8), -4.5, 4.5);
+            a.state.vLat = clamp(Math.max(a.state.vLat, sepKick), -2.4, 2.4);
+            b.state.vLat = clamp(Math.min(b.state.vLat, -sepKick), -2.4, 2.4);
           }
           a.state.lateralVel = a.state.vLat;
           b.state.lateralVel = b.state.vLat;
-          a.state.yawRate *= 0.65;
-          b.state.yawRate *= 0.65;
+          a.state.yawRate *= 0.55;
+          b.state.yawRate *= 0.55;
+          if (closingLat > 1.2) {
+            a.state.contactScrubSec = Math.max(a.state.contactScrubSec ?? 0, 0.28);
+            b.state.contactScrubSec = Math.max(b.state.contactScrubSec ?? 0, 0.28);
+          }
           if (!a.state.inReverse && a.state.speedMs < preSpeedA * 0.94) {
             a.state.speedMs = preSpeedA * 0.94;
             a.state.vLong = a.state.speedMs;
