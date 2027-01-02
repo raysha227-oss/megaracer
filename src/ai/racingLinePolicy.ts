@@ -8,10 +8,10 @@ export const RACING_LINE_NAMES: readonly ['OPTIMAL', 'INSIDE', 'OUTSIDE', 'SWITC
 ];
 
 export const RL_NUM_ACTIONS = 4;
-export const RL_NUM_FEATURES = 14;
+export const RL_NUM_FEATURES = 16;
 
 /**
- * Compact 4x14 linear contextual policy weights Q(s, a) = W[a] · phi(s).
+ * Compact 4x16 linear contextual policy weights Q(s, a) = W[a] · phi(s).
  * Features phi(s):
  *   0: bias = 1
  *   1: isTurn1 (0 or 1)
@@ -27,19 +27,21 @@ export const RL_NUM_FEATURES = 14;
  *  11: trackWidthNorm (0..1, (halfW - 4.0) / 4.0)
  *  12: insideGapOpen (0..1, open inside corridor width relative to inside kerb)
  *  13: rivalOutsideAhead (0..1, rival positioned on outside entry line ahead)
+ *  14: isNarrowStreet (0..1, tight walled street circuit risk)
+ *  15: cornerExitGainPotential (0..1, long exit straight * slow-corner traction gain)
  *
- * Initialized with F1 racecraft combat priors; updated by on-policy multi-agent
- * contextual REINFORCE rollouts in train_racing_line_rl.ts.
+ * Trained via on-policy multi-agent contextual REINFORCE across ALL 23 circuits
+ * in train_racing_line_rl.ts.
  */
 export const RL_POLICY_WEIGHTS: number[][] = [
   // Action 0: OPTIMAL (Menger min-curvature racing line)
-  [0.900, -0.167, -0.411, 0.300, 0.197, -0.388, -0.327, -0.408, 0.082, 0.138, -0.195, -0.038, -0.345, -0.381],
+  [0.810, -0.121, -0.337, 0.282, 0.192, -0.318, -0.280, -0.354, 0.091, 0.132, -0.147, -0.022, -0.293, -0.310, 0.333, -0.176],
   // Action 1: INSIDE (defensive / dive-bomb inside apex line)
-  [0.390, 0.569, 0.315, -1.733, 0.385, -1.179, 1.174, 1.079, -0.087, 0.316, 0.764, 0.260, 1.083, 1.110],
+  [0.326, 0.475, 0.264, -1.521, 0.331, -1.031, 1.030, 0.947, -0.081, 0.273, 0.654, 0.221, 0.949, 0.967, -0.453, -0.135],
   // Action 2: OUTSIDE (controlled outside sweep / blocked-inside alternative)
-  [0.056, 0.122, 0.240, 0.864, -1.812, 0.306, 0.206, -0.267, 0.116, -0.165, 0.149, 0.396, -0.512, -0.544],
-  // Action 3: SWITCHBACK (wide entry -> delayed late apex -> strong exit drive)
-  [-0.095, -0.794, 0.192, 0.326, -0.834, 1.355, 0.508, -0.180, 1.056, 0.719, 0.394, 0.316, -0.254, -0.297],
+  [0.044, 0.103, 0.203, 0.742, -1.590, 0.252, 0.176, -0.239, 0.094, -0.147, 0.126, 0.347, -0.448, -0.484, -0.307, 0.099],
+  // Action 3: SWITCHBACK (V-line wide entry -> delayed apex -> maximum exit drive)
+  [-0.091, -0.692, 0.163, 0.285, -0.730, 1.179, 0.434, -0.158, 0.912, 0.620, 0.335, 0.267, -0.233, -0.271, -0.191, 0.995],
 ];
 
 export interface CornerFeatureInput {
@@ -56,6 +58,7 @@ export interface CornerFeatureInput {
   halfW: number;
   insideGapOpen: number;
   rivalOutsideAhead: number;
+  minSpeedMs: number;
 }
 
 export function buildCornerFeatures(inp: CornerFeatureInput, out?: Float64Array): Float64Array {
@@ -74,6 +77,8 @@ export function buildCornerFeatures(inp: CornerFeatureInput, out?: Float64Array)
   f[11] = Math.max(0, Math.min(1, (inp.halfW - 4.0) / 4.0));
   f[12] = Math.max(0, Math.min(1, inp.insideGapOpen));
   f[13] = Math.max(0, Math.min(1, inp.rivalOutsideAhead));
+  f[14] = Math.max(0, Math.min(1, (5.5 - inp.halfW) / 1.4));
+  f[15] = Math.max(0, Math.min(1, (inp.exitStraightM / 380) * (1 - inp.minSpeedMs / 75)));
   return f;
 }
 

@@ -1149,8 +1149,12 @@ function stepCarPhysicsSingle(
       car.speedMs = Math.abs(car.vLong);
     }
 
-    if (impactSpeed > (assist === 'EASY' ? 11 : 6.0)) {
-      const dmgAdd = clamp((impactSpeed - 5.2) * (assist === 'EASY' ? 0.012 : 0.025), 0, 0.48);
+    if (
+      impactSpeed > (assist === 'EASY' ? 12.5 : 7.8) &&
+      (car.contactDamageCooldownSec ?? 0) <= 0
+    ) {
+      car.contactDamageCooldownSec = 0.45;
+      const dmgAdd = clamp((impactSpeed - 6.8) * (assist === 'EASY' ? 0.010 : 0.019), 0, 0.36);
       if (wallSide < 0) {
         car.frontWingDamageL = Math.min(1, car.frontWingDamageL + dmgAdd * 0.9);
         car.sidepodDamageL = Math.min(1, car.sidepodDamageL + dmgAdd * 0.65);
@@ -1169,14 +1173,14 @@ function stepCarPhysicsSingle(
         1
       );
 
-      if (impactSpeed > 25 && assist !== 'EASY') car.puncture = true;
+      if (impactSpeed > 28 && assist !== 'EASY') car.puncture = true;
       const maxSusp = Math.max(
         car.suspensionDamage[0],
         car.suspensionDamage[1],
         car.suspensionDamage[2],
         car.suspensionDamage[3]
       );
-      if (impactSpeed > 18 && maxSusp >= 0.96 && assist !== 'EASY') {
+      if (impactSpeed > 26 && maxSusp >= 0.98 && assist !== 'EASY') {
         car.retired = true;
         car.breakdownLabel = 'SUSPENSION FAILURE';
       }
