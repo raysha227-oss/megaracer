@@ -173,6 +173,7 @@ export interface GridRacer {
   prevLine: RacingLineId;
   lineBlend: number;
   committedCornerId: number;
+  reEvalCornerId?: number;
   lineSelectSeed: number;
   diveTendency: number;
   switchbackTendency: number;
@@ -292,6 +293,12 @@ export class RaceControl2026 {
   private readonly tmpLineA = { lat: 0, curv: 0, slope: 0, speed: 60 };
   private readonly tmpLineB = { lat: 0, curv: 0, slope: 0, speed: 60 };
   private readonly tmpRlFeatures = new Float64Array(RL_NUM_FEATURES);
+  public rlActionSampler?: (
+    r: GridRacer,
+    corner: CornerZone,
+    features: Float64Array,
+    legalMask: readonly [boolean, boolean, boolean, boolean]
+  ) => RacingLineId;
   private readonly tmpBounds = { minLat: -4.0, maxLat: 4.0 };
   public qualiPhase: 'QUALI' | 'Q1' | 'Q2' | 'Q3' = 'QUALI';
   public qualiCutPosition: number | null = null;
@@ -761,6 +768,9 @@ export class RaceControl2026 {
     const pit = this.track.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const lenM = this.track.lengthMeters;
+    this.track.sampleAt(wt, this.tmpSample);
+    const localCurv = this.tmpSample.curv;
+    const insideSign = Math.abs(localCurv) > 0.012 ? Math.sign(localCurv) : 0;
     let mn = -1.0;
     let mx = 1.0;
     for (const s of [-1, 1] as const) {
@@ -770,18 +780,19 @@ export class RaceControl2026 {
       const surfOuter = this.track.getSurfaceAt(wt, s * (hw + 0.55));
       const surfFar = this.track.getSurfaceAt(wt, s * (hw + 0.92));
       void surfFar;
+      const isInnerApex = insideSign !== 0 && s === insideSign && bSide - hw >= 2.15;
       let bound: number;
       if (bSide - hw < 2.4 || hw < 5.2) {
-        bound = Math.min(hw - 1.28, wallSafe);
+        bound = Math.min(hw - (isInnerApex ? 1.08 : 1.28), wallSafe);
       } else if (
         (surfEdge === 'kerb' || surfEdge === 'painted') &&
         (surfOuter === 'kerb' || surfOuter === 'painted')
       ) {
-        bound = Math.min(hw - 0.62, wallSafe);
+        bound = Math.min(hw - (isInnerApex ? 0.50 : 0.62), wallSafe);
       } else if (surfEdge === 'kerb' || surfEdge === 'painted') {
-        bound = Math.min(hw - 0.92, wallSafe);
+        bound = Math.min(hw - (isInnerApex ? 0.72 : 0.92), wallSafe);
       } else {
-        bound = Math.min(hw - 1.38, wallSafe);
+        bound = Math.min(hw - (isInnerApex ? 1.15 : 1.38), wallSafe);
       }
       bound = Math.max(0.8, bound);
       if (s < 0) mn = -bound;
@@ -1226,14 +1237,20 @@ export class RaceControl2026 {
       return cx * cx * (3 - 2 * cx);
     };
 
-    for (const c of this.corners) {
+    const C = this.corners.length;
+    for (let ci = 0; ci < C; ci++) {
+      const c = this.corners[ci];
+      const prev = this.corners[(ci - 1 + C) % C];
+      const next = this.corners[(ci + 1) % C];
+      const prevGapM = C > 1 ? forwardDeltaT(prev.exitT, c.entryT) * lenM : 200;
+      const nextGapM = C > 1 ? forwardDeltaT(c.exitT, next.entryT) * lenM : 200;
       const d = c.turnDir; // +1 right turn, -1 left turn
-      const inEntryM = 65;
-      const inExitM = 42;
-      const outEntryM = 55;
-      const outExitM = 35;
-      const swEntryM = 60;
-      const swExitM = 45;
+      const inEntryM = clamp(prevGapM * 0.48, 8, c.isHeavyBraking ? 115 : 80);
+      const inExitM = clamp(nextGapM * 0.42, 4, 34);
+      const outEntryM = clamp(prevGapM * 0.44, 8, 60);
+      const outExitM = clamp(nextGapM * 0.42, 4, 30);
+      const swEntryM = clamp(prevGapM * 0.45, 8, 68);
+      const swExitM = clamp(nextGapM * 0.42, 4, 36);
       const cornerSpanM = Math.max(8, forwardDeltaT(c.entryT, c.exitT) * lenM);
       const lateApexShiftM = clamp(14 + (c.isHeavyBraking ? 10 : 4), 12, cornerSpanM * 0.55);
       const lateApexT = wrapT(c.apexT + lateApexShiftM / lenM);
@@ -1255,33 +1272,33 @@ export class RaceControl2026 {
         }
       };
 
-      // Line 1: INSIDE defensive / dive-bomb apex line (moves inside early in braking, holds tight on inner kerb through exit!)
+      // Line 1: INSIDE defensive / dive-bomb apex line (moves inside early in braking, holds tight on inner kerb through apex, releases smoothly on exit!)
       applyEnvelope(latInside, wrapT(c.entryT - inEntryM / lenM), wrapT(c.exitT + inExitM / lenM), (u, _idx, opt, mn, mx) => {
         const env =
-          u < 0.22
-            ? smoothstepLocal(u / 0.22)
-            : u > 0.78
-              ? 1 - smoothstepLocal((u - 0.78) / 0.22)
+          u < 0.24
+            ? smoothstepLocal(u / 0.24)
+            : u > 0.66
+              ? 1 - smoothstepLocal((u - 0.66) / 0.34)
               : 1.0;
-        const target = d > 0 ? mx - 0.12 : mn + 0.12;
+        const target = d > 0 ? mx - 0.10 : mn + 0.10;
         return opt + (target - opt) * env * 0.96;
       });
 
-      // Line 2: OUTSIDE high-momentum carry / wide T1 sweep
+      // Line 2: OUTSIDE high-momentum carry (stays >= 1.15m inside extreme outer limit to prevent runoff pushes!)
       applyEnvelope(latOutside, wrapT(c.entryT - outEntryM / lenM), wrapT(c.exitT + outExitM / lenM), (u, _idx, opt, mn, mx) => {
         const env = 0.5 * (1 - Math.cos(Math.PI * 2 * u));
-        const shift = -d * 3.1;
-        const target = d > 0 ? Math.max(mn + 0.25, opt + shift) : Math.min(mx - 0.25, opt + shift);
-        return opt + (target - opt) * env * 0.90;
+        const shift = -d * 2.4;
+        const target = d > 0 ? Math.max(mn + 1.15, opt + shift) : Math.min(mx - 1.15, opt + shift);
+        return opt + (target - opt) * env * 0.88;
       });
 
-      // Line 3: SWITCHBACK (wide entry -> delayed late apex -> straighter exit drive!)
+      // Line 3: SWITCHBACK (controlled wide entry -> delayed late apex -> straighter exit drive!)
       const swStartT = wrapT(c.entryT - swEntryM / lenM);
       const swEndT = wrapT(c.exitT + swExitM / lenM);
       const swSpan = Math.max(1e-4, forwardDeltaT(swStartT, swEndT));
       const apexFrac = clamp(forwardDeltaT(swStartT, lateApexT) / swSpan, 0.35, 0.78);
       applyEnvelope(latSwitch, swStartT, swEndT, (u, _idx, opt, mn, mx) => {
-        const wideTarget = d > 0 ? Math.max(mn + 0.25, opt - d * 3.0) : Math.min(mx - 0.25, opt - d * 3.0);
+        const wideTarget = d > 0 ? Math.max(mn + 1.10, opt - d * 2.5) : Math.min(mx - 1.10, opt - d * 2.5);
         const insideTarget = d > 0 ? mx - 0.15 : mn + 0.15;
         if (u < apexFrac) {
           const v = u / apexFrac;
@@ -1298,7 +1315,7 @@ export class RaceControl2026 {
 
     smoothPeriodic(latInside, 3);
     smoothPeriodic(latOutside, 3);
-    smoothPeriodic(latSwitch, 3);
+    smoothPeriodic(latSwitch, 4);
     solveLineKinematics(latInside, this.racingLines[1]);
     solveLineKinematics(latOutside, this.racingLines[2]);
     solveLineKinematics(latSwitch, this.racingLines[3]);
@@ -4244,54 +4261,83 @@ export class RaceControl2026 {
       }
     }
 
-    // RL Multi-Line Tactical Selector (commits once 35..145m before corner entry -> ZERO moving under braking!)
+    // RL Multi-Line Tactical Selector (commits 30..185m before corner entry + optional 1-shot pre-braking re-eval!)
+    let nextCornerCache: CornerZone | null = null;
+    let nextCornerDistCache = 9999;
+    if (this.corners.length > 0) {
+      for (let ci = 0; ci < this.corners.length; ci++) {
+        const c = this.corners[ci];
+        const dm = forwardDeltaT(r.state.t, c.entryT) * lenM;
+        if (dm < nextCornerDistCache) {
+          nextCornerDistCache = dm;
+          nextCornerCache = c;
+        }
+      }
+    }
+    const approachingBrakeEarly = targetSpeed < r.state.speedMs - 1.6;
     if (
       !r.isPlayer &&
       this.sessionMode === 'RACE' &&
       !noOvertakeFlag &&
-      this.corners.length > 0 &&
+      nextCornerCache !== null &&
       r.state.pitState === 'ON_TRACK' &&
       (r.brain === 'RACE_AND_DEFEND' || (r.brain === 'START_AVOID' && distFromStart >= 90))
     ) {
-      let nextCorner: CornerZone | null = null;
-      let nextDistM = 9999;
-      for (let ci = 0; ci < this.corners.length; ci++) {
-        const c = this.corners[ci];
-        const dm = forwardDeltaT(r.state.t, c.entryT) * lenM;
-        if (dm < nextDistM) {
-          nextDistM = dm;
-          nextCorner = c;
-        }
-      }
-      if (nextCorner && nextDistM >= 35 && nextDistM <= 145 && r.committedCornerId !== nextCorner.id) {
+      const nextCorner = nextCornerCache;
+      const nextDistM = nextCornerDistCache;
+      const canInitialCommit = nextDistM >= 30 && nextDistM <= 185 && r.committedCornerId !== nextCorner.id;
+      const canPreBrakeReEval =
+        r.committedCornerId === nextCorner.id &&
+        r.reEvalCornerId !== nextCorner.id &&
+        r.activeLine === 0 &&
+        nextDistM >= 55 &&
+        nextDistM <= 130 &&
+        !approachingBrakeEarly &&
+        closestAheadAny !== null &&
+        closestAheadAnyDist < 32;
+      if (canInitialCommit || canPreBrakeReEval) {
+        if (canPreBrakeReEval) r.reEvalCornerId = nextCorner.id;
         const d = nextCorner.turnDir; // +1 right, -1 left
+        const isLap1T1 = nextCorner.isTurn1 && r.state.lap === 1;
+        const insideEdge = Math.max(2.2, halfW - 1.10);
         let packAhead = 0;
         let insideBlocked = 0;
         let outsideBlocked = 0;
         let rivalDefendingInside = 0;
+        let rivalOutsideAhead = 0;
+        let minInsideGapM = 6.0;
         let closingRate = 0;
         let attackerBehind = 0;
         for (let i = 0; i < this.racers.length; i++) {
           const o = this.racers[i];
           if (o === r || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
           const dL = deltaT(r.state.t, o.state.t) * lenM;
-          if (dL > 2 && dL < 40) {
+          if (dL > 2 && dL < 44) {
             packAhead = Math.min(1, packAhead + 0.35);
-            const relLat = o.state.lateralOffset * d;
-            if (relLat > 0.6) {
-              insideBlocked = Math.max(insideBlocked, dL < 18 ? 1.0 : 0.6);
-              if (dL < 28 && relLat > 1.2) rivalDefendingInside = 1.0;
-            } else if (relLat < -0.6) {
-              outsideBlocked = Math.max(outsideBlocked, dL < 18 ? 1.0 : 0.6);
+            const relLat = o.state.lateralOffset * d; // + = inside, - = outside
+            const gapIn = insideEdge - relLat;
+            const gapOut = insideEdge + relLat;
+            if (dL < 24) {
+              minInsideGapM = Math.min(minInsideGapM, gapIn);
+              if (gapIn < 2.25) insideBlocked = 1.0;
+              else if (gapIn < 3.05) insideBlocked = Math.max(insideBlocked, 0.35);
+              if (gapOut < 2.35) outsideBlocked = 1.0;
+              else if (gapOut < 3.15) outsideBlocked = Math.max(outsideBlocked, 0.45);
+            } else {
+              if (gapIn < 2.25) insideBlocked = Math.max(insideBlocked, 0.55);
+              if (gapOut < 2.35) outsideBlocked = Math.max(outsideBlocked, 0.55);
             }
+            if (dL < 30 && gapIn < 2.45) rivalDefendingInside = 1.0;
+            if (dL < 36 && relLat < -0.35) rivalOutsideAhead = Math.max(rivalOutsideAhead, dL < 20 ? 1.0 : 0.7);
             const cl = (r.state.speedMs - o.state.speedMs) / 8.0;
             if (cl > closingRate) closingRate = cl;
           } else if (dL < -2 && dL > -22 && o.state.speedMs > r.state.speedMs + 0.8) {
             attackerBehind = 1.0;
           }
         }
+        const insideGapOpen = clamp((minInsideGapM - 2.0) / 3.0, 0, 1);
         const hasBattle =
-          (nextCorner.isTurn1 && r.state.lap === 1) ||
+          isLap1T1 ||
           packAhead > 0 ||
           attackerBehind > 0 ||
           alongsideLeft !== null ||
@@ -4306,11 +4352,11 @@ export class RaceControl2026 {
             true,
             !insideAlreadyTaken && !(halfW < 4.9 && !nextCorner.isTurn1 && insideBlocked > 0.8),
             !outsideAlreadyTaken && halfW >= 4.6,
-            !outsideAlreadyTaken && nextCorner.isHeavyBraking && halfW >= 4.8,
+            !isLap1T1 && !outsideAlreadyTaken && nextCorner.isHeavyBraking && halfW >= 4.8,
           ];
           buildCornerFeatures(
             {
-              isTurn1: nextCorner.isTurn1 && r.state.lap === 1,
+              isTurn1: isLap1T1,
               packAhead,
               insideBlocked,
               outsideBlocked,
@@ -4321,30 +4367,49 @@ export class RaceControl2026 {
               peakCurv: nextCorner.peakCurv,
               aggression: r.aggression,
               halfW,
+              insideGapOpen,
+              rivalOutsideAhead,
             },
             this.tmpRlFeatures
           );
-          // Deterministic T1 fan-out seed so 22 cars naturally spread across lines at Lap 1 T1
-          const useSeed =
-            nextCorner.isTurn1 && r.state.lap === 1
-              ? (r.lineSelectSeed + (r.number * 0.17 + nextCorner.id * 0.31)) % 1
-              : undefined;
-          chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, useSeed, 0.85);
-          // Driver-tendency override: asymmetric attacking gap perception for legal inside dive-bomb (Line 1) or switchback (Line 3)
-          const insideGapOpenThr = closingRate > 0.22 && r.diveTendency > 0.55 ? 0.65 : 0.45;
-          if (chosen === 0 && packAhead > 0.0) {
-            const diveRoll = ((r.lineSelectSeed * 13 + r.state.lap * 0.37 + nextCorner.id * 0.19) % 1);
-            if (legalMask[1] && insideBlocked < insideGapOpenThr && (closingRate > 0.06 || nextCorner.isHeavyBraking) && diveRoll < r.diveTendency * 0.78) {
-              chosen = 1;
-            } else if (legalMask[3] && rivalDefendingInside > 0.5 && diveRoll < r.switchbackTendency * 0.62) {
-              chosen = 3;
-            }
-          }
-          // Subtle legal corner-exit defense: if a rival is attacking closely behind, commit to covering exit once
-          if (attackerBehind > 0.5 && !r.defendUsedThisStraight && r.defendCooldownSec <= 0 && r.exitDefendTendency > 0.58 && legalMask[1]) {
-            const defRoll = (r.lineSelectSeed * 7 + nextCorner.id * 0.23) % 1;
-            if (defRoll < r.exitDefendTendency * 0.45) {
-              chosen = 1;
+          if (this.rlActionSampler) {
+            chosen = this.rlActionSampler(r, nextCorner, this.tmpRlFeatures, legalMask);
+          } else {
+            // Deterministic T1 grid-side-aware two-lane fan-out (no chaotic 2-lane cross-cutting!)
+            const onInsideHalf = r.state.lateralOffset * d >= -0.4;
+            if (isLap1T1) {
+              if (onInsideHalf && legalMask[1] && insideBlocked < 0.75) {
+                chosen = 1;
+              } else if (!onInsideHalf && legalMask[2] && outsideBlocked < 0.75 && ((r.lineSelectSeed + r.number * 0.19) % 1) < 0.35) {
+                chosen = 2;
+              } else {
+                const useSeed = (r.lineSelectSeed + (r.number * 0.17 + nextCorner.id * 0.31)) % 1;
+                chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, useSeed, 0.82);
+              }
+            } else {
+              chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, undefined, 0.82);
+              // Driver-tendency tie-breaker for aggressive inside dive-bombs when the inside door is open
+              if (chosen === 0 && packAhead > 0.0) {
+                const diveRoll = ((r.lineSelectSeed * 13 + r.state.lap * 0.37 + nextCorner.id * 0.19) % 1);
+                if (
+                  legalMask[1] &&
+                  insideGapOpen > 0.35 &&
+                  rivalOutsideAhead > 0.4 &&
+                  (closingRate > 0.02 || nextCorner.isHeavyBraking) &&
+                  diveRoll < r.diveTendency * 0.82
+                ) {
+                  chosen = 1;
+                } else if (legalMask[3] && rivalDefendingInside > 0.5 && diveRoll < r.switchbackTendency * 0.65) {
+                  chosen = 3;
+                }
+              }
+              // Subtle legal corner-exit defense: if a rival is attacking closely behind, commit to covering inside once
+              if (attackerBehind > 0.5 && !r.defendUsedThisStraight && r.defendCooldownSec <= 0 && r.exitDefendTendency > 0.58 && legalMask[1]) {
+                const defRoll = (r.lineSelectSeed * 7 + nextCorner.id * 0.23) % 1;
+                if (defRoll < r.exitDefendTendency * 0.45) {
+                  chosen = 1;
+                }
+              }
             }
           }
         } else if ((this.weather === 'WET' || this.weather === 'DAMP') && halfW >= 4.7 && r.wetSkill >= 0.88) {
@@ -4378,7 +4443,24 @@ export class RaceControl2026 {
             r.lineBlend = 0;
           }
           r.committedCornerId = -1;
+          r.reEvalCornerId = -1;
         }
+      }
+    }
+
+    // Lap 1 Turn 1 pack braking & apex speed discipline so 22 cars rotate cleanly without shoving each other off-track
+    const lap1T1Corner =
+      this.sessionMode === 'RACE' && r.state.lap === 1
+        ? this.corners.find((cn) => cn.isTurn1) ?? null
+        : null;
+    const inLap1T1Zone =
+      lap1T1Corner !== null &&
+      forwardDeltaT(r.state.t, lap1T1Corner.exitT) * lenM < 180 &&
+      (hasPackTraffic || alongsideLeft !== null || alongsideRight !== null);
+    if (inLap1T1Zone && lap1T1Corner !== null) {
+      const distToT1Apex = Math.min(forwardDeltaT(r.state.t, lap1T1Corner.apexT), forwardDeltaT(lap1T1Corner.apexT, r.state.t)) * lenM;
+      if (distToT1Apex < 48 && (alongsideLeft !== null || alongsideRight !== null || closestDist < 18)) {
+        targetSpeed *= 0.94;
       }
     }
 
@@ -4386,13 +4468,21 @@ export class RaceControl2026 {
     const aheadSameLane = closestAhead !== null && Math.abs(closestAhead.state.lateralOffset - r.state.lateralOffset) < 1.9;
     const straightDiveApproach = Math.abs(curvNow) < 0.008 && Math.abs(curvAhead36) < 0.015;
     const diveBrakeMult =
-      r.activeLine === 1 && straightDiveApproach && closestAhead !== null && closestDist < 28 && !aheadSameLane ? 1.022 : 1.0;
-    const packBrakeMult =
+      !inLap1T1Zone &&
+      r.activeLine === 1 &&
+      straightDiveApproach &&
+      closestAheadAny !== null &&
+      closestAheadAnyDist < 32 &&
+      !aheadSameLane
+        ? 1.042
+        : 1.0;
+    const basePackBrakeMult =
       aheadSameLane && closestDist < 16
         ? 0.94
         : alongsideLeft || alongsideRight
           ? 0.985
           : diveBrakeMult;
+    const packBrakeMult = inLap1T1Zone ? basePackBrakeMult * 0.89 : basePackBrakeMult;
     const lookDist = [8, 18, 32, 50, 72, 98, 130, 168, 210];
     for (let h = 0; h < lookDist.length; h++) {
       const dm = lookDist[h];
@@ -4547,6 +4637,19 @@ export class RaceControl2026 {
     }
 
     if (approachingCorner) {
+      if (
+        r.passCommitSide !== 0 &&
+        nextCornerCache !== null &&
+        nextCornerDistCache < 95 &&
+        r.passCommitSide === nextCornerCache.turnDir
+      ) {
+        if (r.activeLine !== 1) {
+          r.prevLine = r.activeLine;
+          r.activeLine = 1;
+          r.lineBlend = Math.min(r.lineBlend, 0.35);
+        }
+        r.committedCornerId = nextCornerCache.id;
+      }
       r.defendActiveOnStraight = false;
       r.defendHoldSec = 0;
       r.passCommitLane = null;
@@ -4759,12 +4862,17 @@ export class RaceControl2026 {
             const leftSpace = closestAhead.state.lateralOffset - passMinLat;
             const rightSpace = passMaxLat - closestAhead.state.lateralOffset;
             const nextCurvSign = Math.abs(curvAhead85) > 0.008 ? Math.sign(curvAhead85) : Math.abs(curvAhead36) > 0.008 ? Math.sign(curvAhead36) : 0;
+            const upcomingTurnDir =
+              nextCornerCache !== null && nextCornerDistCache < 240
+                ? nextCornerCache.turnDir
+                : nextCurvSign;
+            const insideSpace = upcomingTurnDir > 0 ? rightSpace : upcomingTurnDir < 0 ? leftSpace : 0;
 
             let passDir: -1 | 1;
             if (r.passCommitSide !== 0) {
               passDir = r.passCommitSide;
-            } else if (leftSpace >= 3.4 && rightSpace >= 3.4 && nextCurvSign !== 0 && r.aggression >= 0.72) {
-              passDir = nextCurvSign > 0 ? 1 : -1;
+            } else if (upcomingTurnDir !== 0 && insideSpace >= 2.55) {
+              passDir = upcomingTurnDir > 0 ? 1 : -1;
             } else {
               passDir = leftSpace >= rightSpace ? -1 : 1;
             }
@@ -4816,24 +4924,34 @@ export class RaceControl2026 {
     }
 
     // 2026 FIA Leaving-Space Mandate + Locked Parallel In-Corner Corridors (INNER / OUTER) + Lost-Corner Yield!
-    const minClearance = Math.min(2.85, Math.max(2.42, halfW * 0.58));
+    const minClearance = Math.min(2.50, Math.max(2.26, halfW * 0.44));
     const applyAlongsideSpace = (): void => {
       if (alongsideLeft && alongsideRight) {
-        steerTargetLat = 0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset);
+        steerTargetLat = clamp(
+          0.5 * (alongsideLeft.state.lateralOffset + alongsideRight.state.lateralOffset),
+          safeMinLat,
+          safeMaxLat
+        );
       } else {
+        let physicalOverlap = false;
         if (alongsideLeft) {
+          if (Math.abs(alongsideLeft.state.lateralOffset - r.state.lateralOffset) < 2.05) physicalOverlap = true;
           let minAllowedLat = alongsideLeft.state.lateralOffset + minClearance;
           if (alongsideLeft.state.lateralOffset < -(halfW - 3.35)) {
-            minAllowedLat = Math.max(minAllowedLat, Math.min(safeMaxLat, -(halfW - 3.65)));
+            minAllowedLat = Math.max(minAllowedLat, Math.min(safeMaxLat, -(halfW - 3.45)));
           }
           steerTargetLat = Math.max(steerTargetLat, Math.min(safeMaxLat, minAllowedLat));
         }
         if (alongsideRight) {
+          if (Math.abs(alongsideRight.state.lateralOffset - r.state.lateralOffset) < 2.05) physicalOverlap = true;
           let maxAllowedLat = alongsideRight.state.lateralOffset - minClearance;
           if (alongsideRight.state.lateralOffset > halfW - 3.35) {
-            maxAllowedLat = Math.min(maxAllowedLat, Math.max(safeMinLat, halfW - 3.65));
+            maxAllowedLat = Math.min(maxAllowedLat, Math.max(safeMinLat, halfW - 3.45));
           }
           steerTargetLat = Math.min(steerTargetLat, Math.max(safeMinLat, maxAllowedLat));
+        }
+        if (!physicalOverlap && (alongsideLeft || alongsideRight)) {
+          steerTargetLat = clamp(steerTargetLat, safeMinLat, safeMaxLat);
         }
       }
     };
@@ -4857,20 +4975,21 @@ export class RaceControl2026 {
         else if (r.activeLine === 1) r.cornerCorridor = 'INNER';
       }
       if (r.cornerCorridor === 'INNER') {
-        // Inside dive-bomb / inner corridor: brake deeper to rotate tightly & stay locked inside!
-        targetSpeed *= rivalOnOutside ? 0.915 : 0.945;
+        // Inside dive-bomb / inner corridor: Line 1 already models tighter radius — don't double-penalize!
+        targetSpeed *= r.activeLine === 1 ? (rivalOnOutside ? 0.975 : 1.0) : (rivalOnOutside ? 0.945 : 0.965);
         const insideLock =
           turnSignNow > 0
-            ? Math.min(safeMaxLat, Math.max(0.35, halfW * 0.25))
-            : Math.max(safeMinLat, Math.min(-0.35, -halfW * 0.25));
+            ? Math.min(safeMaxLat, Math.max(halfW * 0.48, safeMaxLat - 0.55))
+            : Math.max(safeMinLat, Math.min(-halfW * 0.48, safeMinLat + 0.55));
         steerTargetLat = turnSignNow > 0 ? Math.max(steerTargetLat, insideLock) : Math.min(steerTargetLat, insideLock);
       } else if (r.cornerCorridor === 'OUTER') {
+        steerTargetLat = clamp(steerTargetLat, safeMinLat + 0.25, safeMaxLat - 0.25);
         const insideRival = turnSignNow > 0 ? alongsideRight : alongsideLeft;
         const insideAdvSpeed = insideRival ? insideRival.state.speedMs - r.state.speedMs : 0;
         const insideLongDiff = insideRival ? deltaT(r.state.t, insideRival.state.t) * lenM : -99;
-        if (insideRival && insideLongDiff > -3.2 && insideAdvSpeed > 2.2) {
+        if (insideRival && insideLongDiff > -2.8 && insideAdvSpeed > 1.2) {
           // Lost-corner yield: hold outer arc & gentle lift so attacker clears cleanly for a switchback!
-          targetSpeed *= 0.92;
+          targetSpeed *= 0.925;
           r.yieldSwitchbackTimerSec = 1.8;
         } else {
           targetSpeed *= 0.975;
@@ -5282,6 +5401,7 @@ export class RaceControl2026 {
       !r.defendActiveOnStraight &&
       r.passCommitLane === null &&
       r.towTargetId === null &&
+      r.activeLine === 0 &&
       !offSafeEdge &&
       (r.straightLaneMoves >= 1 || hasPackTraffic)
     ) {
@@ -5301,7 +5421,9 @@ export class RaceControl2026 {
           ? 6.2
           : offSafeEdge
             ? 7.5
-            : 2.4;
+            : r.activeLine !== 0
+              ? 5.4
+              : 2.4;
     let minSmLat = isPitCorridor ? -(halfW + 5.2) : safeMinLat;
     let maxSmLat = isPitCorridor ? halfW + 5.2 : safeMaxLat;
     if (inPitExitMerge && pitExitMergeBlendU > 0.54) {

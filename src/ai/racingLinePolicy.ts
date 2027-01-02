@@ -8,10 +8,10 @@ export const RACING_LINE_NAMES: readonly ['OPTIMAL', 'INSIDE', 'OUTSIDE', 'SWITC
 ];
 
 export const RL_NUM_ACTIONS = 4;
-export const RL_NUM_FEATURES = 12;
+export const RL_NUM_FEATURES = 14;
 
 /**
- * Compact 4x12 linear contextual policy weights Q(s, a) = W[a] · phi(s).
+ * Compact 4x14 linear contextual policy weights Q(s, a) = W[a] · phi(s).
  * Features phi(s):
  *   0: bias = 1
  *   1: isTurn1 (0 or 1)
@@ -25,19 +25,21 @@ export const RL_NUM_FEATURES = 12;
  *   9: cornerSharpness (0..1, |peakCurv| / 0.065)
  *  10: aggression (0..1)
  *  11: trackWidthNorm (0..1, (halfW - 4.0) / 4.0)
+ *  12: insideGapOpen (0..1, open inside corridor width relative to inside kerb)
+ *  13: rivalOutsideAhead (0..1, rival positioned on outside entry line ahead)
  *
- * Initialized with F1 racecraft priors; updated by offline contextual REINFORCE
- * rollouts in train_racing_line_rl.ts.
+ * Initialized with F1 racecraft combat priors; updated by on-policy multi-agent
+ * contextual REINFORCE rollouts in train_racing_line_rl.ts.
  */
 export const RL_POLICY_WEIGHTS: number[][] = [
   // Action 0: OPTIMAL (Menger min-curvature racing line)
-  [1.039, -0.312, -0.398, 0.314, 0.224, -0.486, -0.218, -0.488, 0.054, 0.181, -0.164, -0.079],
+  [0.900, -0.167, -0.411, 0.300, 0.197, -0.388, -0.327, -0.408, 0.082, 0.138, -0.195, -0.038, -0.345, -0.381],
   // Action 1: INSIDE (defensive / dive-bomb inside apex line)
-  [0.535, 0.475, 0.267, -2.136, 0.400, -1.109, 1.105, 1.194, -0.185, 0.303, 0.724, 0.304],
-  // Action 2: OUTSIDE (high-momentum outside sweep / T1 fan-out)
-  [0.189, 0.542, 0.452, 0.806, -2.139, 0.367, 0.316, -0.261, 0.143, -0.130, 0.278, 0.498],
+  [0.390, 0.569, 0.315, -1.733, 0.385, -1.179, 1.174, 1.079, -0.087, 0.316, 0.764, 0.260, 1.083, 1.110],
+  // Action 2: OUTSIDE (controlled outside sweep / blocked-inside alternative)
+  [0.056, 0.122, 0.240, 0.864, -1.812, 0.306, 0.206, -0.267, 0.116, -0.165, 0.149, 0.396, -0.512, -0.544],
   // Action 3: SWITCHBACK (wide entry -> delayed late apex -> strong exit drive)
-  [-0.058, 0.363, 0.213, 0.305, -0.844, 1.272, 0.587, -0.178, 1.122, 0.759, 0.432, 0.345],
+  [-0.095, -0.794, 0.192, 0.326, -0.834, 1.355, 0.508, -0.180, 1.056, 0.719, 0.394, 0.316, -0.254, -0.297],
 ];
 
 export interface CornerFeatureInput {
@@ -52,6 +54,8 @@ export interface CornerFeatureInput {
   peakCurv: number;
   aggression: number;
   halfW: number;
+  insideGapOpen: number;
+  rivalOutsideAhead: number;
 }
 
 export function buildCornerFeatures(inp: CornerFeatureInput, out?: Float64Array): Float64Array {
@@ -68,6 +72,8 @@ export function buildCornerFeatures(inp: CornerFeatureInput, out?: Float64Array)
   f[9] = Math.max(0, Math.min(1, Math.abs(inp.peakCurv) / 0.065));
   f[10] = Math.max(0, Math.min(1, inp.aggression));
   f[11] = Math.max(0, Math.min(1, (inp.halfW - 4.0) / 4.0));
+  f[12] = Math.max(0, Math.min(1, inp.insideGapOpen));
+  f[13] = Math.max(0, Math.min(1, inp.rivalOutsideAhead));
   return f;
 }
 

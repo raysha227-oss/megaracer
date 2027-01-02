@@ -1265,18 +1265,6 @@
   color: rgba(203, 213, 225, 0.86);
   margin-right: 2px;
 }
-.f1-live-radar-card {
-  width: 78px;
-  height: 78px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(7, 19, 34, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  margin-top: 2px;
-}
 .f1-doppler-svg {
   display: block;
 }
