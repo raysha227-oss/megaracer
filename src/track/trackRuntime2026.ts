@@ -255,6 +255,9 @@ export class TrackRuntime2026 {
   private pitTurnInGroup: THREE.Group | null = null;
   private pitTurnInWallMat: THREE.MeshBasicMaterial | null = null;
   private pitTurnInChevMat: THREE.MeshBasicMaterial | null = null;
+  private gridBoxGroup: THREE.Group | null = null;
+  private gridBoxMat: THREE.MeshBasicMaterial | null = null;
+  public brakingBoardPositions: Array<{ x: number; z: number; dist: number; t: number; side: number }> = [];
 
   // Pre-allocated dynamic tyre skidmark ring buffer (180 quads, 1 draw call)
   private readonly skidMaxQuads = 180;
@@ -932,6 +935,82 @@ export class TrackRuntime2026 {
     this.pitTurnInWallMat.opacity = wallOp;
     this.pitTurnInChevMat.color.setHex(hex);
     this.pitTurnInChevMat.opacity = chevOp;
+  }
+
+  /** Official FIA Safety Car Line 1 (SC1) near pit entry. */
+  public getSc1T(): number {
+    return wrapT(this.data.pitLane.entryLineT);
+  }
+
+  /** Official FIA Safety Car Line 2 (SC2) near pit exit (after tunnel emergence at Yas Marina). */
+  public getSc2T(): number {
+    const pit = this.data.pitLane;
+    if (pit.exitStyle === 'yas_marina_tunnel') {
+      return wrapT(pit.exitLineT + (pit.tunnelLengthM ?? 185) / this.lengthMeters);
+    }
+    return wrapT(pit.exitLineT);
+  }
+
+  /** Updates the 3D holographic starting grid box marker during Formation Lap parking. */
+  public updateGridBoxMarker(
+    visible: boolean,
+    gridT: number,
+    gridLat: number,
+    distM: number | null,
+    nowMs: number
+  ): void {
+    if (!this.gridBoxGroup) {
+      this.gridBoxGroup = new THREE.Group();
+      this.gridBoxGroup.name = 'gridBoxParkingGate';
+      this.gridBoxMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xd946ef,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const wallGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.15, 5.4));
+      const lw = new THREE.Mesh(wallGeo, this.gridBoxMat);
+      lw.position.set(-1.35, 0.58, 0);
+      const rw = new THREE.Mesh(wallGeo, this.gridBoxMat);
+      rw.position.set(1.35, 0.58, 0);
+      const frontGeo = this.trackGeo(new THREE.BoxGeometry(2.78, 0.08, 0.22));
+      const fw = new THREE.Mesh(frontGeo, this.gridBoxMat);
+      fw.position.set(0, 0.06, -2.7);
+      const floorGeo = this.trackGeo(new THREE.PlaneGeometry(2.6, 5.2));
+      floorGeo.rotateX(-Math.PI / 2);
+      const floorMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xd946ef,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.position.set(0, 0.04, 0);
+      this.gridBoxGroup.add(lw, rw, fw, floor);
+      this.gridBoxGroup.visible = false;
+      this.group.add(this.gridBoxGroup);
+    }
+    this.gridBoxGroup.visible = visible;
+    if (!visible || !this.gridBoxMat) return;
+    const s: FrenetSample = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, pitch: 0, bankRad: 0, curv: 0 };
+    this.sampleAt(wrapT(gridT), s);
+    this.gridBoxGroup.position.set(
+      s.px + s.rx * gridLat,
+      s.py + Math.sin(s.bankRad) * gridLat,
+      s.pz + s.rz * gridLat
+    );
+    this.gridBoxGroup.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+    const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.012);
+    const absD = distM !== null ? Math.abs(distM) : 99;
+    const colorHex = absD <= 1.6 ? 0x22c55e : absD <= 6.0 ? 0xfacc15 : 0xd946ef;
+    this.gridBoxMat.color.setHex(colorHex);
+    this.gridBoxMat.opacity = 0.34 + pulse * 0.18;
   }
 
   /** Stamps a lightweight tyre skidmark quad onto the pre-allocated ring buffer (zero allocations). */
@@ -1848,20 +1927,23 @@ export class TrackRuntime2026 {
     this.freezeStatic(pitCueGrp);
     this.group.add(pitCueGrp);
 
-    // Orange/white FIA safety bollard, slashed end-of-speed-limit sign & green release lamp at pit exit (skip on Yas Marina tunnel mouth!)
-    if (!isYasTunnel) {
+    // Orange/white FIA safety bollard, slashed end-of-speed-limit sign & green release lamp at pit exit (positioned cleanly before Yas Marina tunnel mouth!)
+    {
       const exitHW = this.getHalfWidthAt(pit.exitLineT);
       this.sampleAt(pit.exitLineT, s);
-      const exitBollard = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.38, 0.46, 1.24, 10)),
-        this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf97316 }))
-      );
-      exitBollard.position.set(s.px + s.rx * pitDir * (exitHW + 1.85), s.py + 0.62, s.pz + s.rz * pitDir * (exitHW + 1.85));
-      this.freezeStatic(exitBollard);
-      this.group.add(exitBollard);
+      const signSideOff = isYasTunnel ? exitHW + getPitFastLaneExtra(pit) + 2.45 : exitHW + 2.0;
+      if (!isYasTunnel) {
+        const exitBollard = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.38, 0.46, 1.24, 10)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf97316 }))
+        );
+        exitBollard.position.set(s.px + s.rx * pitDir * (exitHW + 1.85), s.py + 0.62, s.pz + s.rz * pitDir * (exitHW + 1.85));
+        this.freezeStatic(exitBollard);
+        this.group.add(exitBollard);
+      }
 
       const exitGrp = new THREE.Group();
-      exitGrp.position.set(s.px + s.rx * pitDir * (exitHW + 2.0), s.py, s.pz + s.rz * pitDir * (exitHW + 2.0));
+      exitGrp.position.set(s.px + s.rx * pitDir * signSideOff, s.py, s.pz + s.rz * pitDir * signSideOff);
       exitGrp.rotation.y = s.yaw;
       const exitPole = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 3.8, 0.24)), gateMat);
       exitPole.position.set(0, 1.9, 0);
@@ -1876,6 +1958,57 @@ export class TrackRuntime2026 {
       exitGrp.add(exitPole, exitLamp, endLimitMesh);
       this.freezeStatic(exitGrp);
       this.group.add(exitGrp);
+    }
+
+    // Official FIA Safety Car Line 1 (SC1) & Safety Car Line 2 (SC2) crisp white lines + marker boards
+    const scLineMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    for (const [label, lineT, includePitExit] of [
+      ['SC1', this.getSc1T(), false],
+      ['SC2', this.getSc2T(), true],
+    ] as const) {
+      const lHW = this.getHalfWidthAt(lineT);
+      this.sampleAt(lineT, s);
+      const scLineDir = includePitExit && isYasTunnel
+        ? ((pit.exitRejoinSide ?? 'left') === 'right' ? 1 : -1)
+        : pitDir;
+      const spanW = includePitExit ? lHW * 2.0 + 7.2 : lHW * 2.0;
+      const lineShift = includePitExit ? scLineDir * 3.2 : 0;
+      const lineGeo = this.trackGeo(new THREE.PlaneGeometry(spanW, 0.42));
+      lineGeo.rotateX(-Math.PI / 2);
+      const lineMesh = new THREE.Mesh(lineGeo, scLineMat);
+      lineMesh.position.set(
+        s.px + s.rx * lineShift,
+        s.py + 0.055,
+        s.pz + s.rz * lineShift
+      );
+      lineMesh.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+      this.freezeStatic(lineMesh);
+      this.group.add(lineMesh);
+
+      const boardSide = (-scLineDir) as -1 | 1;
+      const bOff = this.getBarrierHalfWidthAt(lineT, boardSide) + 0.55;
+      const scTex = this.trackTex(createSignTexture(label, '#facc15', '#0f172a', '#0f172a', this.maxAniso));
+      const scBoard = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(1.18, 0.72, 0.12)),
+        this.trackMat(new THREE.MeshBasicMaterial({ map: scTex }))
+      );
+      scBoard.position.set(
+        s.px + s.rx * boardSide * bOff,
+        s.py + 1.55,
+        s.pz + s.rz * boardSide * bOff
+      );
+      scBoard.rotation.set(0, s.yaw, 0);
+      this.freezeStatic(scBoard);
+      this.group.add(scBoard);
     }
 
     // Full Multi-Story Pit Building + 11 Team Garages dynamically sized cleanly past entryLineT!
@@ -2539,11 +2672,13 @@ export class TrackRuntime2026 {
           continue;
         }
         const iPrev = ((i - 1) % ribbonSteps + ribbonSteps) % ribbonSteps;
+        const iPrev2 = ((i - 2) % ribbonSteps + ribbonSteps) % ribbonSteps;
         const iNext = (i + 1) % ribbonSteps;
+        const iNext2 = (i + 2) % ribbonSteps;
         let off =
           pit.garagesTrackSide && inPitOpening
             ? side.raw[i]
-            : 0.2 * side.raw[iPrev] + 0.6 * side.raw[i] + 0.2 * side.raw[iNext];
+            : 0.1 * side.raw[iPrev2] + 0.2 * side.raw[iPrev] + 0.4 * side.raw[i] + 0.2 * side.raw[iNext] + 0.1 * side.raw[iNext2];
 
         this.sampleAt(t, s);
         const bankSin = Math.sin(s.bankRad);
@@ -2699,27 +2834,50 @@ export class TrackRuntime2026 {
       }
     }
 
-    // 200 / 150 / 100 / 50 braking distance boards (distinct crisp FIA sign textures + planted steel posts!)
+    // 200 / 150 / 100 / 50 braking distance boards (NEVER inside pit lane or main track!)
+    this.brakingBoardPositions = [];
     const boardBuckets: Record<number, Array<{ x: number; y: number; z: number; yaw: number }>> = {
       200: [],
       150: [],
       100: [],
       50: [],
     };
+    const pitBoardGuardStart = wrapT(pitEntryStart - 0.012);
+    const pitBoardGuardEnd = wrapT(pitExitMerge + 0.012);
     if (this.data.brakingZones) {
       for (const bz of this.data.brakingZones) {
-        const dir = bz.boardsSide === 'right' ? 1 : -1;
+        const prefDir = bz.boardsSide === 'right' ? 1 : -1;
         for (const d of bz.distancesM ?? [150, 100, 50]) {
           const bt = wrapT(bz.apexT - d / this.lengthMeters);
           this.sampleAt(bt, s);
-          const edgeOff = this.getHalfWidthAt(bt) + (isMonaco ? 1.35 : 2.6);
-          const bx = s.px + s.rx * dir * edgeOff;
-          const bzPos = s.pz + s.rz * dir * edgeOff;
-          const by = s.py + Math.sin(s.bankRad) * dir * edgeOff + 1.35;
+          const hw = this.getHalfWidthAt(bt);
+          const inPitSpan = isInRangeT(bt, pitBoardGuardStart, pitBoardGuardEnd);
+
+          let chosenDir: -1 | 1 | null = null;
+          let bx = 0;
+          let bzPos = 0;
+          let by = 0;
+          for (const candDir of [prefDir, -prefDir] as const) {
+            if (inPitSpan && candDir === pitDir) continue;
+            const barrierOff = computeBarrierOffset(bt, candDir);
+            const edgeOff = Math.max(hw + (isMonaco ? 1.4 : 2.1), Math.min(barrierOff + 0.35, hw + (isMonaco ? 1.8 : 3.4)));
+            const cx = s.px + s.rx * candDir * edgeOff;
+            const cz = s.pz + s.rz * candDir * edgeOff;
+            const cy = s.py + Math.sin(s.bankRad) * candDir * edgeOff + 1.35;
+            if (this.minDistToOtherTrackLeg(cx, cz, bt) < 1.8) continue;
+            if (!this.isClearOfTrack(cx, cy, cz, 0.9, bt)) continue;
+            chosenDir = candDir as -1 | 1;
+            bx = cx;
+            bzPos = cz;
+            by = cy;
+            break;
+          }
+          if (chosenDir === null) continue;
           const key = d >= 175 ? 200 : d >= 125 ? 150 : d >= 75 ? 100 : 50;
-          const faceYaw = s.yaw + dir * -0.14;
+          const faceYaw = s.yaw + chosenDir * -0.14;
           boardBuckets[key].push({ x: bx, y: by, z: bzPos, yaw: faceYaw });
           boardData.push({ x: bx, y: by, z: bzPos, yaw: faceYaw, hex: 0xffffff });
+          this.brakingBoardPositions.push({ x: bx, z: bzPos, dist: key, t: bt, side: chosenDir });
         }
       }
     }

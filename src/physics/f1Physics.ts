@@ -343,7 +343,8 @@ function stepCarPhysicsSingle(
   const speedRatio = clamp(speedMs / 98.5, 0, 1);
 
   const tp = car.teamPerf;
-  const wheelbaseM = tp.wheelbaseM ?? 3.38;
+  // 2026 FIA Tech Regs Art. C3.4.1: max wheelbase 3400 mm (3.40 m), min mass 768 kg, max width 1900 mm
+  const wheelbaseM = clamp(tp.wheelbaseM ?? 3.38, 3.28, 3.40);
   const Lf = wheelbaseM * 0.515;
   const Lr = wheelbaseM * 0.485;
   const hCg = 0.27;
@@ -459,7 +460,7 @@ function stepCarPhysicsSingle(
   const otEligible = Boolean(track.overtakeEligible || car.overtakeEligible);
   const elecPowerRatio = otEligible
     ? clamp(1.0 - Math.max(0, speedKmh - 337) / 18, 0.15, 1.0)
-    : clamp(1.0 - Math.max(0, speedKmh - 290) / 55, 0.0, 1.0);
+    : clamp(1.0 - Math.max(0, speedKmh - 290) / 65, 0.0, 1.0);
   const lapHarvestCapMj = otEligible ? 9.0 : 8.5;
   let ersPowerBoost = 0;
   let harvestExtraRegen = 0;
@@ -1110,10 +1111,24 @@ function stepCarPhysicsSingle(
   const fullGpDistM = track.fullGpDistM ?? 305000;
   if (car.speedMs > 5) {
     const distFracOfGp = (car.speedMs * stepDt) / fullGpDistM;
-    car.tyreWear = Math.min(
-      1,
-      car.tyreWear + COMPOUND_FULL_GP_WEAR[car.compound] * distFracOfGp * loadMult * presMult
-    );
+    const baseDelta = COMPOUND_FULL_GP_WEAR[car.compound] * distFracOfGp * loadMult * presMult;
+    if (!car.tyreWearWheels) {
+      const w = car.tyreWear;
+      car.tyreWearWheels = [w, w, w, w];
+    }
+    const latLoad = clamp(car.lateralG / 4.0, -1, 1); // + = turning right (left tyres loaded)
+    const brakeBiasW = input.brake > 0.25 ? 0.16 : 0;
+    const tractionBiasW = input.throttle > 0.65 ? 0.14 : 0;
+    const wFL = baseDelta * clamp(1.0 + latLoad * 0.22 + brakeBiasW - tractionBiasW * 0.5, 0.72, 1.48);
+    const wFR = baseDelta * clamp(1.0 - latLoad * 0.22 + brakeBiasW - tractionBiasW * 0.5, 0.72, 1.48);
+    const wRL = baseDelta * clamp(1.0 + latLoad * 0.18 + tractionBiasW - brakeBiasW * 0.5, 0.72, 1.48);
+    const wRR = baseDelta * clamp(1.0 - latLoad * 0.18 + tractionBiasW - brakeBiasW * 0.5, 0.72, 1.48);
+    const ww = car.tyreWearWheels;
+    ww[0] = Math.min(1, ww[0] + wFL);
+    ww[1] = Math.min(1, ww[1] + wFR);
+    ww[2] = Math.min(1, ww[2] + wRL);
+    ww[3] = Math.min(1, ww[3] + wRR);
+    car.tyreWear = (ww[0] + ww[1] + ww[2] + ww[3]) * 0.25;
   }
   if (car.pitState === 'PIT_EXIT_TUNNEL') {
     const tunnelLenM = pit.tunnelLengthM ?? 185;
@@ -1292,19 +1307,24 @@ function handlePitLaneStateMachine(
           }
         } else if (overKmh > 15) {
           car.pitSpeedingPenalty = true;
+          car.pitSpeedingOverKmh = overKmh;
           if (track.isRaceSession) {
             car.timePenaltySec += 10;
             car.stopAndGoPending = true;
           }
         } else if (overKmh > 6) {
           car.pitSpeedingPenalty = true;
+          car.pitSpeedingOverKmh = overKmh;
           if (track.isRaceSession) car.timePenaltySec += 10;
         } else if (overKmh > 1.0) {
           car.pitSpeedingPenalty = true;
+          car.pitSpeedingOverKmh = overKmh;
           if (track.isRaceSession) car.timePenaltySec += 5;
         } else {
           car.pitSpeedingPenalty = false;
+          car.pitSpeedingOverKmh = 0;
         }
+        car.pitExitBlendPenaltyIssued = false;
       } else {
         car.pitState = 'ON_TRACK';
         car.missedPitEntryTimer = 3.5;
@@ -1453,21 +1473,24 @@ function handlePitLaneStateMachine(
       car.vLong = 0;
       car.longitudinalG = 0;
       car.pitState = 'SERVICING';
-      const crewErr = Math.random() < car.pitCrewErrorProb ? 1.1 + Math.random() * 1.5 : 0;
-      const wingFix = car.frontWingDamage >= 0.25 ? 4.2 : 0;
-      const bonus = track.rewardPitBonusSec ?? 0;
-      const penaltyWaitSec = car.timePenaltySec > 0 ? car.timePenaltySec : 0;
-      const serviceSec = Math.max(
-        1.65,
-        car.teamBaseStopSec + car.pitTurnInBonusSec + bonus + crewErr + wingFix
-      );
+      const isStopAndGo = Boolean(car.stopAndGoPending);
+      const crewErr = isStopAndGo ? 0 : (Math.random() < car.pitCrewErrorProb ? 1.1 + Math.random() * 1.5 : 0);
+      const wingFix = isStopAndGo ? 0 : (car.frontWingDamage >= 0.25 ? 4.2 : 0);
+      const bonus = isStopAndGo ? 0 : (track.rewardPitBonusSec ?? 0);
+      const penaltyWaitSec = isStopAndGo ? 10 : (car.timePenaltySec > 0 ? car.timePenaltySec : 0);
+      const serviceSec = isStopAndGo
+        ? 0
+        : Math.max(
+            1.65,
+            car.teamBaseStopSec + car.pitTurnInBonusSec + bonus + crewErr + wingFix
+          );
       car.pitPenaltyRemainingSec = penaltyWaitSec;
       car.pitTimerSec = penaltyWaitSec + serviceSec;
     }
     return true;
   }
 
-  // 5. SERVICING: Stationary at 0.0 km/h while serving any FIA penalty wait, then changing all 4 tyres & repairing front wing
+  // 5. SERVICING: Stationary at 0.0 km/h while serving any FIA penalty wait, then changing all 4 tyres & repairing front wing (or NO work for Stop-and-Go!)
   if (car.pitState === 'SERVICING') {
     car.pitDoubleStackWaiting = false;
     car.speedMs = 0;
@@ -1477,7 +1500,11 @@ function handlePitLaneStateMachine(
     if (car.pitPenaltyRemainingSec > 0) {
       car.pitPenaltyRemainingSec = Math.max(0, car.pitPenaltyRemainingSec - dt);
       if (car.pitPenaltyRemainingSec <= 0) {
-        car.timePenaltySec = 0;
+        if (car.stopAndGoPending) {
+          car.timePenaltySec = Math.max(0, car.timePenaltySec - 10);
+        } else {
+          car.timePenaltySec = 0;
+        }
       }
     }
     car.pitTimerSec -= dt;
@@ -1488,20 +1515,26 @@ function handlePitLaneStateMachine(
         return true;
       }
       car.pitReleaseHoldSec = 0;
-      car.compound = car.nextCompound;
-      car.compoundGrip = COMPOUND_GRIP[car.compound];
-      car.tyreWear = 0;
-      car.tyreFlatSpot = 0;
-      car.tyreTempC = (OPTIMAL_TYRE_TEMP[car.compound] ?? 96) - 8;
-      car.puncture = false;
-      car.frontWingDamage = 0;
-      car.frontWingDamageL = 0;
-      car.frontWingDamageR = 0;
-      car.sidepodDamageL *= 0.55;
-      car.sidepodDamageR *= 0.55;
-      car.floorDamage *= 0.55;
-      car.steeringPull = 0;
-      car.overheatLevel = Math.max(0, car.overheatLevel - 0.55);
+      if (car.stopAndGoPending) {
+        // FIA Art. B1.9: Stop-and-Go permits NO work on the car (no tyre change / no wing repair)
+        car.stopAndGoPending = false;
+      } else {
+        car.compound = car.nextCompound;
+        car.compoundGrip = COMPOUND_GRIP[car.compound];
+        car.tyreWear = 0;
+        car.tyreWearWheels = [0, 0, 0, 0];
+        car.tyreFlatSpot = 0;
+        car.tyreTempC = (OPTIMAL_TYRE_TEMP[car.compound] ?? 96) - 8;
+        car.puncture = false;
+        car.frontWingDamage = 0;
+        car.frontWingDamageL = 0;
+        car.frontWingDamageR = 0;
+        car.sidepodDamageL *= 0.55;
+        car.sidepodDamageR *= 0.55;
+        car.floorDamage *= 0.55;
+        car.steeringPull = 0;
+        car.overheatLevel = Math.max(0, car.overheatLevel - 0.55);
+      }
       car.pitStopsDone += 1;
       car.pitBoxStartT = boxT;
       car.pitBoxStartLat = boxLaneOff;

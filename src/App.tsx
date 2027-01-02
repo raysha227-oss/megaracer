@@ -11,7 +11,7 @@ import {
 import { F1BroadcastHud } from './hud/F1BroadcastHud';
 import { createHudBridge, type AiDifficulty, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
-import type { FullTeamEntry, QualiStageSummary } from './ai/raceControl';
+import type { FullTeamEntry } from './ai/raceControl';
 import type { TrackData2026 } from './track/trackRuntime2026';
 
 const ALL_TRACKS = tracksJson.tracks as unknown as TrackData2026[];
@@ -66,7 +66,7 @@ export function App() {
 
   const [sessionNonce, setSessionNonce] = useState(0);
   const [lastPrefs, setLastPrefs] = useState<Pick<SessionLaunchConfig, 'sessionMode' | 'track' | 'team' | 'driver' | 'lapsToRun' | 'startingGridMode' | 'customGridPosition' | 'unit' | 'haloMode' | 'powerMode' | 'assistMode' | 'tcAbsLevel' | 'aiDifficulty' | 'mouseSteering' | 'engineerMuted'> | null>(null);
-  const [qualifyingGrid, setQualifyingGrid] = useState<QualifyingGridSlot[]>();
+  const [qualifyingGridsByTrack, setQualifyingGridsByTrack] = useState<Record<string, QualifyingGridSlot[]>>({});
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
 
   if (!activeSession) {
@@ -88,7 +88,7 @@ export function App() {
         defaultAiDifficulty={lastPrefs?.aiDifficulty ?? 'REAL'}
         defaultMouseSteering={false}
         defaultMuted={lastPrefs?.engineerMuted}
-        qualifyingGrid={qualifyingGrid}
+        qualifyingGridsByTrack={qualifyingGridsByTrack}
         onStartSession={(cfg) => {
           setLastPrefs({
             sessionMode: cfg.sessionMode,
@@ -120,14 +120,19 @@ export function App() {
       key={`${activeSession.track.id}-${activeSession.sessionMode}-${sessionNonce}`}
       config={activeSession}
       debugCam={isDebugCam}
-      qualifyingGrid={qualifyingGrid}
+      qualifyingGrid={qualifyingGridsByTrack[activeSession.track.id]}
       finishSummary={finishSummary}
       onRestartSession={() => {
         setFinishSummary(null);
         setSessionNonce((n) => n + 1);
       }}
       onSessionFinish={(summary) => {
-        if (summary.qualifyingGrid) setQualifyingGrid(summary.qualifyingGrid);
+        if (summary.qualifyingGrid && summary.qualifyingGrid.length > 0) {
+          setQualifyingGridsByTrack((prev) => ({
+            ...prev,
+            [activeSession.track.id]: summary.qualifyingGrid!,
+          }));
+        }
         setFinishSummary(summary);
       }}
       onStartRaceFromQuali={() => {
@@ -181,7 +186,13 @@ const GameViewport: React.FC<{
     config.tcAbsLevel ?? (config.assistMode === 'SIM' ? 'OFF' : config.assistMode === 'EASY' ? 'HIGH' : 'LOW')
   );
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(config.aiDifficulty ?? 'REAL');
-  const [qualiStageModal, setQualiStageModal] = useState<QualiStageSummary | null>(null);
+  const [briefingOpen, setBriefingOpen] = useState<boolean>(
+    !debugCam && (config.sessionMode === 'RACE' || config.sessionMode === 'QUALIFYING')
+  );
+  const [startingTyre, setStartingTyre] = useState<'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET'>(
+    config.sessionMode === 'QUALIFYING' ? 'SOFT' : 'MEDIUM'
+  );
+  const [runFormationLap, setRunFormationLap] = useState<boolean>(config.sessionMode === 'RACE');
 
   useEffect(() => {
     const el = mountRef.current;
@@ -198,7 +209,6 @@ const GameViewport: React.FC<{
       debugCam,
       callbacks: {
         onPauseChange: (p) => setPaused(p),
-        onQualiStageComplete: (summary) => setQualiStageModal(summary),
         onSessionFinish,
       },
     });
@@ -272,7 +282,99 @@ const GameViewport: React.FC<{
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onCycleNextTyre={() => engineRef.current?.cycleNextTyre()}
           onSkipQualiStage={() => engineRef.current?.skipQualiStage()}
+          onSkipFormationLap={() => engineRef.current?.skipFormationLap()}
         />
+      )}
+
+      {briefingOpen && !debugCam && initialSnap && (
+        <div className="f1-briefing-overlay" role="dialog" aria-modal="true" aria-label="Pre-Session Briefing">
+          <div className="f1-briefing-card">
+            <div className="f1-briefing-header">
+              <div>
+                <div className="f1-briefing-kicker">
+                  R{config.track.round} · {config.sessionMode === 'RACE' ? 'PRE-RACE GRID BRIEFING' : 'QUALIFYING BRIEFING'}
+                </div>
+                <h2>{config.track.name}</h2>
+              </div>
+              <div className="f1-briefing-wx">
+                <span className={`f1-wx-badge wx-${(initialSnap.weather ?? 'DRY').toLowerCase()}`}>
+                  {initialSnap.weather ?? 'DRY'}
+                </span>
+                <span>AIR {initialSnap.airTempC ?? 24}°C</span>
+                <span>TRACK {initialSnap.trackTempC ?? 36}°C</span>
+                <span>RAIN {initialSnap.rainChancePct ?? 0}%</span>
+              </div>
+            </div>
+
+            <div className="f1-briefing-label">
+              SELECT STARTING TYRE COMPOUND
+            </div>
+            <div className="f1-tyre-picker-row">
+              {([
+                { id: 'SOFT', letter: 'S', color: '#ef4444', grip: 'MAX GRIP', stint: 'SHORT STINT' },
+                { id: 'MEDIUM', letter: 'M', color: '#facc15', grip: 'BALANCED', stint: 'MED STINT' },
+                { id: 'HARD', letter: 'H', color: '#f8fafc', grip: 'DURABLE', stint: 'LONG STINT' },
+                { id: 'INTER', letter: 'I', color: '#22c55e', grip: 'DAMP TRACK', stint: 'INTERMEDIATE' },
+                { id: 'WET', letter: 'W', color: '#3b82f6', grip: 'HEAVY RAIN', stint: 'FULL WET' },
+              ] as const).map((ty) => {
+                const wx = initialSnap.weather ?? 'DRY';
+                const isRec =
+                  wx === 'WET'
+                    ? ty.id === 'WET'
+                    : wx === 'DAMP'
+                      ? ty.id === 'INTER'
+                      : config.sessionMode === 'QUALIFYING'
+                        ? ty.id === 'SOFT'
+                        : ty.id === 'MEDIUM';
+                return (
+                  <button
+                    key={ty.id}
+                    type="button"
+                    className={`f1-tyre-choice ${startingTyre === ty.id ? 'active' : ''}`}
+                    onClick={() => setStartingTyre(ty.id)}
+                  >
+                    {isRec && <span className="f1-tyre-rec">REC</span>}
+                    <span className="f1-tyre-ring" style={{ borderColor: ty.color, color: ty.color }}>
+                      {ty.letter}
+                    </span>
+                    <strong>{ty.id}</strong>
+                    <small>{ty.grip}</small>
+                    <small className="f1-tyre-stint">{ty.stint}</small>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="f1-briefing-actions">
+              {config.sessionMode === 'RACE' && (
+                <button
+                  type="button"
+                  className={`f1-btn ${runFormationLap ? 'f1-btn-toggle-on' : ''}`}
+                  onClick={() => setRunFormationLap((v) => !v)}
+                >
+                  Formation Lap: {runFormationLap ? 'ON' : 'OFF'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="f1-btn f1-btn-primary"
+                onClick={() => {
+                  engineRef.current?.confirmPreGridBriefing({
+                    startingCompound: startingTyre,
+                    runFormationLap: config.sessionMode === 'RACE' && runFormationLap,
+                  });
+                  setBriefingOpen(false);
+                }}
+              >
+                {config.sessionMode === 'RACE'
+                  ? runFormationLap
+                    ? 'Start Formation Lap →'
+                    : 'Lights Out! Start Race →'
+                  : 'Start Qualifying →'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {paused && !debugCam && (
@@ -417,7 +519,7 @@ const GameViewport: React.FC<{
                   className="f1-btn"
                   onClick={() => engineRef.current?.skipQualiStage()}
                 >
-                  Skip {initialSnap?.qualiPhase ?? 'Session'} →
+                  Skip Qualifying →
                 </button>
               )}
               <button
@@ -432,83 +534,17 @@ const GameViewport: React.FC<{
         </div>
       )}
 
-      {qualiStageModal && !finishSummary && (
-        <div className="f1-results-overlay" role="dialog" aria-modal="true" aria-label="Qualifying Stage Complete">
-          <div className="f1-modal-card">
-            <h2>
-              {qualiStageModal.completedPhase} Complete — Advanced to {qualiStageModal.nextPhase}!
-            </h2>
-            <p className="f1-modal-sub">
-              Your {qualiStageModal.completedPhase} result: P{qualiStageModal.playerPos} ({formatLap(qualiStageModal.playerBestLapSec)}). Eliminated: {qualiStageModal.eliminatedCodes.join(', ')}.
-            </p>
-            <div className="f1-results-scroll">
-              <table className="f1-results-table">
-                <thead>
-                  <tr>
-                    <th>Pos</th>
-                    <th>Driver</th>
-                    <th>Team</th>
-                    <th>Best Lap</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {qualiStageModal.standings.map((row) => (
-                    <tr
-                      key={row.code}
-                      className={row.isPlayer ? 'player-row' : row.eliminated ? 'is-eliminated' : ''}
-                    >
-                      <td>P{row.pos}</td>
-                      <td>
-                        {row.name}
-                        {row.eliminatedIn && (
-                          <span className="f1-q-badge">OUT {row.eliminatedIn}</span>
-                        )}
-                      </td>
-                      <td>{row.team}</td>
-                      <td>{formatLap(row.bestLap)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="f1-modal-actions">
-              <button
-                type="button"
-                className="f1-btn f1-btn-primary"
-                onClick={() => {
-                  setQualiStageModal(null);
-                  engineRef.current?.advanceQualiStage();
-                }}
-              >
-                {qualiStageModal.nextPhase === 'Q3'
-                  ? 'Start Q3 Shootout (Top 10) →'
-                  : 'Start Q2 (Top 16) →'}
-              </button>
-              <button type="button" className="f1-btn" onClick={onExitToHub}>
-                Return to Hub
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {finishSummary && (
         <div className="f1-results-overlay" role="dialog" aria-modal="true" aria-label="Session Results">
           <div className="f1-modal-card">
             <h2>
               {finishSummary.sessionMode === 'QUALIFYING'
-                ? 'Qualifying Classification'
-                : 'Race Classification'}
+                ? `Qualifying Classification — ${config.track.name}`
+                : `Race Classification — ${config.track.name}`}
             </h2>
             <p className="f1-modal-sub">
               {finishSummary.sessionMode === 'QUALIFYING'
-                ? (() => {
-                    const pRow = finishSummary.standings.find((r) => r.isPlayer);
-                    if (finishSummary.qualiPlayerEliminated && pRow) {
-                      return `Knocked out in ${pRow.qualiEliminatedIn ?? 'Q1'} · Starting P${pRow.pos} on the Race Grid`;
-                    }
-                    return 'Grid locked for the Race.';
-                  })()
+                ? `Grid locked for ${config.track.name}.`
                 : `Points Multiplier: ${finishSummary.pointsMultiplier.toFixed(2)}×`}
             </p>
             <div className="f1-results-scroll">
@@ -530,11 +566,6 @@ const GameViewport: React.FC<{
                       <td>P{row.pos}</td>
                       <td>
                         {row.name}
-                        {finishSummary.sessionMode === 'QUALIFYING' && (
-                          <span className={`f1-q-badge ${row.qualiEliminatedIn ? '' : 'q3'}`}>
-                            {row.qualiEliminatedIn ?? 'Q3'}
-                          </span>
-                        )}
                         {row.penaltySec && row.penaltySec > 0 ? ` (+${row.penaltySec}s)` : ''}
                       </td>
                       <td>{row.team}</td>

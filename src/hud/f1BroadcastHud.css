@@ -1006,3 +1006,249 @@
 }
 
 
+
+/* --- 2026 Aerial Pre-Grid Briefing Overlay --- */
+.f1-briefing-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 28px;
+  pointer-events: none;
+  z-index: 40;
+}
+.f1-briefing-card {
+  pointer-events: auto;
+  width: min(780px, 94vw);
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(248, 250, 252, 0.22);
+  border-radius: 16px;
+  padding: 18px 22px;
+  color: #f8fafc;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+}
+.f1-briefing-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.f1-briefing-kicker {
+  font: 800 11px Inter, sans-serif;
+  letter-spacing: 0.12em;
+  color: #38bdf8;
+  text-transform: uppercase;
+}
+.f1-briefing-header h2 {
+  margin: 2px 0 0;
+  font: 900 22px Inter, sans-serif;
+}
+.f1-briefing-wx {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font: 700 11px Inter, sans-serif;
+  color: #e2e8f0;
+}
+.f1-wx-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.f1-wx-badge.wx-dry { background: #facc15; }
+.f1-wx-badge.wx-damp { background: #22c55e; color: #ffffff; }
+.f1-wx-badge.wx-wet { background: #3b82f6; color: #ffffff; }
+.f1-briefing-label {
+  font: 800 10px Inter, sans-serif;
+  letter-spacing: 0.14em;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+.f1-tyre-picker-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.f1-tyre-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  color: #f8fafc;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+.f1-tyre-choice:hover { transform: translateY(-1px); border-color: #cbd5e1; }
+.f1-tyre-choice.active {
+  background: rgba(51, 65, 85, 0.96);
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+.f1-tyre-ring {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 4px solid #ef4444;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 900 12px Inter, sans-serif;
+  margin-bottom: 2px;
+}
+.f1-tyre-choice strong { font: 800 11px Inter, sans-serif; }
+.f1-tyre-choice small { font: 600 9.5px Inter, sans-serif; color: #cbd5e1; }
+.f1-tyre-choice .f1-tyre-stint { color: #94a3b8; }
+.f1-tyre-rec {
+  position: absolute;
+  top: -7px;
+  right: -4px;
+  background: #22c55e;
+  color: #052e16;
+  font: 900 8.5px Inter, sans-serif;
+  padding: 2px 5px;
+  border-radius: 999px;
+}
+.f1-briefing-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.f1-btn-toggle-on {
+  background: rgba(20, 83, 45, 0.92) !important;
+  border-color: #22c55e !important;
+  color: #dcfce7 !important;
+}
+
+/* --- High-Contrast Illustrative Flag Badges --- */
+.f1-flag-pill {
+  background: #0f172a;
+  border: 2px solid #0f172a;
+  border-radius: 8px;
+  padding: 3px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+}
+.f1-flag-sc {
+  background: #facc15;
+  color: #0f172a;
+  font: 900 12px Inter, sans-serif;
+  padding: 4px 10px;
+  letter-spacing: 0.08em;
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55), 0 4px 16px rgba(0, 0, 0, 0.55);
+}
+.f1-flag-vsc {
+  background: #0f172a;
+  color: #facc15;
+  font: 900 11.5px Inter, sans-serif;
+  padding: 4px 10px;
+  letter-spacing: 0.07em;
+  border: 2px solid #facc15;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+}
+.f1-flag-yellow {
+  background: #fde047;
+  color: #0f172a;
+  font: 900 11.5px Inter, sans-serif;
+  padding: 4px 10px;
+  letter-spacing: 0.06em;
+  border: 2px solid #0f172a;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+}
+.f1-flag-icon {
+  background: #0f172a;
+  color: #facc15;
+  font: 900 10px Inter, sans-serif;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.f1-flag-vsc .f1-flag-icon {
+  background: #facc15;
+  color: #0f172a;
+}
+
+/* --- Formation Lap Banner & Grid Box Parking Pod --- */
+.f1-formation-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid #38bdf8;
+  color: #f8fafc;
+  font: 800 12px Inter, sans-serif;
+  letter-spacing: 0.06em;
+  padding: 6px 12px;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.f1-skip-inline-btn {
+  pointer-events: auto;
+  background: #0ea5e9;
+  color: #0f172a;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font: 900 10.5px Inter, sans-serif;
+  cursor: pointer;
+}
+.f1-grid-pod[data-tone="magenta"] { border-color: #d946ef; }
+.f1-grid-pod[data-tone="amber"] { border-color: #facc15; }
+.f1-grid-pod[data-tone="green"] { border-color: #22c55e; }
+
+/* --- F1 25 Car Damage & 4-Corner Radial Tyre Wear MFD --- */
+.f1-damage-card-f125 {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+.f1-dmg-rings-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 108px;
+}
+.f1-tyre-ring-widget {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.f1-dmg-temp-foot {
+  grid-column: 1 / -1;
+  text-align: center;
+  font: 800 10px Inter, sans-serif;
+  letter-spacing: 0.08em;
+  color: #e2e8f0;
+  margin-top: 2px;
+}
+
+/* --- Enlarged Dark-Backed Local Upcoming-Turns Minimap --- */
+.f1-field-map {
+  width: 192px !important;
+  height: 132px !important;
+  background: rgba(15, 23, 42, 0.56) !important;
+  border: 1.5px solid rgba(248, 250, 252, 0.24) !important;
+  border-radius: 12px !important;
+  padding: 3px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+}

@@ -113,6 +113,8 @@ export class F1GameEngine {
   private rafId: number | null = null;
   private disposed = false;
   private paused = false;
+  private preGridBriefingActive = false;
+  private aerialOrbitRad = 0;
   private finishedEmitted = false;
   private qualiStageNotified = false;
   private powerMode: PowerMode;
@@ -372,6 +374,9 @@ export class F1GameEngine {
       this.track.group.visible = false;
       this.aiBatch.group.visible = false;
       this.particles.visible = false;
+    } else if (opts.config.sessionMode === 'RACE' || opts.config.sessionMode === 'QUALIFYING') {
+      this.preGridBriefingActive = true;
+      this.syncAiBatchMeshes();
     }
 
     window.addEventListener('resize', this.onResize);
@@ -383,6 +388,31 @@ export class F1GameEngine {
     this.publishCalmSnapshot(this.lastLoopMs);
     this.syncPerfGlobal();
     this.loop(this.lastLoopMs);
+  }
+
+  private syncAiBatchMeshes(): void {
+    let aiIdx = 0;
+    for (let i = 0; i < this.raceCtrl.racers.length; i++) {
+      const r = this.raceCtrl.racers[i];
+      if (r.isPlayer) continue;
+      this.track.sampleAt(r.state.t, this.tmpSample);
+      const wx = r.state.worldInitialized ? r.state.worldX : this.tmpSample.px + this.tmpSample.rx * r.state.lateralOffset;
+      const wz = r.state.worldInitialized ? r.state.worldZ : this.tmpSample.pz + this.tmpSample.rz * r.state.lateralOffset;
+      const wy = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * r.state.lateralOffset + (r.state.tunnelYOffset ?? 0);
+      this.aiPose.x = wx;
+      this.aiPose.y = wy;
+      this.aiPose.z = wz;
+      this.aiPose.yaw = r.state.worldInitialized ? r.state.worldYaw : this.tmpSample.yaw - r.state.headingOffset;
+      this.aiPose.pitch = this.tmpSample.pitch + this.computePitPitchOffset(r.state);
+      this.aiPose.roll = this.tmpSample.bankRad;
+      this.aiPose.wheelSpin = r.wheelSpin;
+      this.aiPose.steerAngle = 0;
+      this.aiPose.compoundColorHex = COMPOUND_COLOR_HEX[r.state.compound] ?? 0xef4444;
+      this.aiPose.ersColorHex = 0xef4444;
+      this.aiPose.visible = !r.state.retiredCleared;
+      this.aiBatch.updateCar(aiIdx++, this.aiPose);
+    }
+    this.aiBatch.commit();
   }
 
   public getInitialSnapshot(): CalmHudSnapshot {
@@ -430,6 +460,24 @@ export class F1GameEngine {
 
   public setAiDifficulty(diff: AiDifficulty): void {
     this.raceCtrl.aiDifficulty = diff;
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public isPreGridBriefingActive(): boolean {
+    return this.preGridBriefingActive;
+  }
+
+  public confirmPreGridBriefing(opts: { startingCompound: 'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET'; runFormationLap: boolean }): void {
+    this.raceCtrl.setStartingCompound(opts.startingCompound);
+    this.preGridBriefingActive = false;
+    if (this.config.sessionMode === 'RACE' && opts.runFormationLap) {
+      this.raceCtrl.startFormationLap();
+    }
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public skipFormationLap(): void {
+    this.raceCtrl.skipFormationLap();
     this.publishCalmSnapshot(performance.now());
   }
 
@@ -560,6 +608,41 @@ export class F1GameEngine {
       this.playerRig.renderDebugGrid(this.renderer, this.scene);
       this.renderCount += 1;
       this.syncPerfGlobal();
+      return;
+    }
+
+    if (this.preGridBriefingActive) {
+      this.aerialOrbitRad += dt * 0.16;
+      const gSlot = this.raceCtrl.getPlayerGridSlot();
+      this.track.sampleAt(gSlot.t, this.tmpSample);
+      const radius = 105;
+      const height = 88;
+      this.camera.position.set(
+        this.tmpSample.px + Math.cos(this.aerialOrbitRad) * radius,
+        this.tmpSample.py + height,
+        this.tmpSample.pz + Math.sin(this.aerialOrbitRad) * radius
+      );
+      this.camera.lookAt(this.tmpSample.px, this.tmpSample.py + 2, this.tmpSample.pz);
+      this.placeCarRigFromState();
+      this.syncAiBatchMeshes();
+      if (nowMs - this.lastMinimapMs >= 150) {
+        this.lastMinimapMs = nowMs;
+        let mCount = 0;
+        for (let i = 0; i < this.raceCtrl.racers.length && mCount < 24; i++) {
+          const rr = this.raceCtrl.racers[i];
+          if (rr.state.retiredCleared) continue;
+          const d = this.minimapDots[mCount++];
+          d.t = rr.state.t;
+          d.x = (rr.state.worldX - this.mapMinX + this.mapPadX) / this.mapSpan;
+          d.y = (rr.state.worldZ - this.mapMinZ + this.mapPadZ) / this.mapSpan;
+          d.colorHex = `#${rr.secondaryHex.toString(16).padStart(6, '0')}`;
+          d.isPlayer = rr.isPlayer;
+          d.retired = rr.state.retired;
+        }
+        this.bridge.publishMinimap(this.minimapDots, mCount);
+      }
+      this.renderer.render(this.scene, this.camera);
+      this.renderCount += 1;
       return;
     }
 
@@ -729,6 +812,14 @@ export class F1GameEngine {
 
     this.track.updateMarshalPanels(this.raceCtrl.flag, nowMs);
     this.track.updatePitTurnInBox(pState.pitState, pState.pitTurnInCountdownSec, pState.pitTurnInQuality, nowMs);
+    const gSlot = this.raceCtrl.getPlayerGridSlot();
+    this.track.updateGridBoxMarker(
+      this.raceCtrl.formationPhase === 'GRID_BOX_PARKING',
+      gSlot.t,
+      gSlot.lat,
+      this.raceCtrl.gridBoxDistM,
+      nowMs
+    );
     this.stepParticles(dt);
 
     const inTunnel = this.track.isInTunnel(pState.t);
@@ -829,6 +920,12 @@ export class F1GameEngine {
     this.fastFrame.launchPhase = this.raceCtrl.launchPhase;
     this.fastFrame.launchRpmNorm = this.raceCtrl.launchRpmNorm;
     this.fastFrame.launchClutchHeld = this.raceCtrl.launchClutchHeld;
+    this.fastFrame.playerT = pState.t;
+    this.fastFrame.playerYaw = this.playerSample.yaw;
+    this.fastFrame.formationPhase = this.raceCtrl.formationPhase;
+    this.fastFrame.gridBoxDistM = this.raceCtrl.gridBoxDistM;
+    this.fastFrame.gridBoxLatErrM = this.raceCtrl.gridBoxLatErrM;
+    this.fastFrame.gridBoxQuality = this.raceCtrl.gridBoxQuality;
     this.bridge.publishFast(this.fastFrame);
 
     if (nowMs - this.lastMinimapMs >= 90) {
@@ -1046,6 +1143,9 @@ export class F1GameEngine {
       suspensionDamage: p.suspensionDamage,
       tyreFlatSpot: p.tyreFlatSpot,
       tyreTempC: p.tyreTempC,
+      tyreWearWheels: (p.tyreWearWheels
+        ? [p.tyreWearWheels[0], p.tyreWearWheels[1], p.tyreWearWheels[2], p.tyreWearWheels[3]]
+        : [p.tyreWear, p.tyreWear, p.tyreWear, p.tyreWear]) as [number, number, number, number],
       steeringPull: p.steeringPull,
       puncture: p.puncture,
       overheatLevel: p.overheatLevel,
@@ -1081,6 +1181,12 @@ export class F1GameEngine {
       scPhase: this.raceCtrl.scPhase,
       noOvertakeWarning: this.raceCtrl.noOvertakeWarning,
       weather: this.raceCtrl.weather,
+      airTempC: this.raceCtrl.airTempC,
+      trackTempC: this.raceCtrl.trackTempC,
+      rainChancePct: this.raceCtrl.rainChancePct,
+      preGridBriefingActive: this.preGridBriefingActive,
+      formationPhase: this.raceCtrl.formationPhase,
+      gridBoxQuality: this.raceCtrl.gridBoxQuality,
       autopilotActive: this.inputCtrl.isAutopilotActive(),
       lapInvalidated: p.lapInvalidated || this.inputCtrl.isLapInvalidatedByAutopilot(),
       offTrack: p.offTrack,

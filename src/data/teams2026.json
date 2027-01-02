@@ -18,14 +18,14 @@
         "lowSpeedCorner": 1.015,
         "straightLine": 1.015,
         "tyrePreservation": 1.03,
-        "wheelbaseM": 3.42,
+        "wheelbaseM": 3.39,
         "aeroDownforce": 1.045,
         "aeroDrag": 0.965,
         "mechGrip": 1.025,
         "aeroBalanceFront": -0.01,
         "puTorqueLow": 1.025,
         "ersEfficiency": 1.07,
-        "handlingSummary": "Fast-Corner Leader · #1 ERS Efficiency"
+        "handlingSummary": "Fast-Corner Leader \u00b7 #1 ERS Efficiency"
       },
       "pitCrew": {
         "baseStopSec": 2.35,
@@ -64,7 +64,7 @@
           "defendSkill": 0.9
         }
       ],
-      "handlingSummary": "Fast-Corner Leader · #1 ERS Efficiency"
+      "handlingSummary": "Fast-Corner Leader \u00b7 #1 ERS Efficiency"
     },
     {
       "id": "ferrari",
@@ -213,14 +213,14 @@
         "lowSpeedCorner": 1.01,
         "straightLine": 1.012,
         "tyrePreservation": 1.04,
-        "wheelbaseM": 3.38,
+        "wheelbaseM": 3.37,
         "aeroDownforce": 1.042,
         "aeroDrag": 0.97,
         "mechGrip": 1.025,
         "aeroBalanceFront": 0.006,
         "puTorqueLow": 1.018,
         "ersEfficiency": 1.058,
-        "handlingSummary": "High Apex Speed Sweepers · Gentle on Tyres"
+        "handlingSummary": "High Apex Speed Sweepers \u00b7 Gentle on Tyres"
       },
       "pitCrew": {
         "baseStopSec": 2.2,
@@ -259,7 +259,7 @@
           "defendSkill": 0.92
         }
       ],
-      "handlingSummary": "High Apex Speed Sweepers · Gentle on Tyres"
+      "handlingSummary": "High Apex Speed Sweepers \u00b7 Gentle on Tyres"
     },
     {
       "id": "racing_bulls",
@@ -285,7 +285,7 @@
         "aeroBalanceFront": 0.016,
         "puTorqueLow": 1.005,
         "ersEfficiency": 1.01,
-        "handlingSummary": "Low-Drag Ford PU · Nimble Midfield"
+        "handlingSummary": "Low-Drag Ford PU \u00b7 Nimble Midfield"
       },
       "pitCrew": {
         "baseStopSec": 2.55,
@@ -324,7 +324,7 @@
           "defendSkill": 0.76
         }
       ],
-      "handlingSummary": "Low-Drag Ford PU · Nimble Midfield"
+      "handlingSummary": "Low-Drag Ford PU \u00b7 Nimble Midfield"
     },
     {
       "id": "alpine",
@@ -343,14 +343,14 @@
         "lowSpeedCorner": 0.968,
         "straightLine": 1.018,
         "tyrePreservation": 0.975,
-        "wheelbaseM": 3.39,
+        "wheelbaseM": 3.38,
         "aeroDownforce": 0.978,
         "aeroDrag": 0.948,
         "mechGrip": 0.98,
         "aeroBalanceFront": -0.008,
         "puTorqueLow": 1.005,
         "ersEfficiency": 1.035,
-        "handlingSummary": "Efficient Mercedes PU · Low-Drag Trim"
+        "handlingSummary": "Efficient Mercedes PU \u00b7 Low-Drag Trim"
       },
       "pitCrew": {
         "baseStopSec": 2.65,
@@ -389,7 +389,7 @@
           "defendSkill": 0.78
         }
       ],
-      "handlingSummary": "Efficient Mercedes PU · Low-Drag Trim"
+      "handlingSummary": "Efficient Mercedes PU \u00b7 Low-Drag Trim"
     },
     {
       "id": "haas",
@@ -408,14 +408,14 @@
         "lowSpeedCorner": 0.988,
         "straightLine": 0.994,
         "tyrePreservation": 0.955,
-        "wheelbaseM": 3.41,
+        "wheelbaseM": 3.39,
         "aeroDownforce": 0.962,
         "aeroDrag": 0.992,
         "mechGrip": 0.995,
         "aeroBalanceFront": -0.016,
         "puTorqueLow": 1.008,
         "ersEfficiency": 0.985,
-        "handlingSummary": "Ferrari PU Traction · Midfield Cornering"
+        "handlingSummary": "Ferrari PU Traction \u00b7 Midfield Cornering"
       },
       "pitCrew": {
         "baseStopSec": 2.75,
@@ -454,7 +454,7 @@
           "defendSkill": 0.8
         }
       ],
-      "handlingSummary": "Ferrari PU Traction · Midfield Cornering"
+      "handlingSummary": "Ferrari PU Traction \u00b7 Midfield Cornering"
     },
     {
       "id": "audi",
@@ -480,7 +480,7 @@
         "aeroBalanceFront": -0.014,
         "puTorqueLow": 0.992,
         "ersEfficiency": 0.972,
-        "handlingSummary": "Steady Midfield Chassis · Developing Regen"
+        "handlingSummary": "Steady Midfield Chassis \u00b7 Developing Regen"
       },
       "pitCrew": {
         "baseStopSec": 2.8,
@@ -498,7 +498,7 @@
       "drivers": [
         {
           "id": "hulkenberg",
-          "name": "Nico Hülkenberg",
+          "name": "Nico H\u00fclkenberg",
           "code": "HUL",
           "number": 27,
           "paceMult": 1.006,
@@ -519,7 +519,7 @@
           "defendSkill": 0.78
         }
       ],
-      "handlingSummary": "Steady Midfield Chassis · Developing Regen"
+      "handlingSummary": "Steady Midfield Chassis \u00b7 Developing Regen"
     },
     {
       "id": "williams",
@@ -538,7 +538,7 @@
         "lowSpeedCorner": 0.965,
         "straightLine": 1.024,
         "tyrePreservation": 0.965,
-        "wheelbaseM": 3.44,
+        "wheelbaseM": 3.4,
         "aeroDownforce": 0.966,
         "aeroDrag": 0.932,
         "mechGrip": 0.97,
@@ -603,14 +603,14 @@
         "lowSpeedCorner": 0.978,
         "straightLine": 0.998,
         "tyrePreservation": 0.97,
-        "wheelbaseM": 3.4,
+        "wheelbaseM": 3.39,
         "aeroDownforce": 0.984,
         "aeroDrag": 1.008,
         "mechGrip": 0.982,
         "aeroBalanceFront": -0.022,
         "puTorqueLow": 0.996,
         "ersEfficiency": 1.018,
-        "handlingSummary": "Honda PU Deployment · High-Drag Package"
+        "handlingSummary": "Honda PU Deployment \u00b7 High-Drag Package"
       },
       "pitCrew": {
         "baseStopSec": 2.6,
@@ -649,7 +649,7 @@
           "defendSkill": 0.72
         }
       ],
-      "handlingSummary": "Honda PU Deployment · High-Drag Package"
+      "handlingSummary": "Honda PU Deployment \u00b7 High-Drag Package"
     },
     {
       "id": "cadillac",
@@ -668,14 +668,14 @@
         "lowSpeedCorner": 0.974,
         "straightLine": 0.99,
         "tyrePreservation": 0.94,
-        "wheelbaseM": 3.42,
+        "wheelbaseM": 3.4,
         "aeroDownforce": 0.974,
         "aeroDrag": 1.014,
         "mechGrip": 0.976,
         "aeroBalanceFront": -0.03,
         "puTorqueLow": 0.992,
         "ersEfficiency": 0.98,
-        "handlingSummary": "Ferrari PU Exit Grip · Debutant High Drag"
+        "handlingSummary": "Ferrari PU Exit Grip \u00b7 Debutant High Drag"
       },
       "pitCrew": {
         "baseStopSec": 3.05,
@@ -693,7 +693,7 @@
       "drivers": [
         {
           "id": "perez",
-          "name": "Sergio Pérez",
+          "name": "Sergio P\u00e9rez",
           "code": "PER",
           "number": 11,
           "paceMult": 1.002,
@@ -714,7 +714,7 @@
           "defendSkill": 0.82
         }
       ],
-      "handlingSummary": "Ferrari PU Exit Grip · Debutant High Drag"
+      "handlingSummary": "Ferrari PU Exit Grip \u00b7 Debutant High Drag"
     }
   ]
 }

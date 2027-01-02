@@ -1,6 +1,7 @@
 import type { AiDifficulty, AssistMode, RaceFlag, SectorStatus, SessionMode, TimingTowerEntry, WeatherState } from '../hud/hudTypes';
 import type { CarState, DriverInput, PitState, TeamPerfTraits } from '../physics/types';
-import { createInitialCarState } from '../physics/types';
+import { createInitialCarState, COMPOUND_GRIP } from '../physics/types';
+import type { TyreCompound } from '../car/carRig2026';
 import { stepCarPhysics, syncWorldFromTrack, isOnPitRoadSurface, clamp, getPitFastLaneExtra, getPitBoxTurnDir, type TrackPhysicsContext } from '../physics/f1Physics';
 import { deltaT, forwardDeltaT, getTeamGarageFrac, isInRangeT, wrapT, type FrenetSample, type TrackData2026, type TrackRuntime2026 } from '../track/trackRuntime2026';
 import { driverFullName, type RaceEngineer } from '../radio/raceEngineer';
@@ -157,6 +158,9 @@ export interface GridRacer {
   weaveWarnings: number;
   weavePenaltyCooldownSec: number;
   qualiRunState: 'OUT_LAP' | 'FLYING' | 'COOL_LAP';
+  qualiPlan?: 'OUT_HOT_COOL' | 'OUT_HOT_HOT' | 'OUT_OUT_HOT';
+  qualiSlowTimerSec?: number;
+  startingGridPos?: number;
   qualiEliminated: boolean;
   qualiEliminatedIn: 'Q1' | 'Q2' | null;
   qualiLockedPos: number | null;
@@ -281,11 +285,24 @@ export class RaceControl2026 {
   private readonly tmpLineB = { lat: 0, curv: 0, slope: 0, speed: 60 };
   private readonly tmpRlFeatures = new Float64Array(RL_NUM_FEATURES);
   private readonly tmpBounds = { minLat: -4.0, maxLat: 4.0 };
-  public qualiPhase: 'Q1' | 'Q2' | 'Q3' = 'Q1';
+  public qualiPhase: 'QUALI' | 'Q1' | 'Q2' | 'Q3' = 'QUALI';
   public qualiCutPosition: number | null = null;
   public qualiStageComplete = false;
   public qualiPlayerEliminated = false;
   public qualiStageSummary: QualiStageSummary | null = null;
+  private qualiImpedeSec = 0;
+  private scGapTimerSec = 0;
+  private scGapWarned = false;
+  public formationPhase: 'NONE' | 'FORMATION_LAP' | 'GRID_BOX_PARKING' | 'GRID_READY' = 'NONE';
+  public gridBoxDistM: number | null = null;
+  public gridBoxLatErrM: number | null = null;
+  public gridBoxQuality: 'NONE' | 'OPTIMAL' | 'CLOSE' | 'OFF' = 'NONE';
+  private playerGridSlotT = 0.99;
+  private playerGridSlotLat = 0;
+  private aiGridSlots = new Map<string, { t: number; lat: number }>();
+  public airTempC = 24;
+  public trackTempC = 34;
+  public rainChancePct = 10;
   private baseEstLapSec = 85;
   private readonly track: TrackRuntime2026;
   private readonly engineer: RaceEngineer;
@@ -526,8 +543,8 @@ export class RaceControl2026 {
     } else {
       for (const r of flat) this.racers.push(r);
       if (opts.sessionMode === 'QUALIFYING') {
-        this.qualiPhase = 'Q1';
-        this.qualiCutPosition = 16;
+        this.qualiPhase = 'QUALI';
+        this.qualiCutPosition = null;
       }
       this.setupNonRaceGrid(true);
     }
@@ -1177,14 +1194,42 @@ export class RaceControl2026 {
     return out;
   }
 
-  private getQualiStageEvolution(phase: 'Q1' | 'Q2' | 'Q3' = this.qualiPhase): number {
+  private getQualiStageEvolution(phase: 'QUALI' | 'Q1' | 'Q2' | 'Q3' = this.qualiPhase): number {
     return phase === 'Q1' ? 1.0 : phase === 'Q2' ? 0.994 : 0.988;
   }
 
-  private computeSimulatedQualiLap(r: GridRacer, phase: 'Q1' | 'Q2' | 'Q3'): number {
+  private computeSimulatedQualiLap(r: GridRacer, phase: 'QUALI' | 'Q1' | 'Q2' | 'Q3'): number {
     const stageEvo = this.getQualiStageEvolution(phase);
     const paceFactor = r.paceMult * (0.55 * r.state.teamPerf.highSpeedCorner + 0.45 * r.state.teamPerf.straightLine);
     return this.baseEstLapSec * stageEvo * (1.03 - (paceFactor - 0.90) * 0.14) + Math.random() * 0.35;
+  }
+
+  /** Curvature-aware scan picking a long straight/gentle sweep in the requested t-window (zero wall spawns!). */
+  public findSafeStraightSpawnT(minT = 0.50, maxT = 0.88): number {
+    const lenM = this.track.lengthMeters;
+    const pit = this.track.data.pitLane;
+    const pitStart = wrapT(pit.entryT - 0.03);
+    const pitEnd = wrapT(pit.exitLineT + 0.025);
+    let bestT = 0.52;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let t = minT; t <= maxT; t += 0.005) {
+      const wt = wrapT(t);
+      if (isInRangeT(wt, pitStart, pitEnd)) continue;
+      let immCurv = 0;
+      let lookCurv = 0;
+      for (let dm = -15; dm <= 140; dm += 10) {
+        this.track.sampleAt(wrapT(wt + dm / lenM), this.tmpSample);
+        const ac = Math.abs(this.tmpSample.curv);
+        if (dm >= 0 && dm <= 75 && ac > immCurv) immCurv = ac;
+        if (ac > lookCurv) lookCurv = ac;
+      }
+      const score = immCurv * 2.4 + lookCurv;
+      if (score < bestScore) {
+        bestScore = score;
+        bestT = wt;
+      }
+    }
+    return bestT;
   }
 
   private setupNonRaceGrid(seedBankers: boolean): void {
@@ -1193,17 +1238,23 @@ export class RaceControl2026 {
     const aiList = this.racers.filter((r) => !r.isPlayer && !r.qualiEliminated);
     const numAi = Math.max(1, aiList.length);
     const isQualiOutStart = isQuali && this.totalLaps >= 3;
+    const safePlayerSpawnT = isQualiOutStart ? this.findSafeStraightSpawnT(0.50, 0.88) : wrapT(1.0 - (isQuali ? 155 : 145) / lenM);
     const spanStart = isQuali ? 0.06 : 0.055;
     const spanLen = isQuali ? 0.88 : 0.865;
+    const qualiPlans: ReadonlyArray<'OUT_HOT_COOL' | 'OUT_HOT_HOT' | 'OUT_OUT_HOT'> = [
+      'OUT_HOT_HOT',
+      'OUT_HOT_COOL',
+      'OUT_OUT_HOT',
+    ];
 
     for (let aiIdx = 0; aiIdx < aiList.length; aiIdx++) {
       const r = aiList[aiIdx];
       let startT: number;
       if (isQualiOutStart) {
-        const half = Math.ceil(numAi / 2);
-        startT = aiIdx < half
-          ? 0.06 + (aiIdx / Math.max(1, half)) * 0.36
-          : 0.62 + ((aiIdx - half) / Math.max(1, numAi - half)) * 0.32;
+        startT = wrapT(safePlayerSpawnT + 0.09 + (aiIdx / numAi) * 0.82);
+        if (Math.abs(deltaT(startT, safePlayerSpawnT)) < 0.045) {
+          startT = wrapT(safePlayerSpawnT + 0.08 + aiIdx * 0.015);
+        }
       } else {
         startT = wrapT(spanStart + (aiIdx / numAi) * spanLen);
       }
@@ -1213,10 +1264,11 @@ export class RaceControl2026 {
         maxAbsC = Math.max(maxAbsC, Math.abs(this.tmpSample.curv));
       }
       const safeCorner =
-        maxAbsC > 0.0022 ? Math.sqrt((17.8 * 0.85) / Math.max(0.001, maxAbsC)) * 0.65 : 54;
-      const startSpeedMs = clamp(safeCorner, 18, 54);
+        maxAbsC > 0.0022 ? Math.sqrt((17.8 * 0.85) / Math.max(0.001, maxAbsC)) * 0.62 : 46;
+      const startSpeedMs = clamp(safeCorner, 16, 46);
       r.state.t = startT;
       r.state.lateralOffset = 0;
+      r.state.headingOffset = 0;
       r.smoothedTargetLat = 0;
       r.preferredLane = (aiIdx % 3 - 1) * 1.1;
       r.state.lap = 1;
@@ -1229,6 +1281,7 @@ export class RaceControl2026 {
       r.state.lapInvalidated = false;
       r.state.sectorTimesSec = [null, null, null];
       r.state.tyreWear = 0;
+      r.state.tyreWearWheels = [0, 0, 0, 0];
       r.state.ersCharge = 100;
       r.state.pitState = 'ON_TRACK';
       r.state.frontWingDamage = 0;
@@ -1258,6 +1311,8 @@ export class RaceControl2026 {
       r.straightWeaveWindowSec = 0;
       r.weaveWarnings = 0;
       r.weavePenaltyCooldownSec = 0;
+      r.qualiPlan = qualiPlans[aiIdx % qualiPlans.length];
+      r.qualiSlowTimerSec = 0;
       r.qualiRunState = isQuali ? 'OUT_LAP' : 'FLYING';
 
       if (isQuali) {
@@ -1279,21 +1334,22 @@ export class RaceControl2026 {
       syncWorldFromTrack(r.state, this.physicsCtx);
     }
 
-    // Player starts last 1/2 of the circuit on Qualifying Lap 1 OUT_LAP (recharge to 100% before flying lap!)
+    // Player starts on a curvature-verified straight in the 2nd half of the circuit (never into a wall!)
     const p = this.player;
-    if (isQualiOutStart) {
-      p.state.t = 0.52;
-      p.state.totalProgress = 0.52;
-    } else {
-      const pBackM = isQuali ? 155 : 145;
-      p.state.t = wrapT(1.0 - pBackM / lenM);
-      p.state.totalProgress = -pBackM / lenM;
+    p.state.t = safePlayerSpawnT;
+    p.state.totalProgress = isQualiOutStart ? safePlayerSpawnT : -((isQuali ? 155 : 145) / lenM);
+    let pLookCurv = 0;
+    for (const dm of [0, 20, 45, 70, 95]) {
+      this.track.sampleAt(wrapT(safePlayerSpawnT + dm / lenM), this.tmpSample);
+      pLookCurv = Math.max(pLookCurv, Math.abs(this.tmpSample.curv));
     }
+    const pSafeCorner = pLookCurv > 0.002 ? Math.sqrt((17.8 * 0.80) / Math.max(0.001, pLookCurv)) * 0.65 : 34;
     p.state.lateralOffset = 0;
+    p.state.headingOffset = 0;
     p.smoothedTargetLat = 0;
     p.preferredLane = 0;
     p.state.lap = 1;
-    p.state.speedMs = isQuali ? 45 : 38;
+    p.state.speedMs = isQuali ? clamp(pSafeCorner, 18, 34) : 34;
     p.state.vLong = p.state.speedMs;
     p.state.lapTimeSec = 0;
     p.state.sectorStartSec = 0;
@@ -1301,6 +1357,7 @@ export class RaceControl2026 {
     p.state.lapInvalidated = false;
     p.state.sectorTimesSec = [null, null, null];
     p.state.tyreWear = 0;
+    p.state.tyreWearWheels = [0, 0, 0, 0];
     p.state.ersCharge = isQualiOutStart ? 65 : 100;
     p.state.pitState = 'ON_TRACK';
     p.state.frontWingDamage = 0;
@@ -1330,6 +1387,7 @@ export class RaceControl2026 {
     p.straightWeaveWindowSec = 0;
     p.weaveWarnings = 0;
     p.weavePenaltyCooldownSec = 0;
+    p.qualiSlowTimerSec = 0;
     p.qualiRunState = isQualiOutStart ? 'OUT_LAP' : 'FLYING';
     if (isQuali) {
       p.state.compound = 'SOFT';
@@ -1340,17 +1398,21 @@ export class RaceControl2026 {
 
   private completeQualiStage(_nowMs: number): void {
     if (this.sessionMode !== 'QUALIFYING') return;
-    const active = this.racers.filter((r) => !r.qualiEliminated);
-    for (const r of active) {
+    for (const r of this.racers) {
       if (!r.isPlayer && r.state.bestLapSec === null) {
-        const simTime = this.computeSimulatedQualiLap(r, this.qualiPhase);
+        const simTime = this.computeSimulatedQualiLap(r, 'Q3');
         r.state.bestLapSec = simTime;
         if (r.bestQualiLapSec === null || simTime < r.bestQualiLapSec) {
           r.bestQualiLapSec = simTime;
         }
       }
+      if (r.isPlayer && r.state.bestLapSec === null) {
+        const fallback = this.computeSimulatedQualiLap(r, 'Q3') + 0.65;
+        r.state.bestLapSec = fallback;
+        r.bestQualiLapSec = fallback;
+      }
     }
-    active.sort((a, b) => {
+    const sorted = [...this.racers].sort((a, b) => {
       const ta = a.state.bestLapSec;
       const tb = b.state.bestLapSec;
       if (ta !== null && tb !== null) return ta - tb;
@@ -1359,100 +1421,21 @@ export class RaceControl2026 {
       return b.paceMult - a.paceMult;
     });
 
-    const phase = this.qualiPhase;
-    const playerPos = active.indexOf(this.player) + 1;
-    const cutCount = phase === 'Q1' ? 16 : phase === 'Q2' ? 10 : active.length;
-    const eliminatedCodes: string[] = [];
-
-    if (phase === 'Q1' || phase === 'Q2') {
-      for (let i = cutCount; i < active.length; i++) {
-        const r = active[i];
-        r.qualiEliminated = true;
-        r.qualiEliminatedIn = phase;
-        r.qualiLockedPos = i + 1;
-        r.qualiLockedBestLapSec = r.state.bestLapSec;
-        r.state.retiredCleared = true;
-        eliminatedCodes.push(r.driverCode);
+    for (let i = 0; i < sorted.length; i++) {
+      const r = sorted[i];
+      r.qualiEliminated = false;
+      r.qualiEliminatedIn = null;
+      r.qualiLockedPos = i + 1;
+      r.qualiLockedBestLapSec = r.state.bestLapSec;
+      if (this.fastestQualiSec === null || (r.state.bestLapSec !== null && r.state.bestLapSec < this.fastestQualiSec)) {
+        this.fastestQualiSec = r.state.bestLapSec;
       }
-      const playerAdvanced = playerPos <= cutCount;
-      const nextPhase = phase === 'Q1' ? 'Q2' : 'Q3';
-      this.qualiStageSummary = {
-        completedPhase: phase,
-        nextPhase: playerAdvanced ? nextPhase : null,
-        playerPos,
-        playerBestLapSec: this.player.state.bestLapSec,
-        playerAdvanced,
-        eliminatedCodes,
-        standings: this.getStandings().map((r, idx) => ({
-          pos: r.qualiLockedPos ?? idx + 1,
-          code: r.driverCode,
-          name: r.driverName,
-          team: r.teamShortName,
-          teamHex: r.badgeHex,
-          bestLap: r.qualiEliminated ? (r.qualiLockedBestLapSec ?? r.state.bestLapSec) : r.state.bestLapSec,
-          eliminated: r.qualiEliminated,
-          eliminatedIn: r.qualiEliminatedIn,
-          isPlayer: r.isPlayer,
-        })),
-      };
-
-      if (playerAdvanced) {
-        this.qualiStageComplete = true;
-      } else {
-        // Player knocked out in Q1/Q2 -> simulate remaining AI stages so full 22-car grid is locked!
-        let remaining = active.slice(0, cutCount);
-        if (phase === 'Q1') {
-          const q2Scored = remaining.map((r) => ({ r, t: this.computeSimulatedQualiLap(r, 'Q2') })).sort((a, b) => a.t - b.t);
-          for (let i = 10; i < q2Scored.length; i++) {
-            const { r, t } = q2Scored[i];
-            r.qualiEliminated = true;
-            r.qualiEliminatedIn = 'Q2';
-            r.qualiLockedPos = i + 1;
-            r.qualiLockedBestLapSec = t;
-            if (r.bestQualiLapSec === null || t < r.bestQualiLapSec) r.bestQualiLapSec = t;
-          }
-          remaining = q2Scored.slice(0, 10).map((x) => x.r);
-        }
-        const q3Scored = remaining.map((r) => ({ r, t: this.computeSimulatedQualiLap(r, 'Q3') })).sort((a, b) => a.t - b.t);
-        for (let i = 0; i < q3Scored.length; i++) {
-          const { r, t } = q3Scored[i];
-          r.qualiLockedPos = i + 1;
-          r.qualiLockedBestLapSec = t;
-          if (r.bestQualiLapSec === null || t < r.bestQualiLapSec) r.bestQualiLapSec = t;
-        }
-        this.qualiPlayerEliminated = true;
-        this.raceFinished = true;
-        this.flag = 'CHEQUERED';
-      }
-    } else {
-      // Q3 pole shootout complete -> lock top 10 grid positions!
-      for (let i = 0; i < active.length; i++) {
-        const r = active[i];
-        r.qualiLockedPos = i + 1;
-        r.qualiLockedBestLapSec = r.state.bestLapSec;
-      }
-      this.qualiStageSummary = {
-        completedPhase: 'Q3',
-        nextPhase: null,
-        playerPos,
-        playerBestLapSec: this.player.state.bestLapSec,
-        playerAdvanced: false,
-        eliminatedCodes: [],
-        standings: this.getStandings().map((r, idx) => ({
-          pos: r.qualiLockedPos ?? idx + 1,
-          code: r.driverCode,
-          name: r.driverName,
-          team: r.teamShortName,
-          teamHex: r.badgeHex,
-          bestLap: r.qualiLockedBestLapSec ?? r.state.bestLapSec,
-          eliminated: r.qualiEliminated,
-          eliminatedIn: r.qualiEliminatedIn,
-          isPlayer: r.isPlayer,
-        })),
-      };
-      this.raceFinished = true;
-      this.flag = 'CHEQUERED';
     }
+    this.qualiPlayerEliminated = false;
+    this.qualiStageComplete = false;
+    this.qualiStageSummary = null;
+    this.raceFinished = true;
+    this.flag = 'CHEQUERED';
   }
 
   public advanceToNextQualiStage(): boolean {
@@ -1521,7 +1504,7 @@ export class RaceControl2026 {
     }
   }
 
-  public deploySafetyCar(sector: 1 | 2 | 3, durationSec = 28, nowMs = performance.now()): void {
+  public deploySafetyCar(_sector: 1 | 2 | 3, durationSec = 28, nowMs = performance.now()): void {
     const pit = this.track.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const lenM = this.track.lengthMeters;
@@ -1530,35 +1513,114 @@ export class RaceControl2026 {
     this.scPhase = 'DEPLOYED';
     this.scPitSubPhase = 'PIT_EXIT';
     this.scTunnelYOffset = 0;
-    this.incidentSector = sector;
+    this.incidentSector = null; // SC is strictly whole-track!
     this.flag = 'SC';
     this.vscTimerSec = 0;
     this.vscDeltaSec = null;
-    this.noOvertakeWarning = 'NO OVERTAKING';
+    this.scGapTimerSec = 0;
+    this.scGapWarned = false;
+    this.noOvertakeWarning = 'SAFETY CAR — NO OVERTAKING';
     this.illegalOvertakeDriverId = null;
     this.illegalOvertakeGraceSec = 0;
     this.yellowSectorAheadIds.clear();
     this.playerWasInYellowSector = false;
-    // Spawn Aston Martin Vantage GT3 Safety Car inside the pit fast lane before the exit line
+    // Spawn Aston Martin Vantage F1 Safety Car inside the pit fast lane before the exit line
     this.scT = wrapT(pit.exitLineT - Math.min(75, Math.max(25, lenM * 0.014)) / lenM);
     const scHW = this.track.getHalfWidthAt(this.scT);
     this.scLatOffset = pitDir * (scHW + getPitFastLaneExtra(pit));
     this.scSpeedMs = Math.min(22, pit.speedLimitKmh / 3.6);
     this.captureNeutralizedOrder();
-    this.engineer.reportNoOvertake?.(`Safety car deployed — Sector ${sector}. No overtaking, form up behind the Aston Martin.`, nowMs);
+    this.engineer.reportNoOvertake?.('Safety car deployed — whole track. No overtaking, form up behind the Aston Martin.', nowMs);
   }
 
-  public deployVsc(sector: 1 | 2 | 3, durationSec = 18, nowMs = performance.now()): void {
+  public deployVsc(_sector: 1 | 2 | 3, durationSec = 18, nowMs = performance.now()): void {
     if (this.scActive) return;
     this.vscTimerSec = durationSec;
     this.vscDeltaSec = 0.45;
-    this.incidentSector = sector;
+    this.incidentSector = null; // VSC is strictly whole-track!
     this.flag = 'VSC';
-    this.noOvertakeWarning = 'NO OVERTAKING';
+    this.noOvertakeWarning = 'VSC — NO OVERTAKING';
     this.illegalOvertakeDriverId = null;
     this.illegalOvertakeGraceSec = 0;
     this.captureNeutralizedOrder();
-    this.engineer.reportNoOvertake?.(`Virtual safety car — Sector ${sector}. Keep delta positive, no overtaking.`, nowMs);
+    this.engineer.reportNoOvertake?.('Virtual safety car deployed — whole track. Keep delta positive, no overtaking.', nowMs);
+  }
+
+  public setStartingCompound(compound: TyreCompound): void {
+    const p = this.player.state;
+    p.compound = compound;
+    p.nextCompound = compound;
+    p.compoundGrip = COMPOUND_GRIP[compound];
+    p.tyreWear = 0;
+    p.tyreWearWheels = [0, 0, 0, 0];
+    p.tyreTempC = compound === 'WET' ? 68 : compound === 'INTER' ? 76 : 84;
+  }
+
+  public getPlayerGridSlot(): { t: number; lat: number } {
+    return { t: this.playerGridSlotT, lat: this.playerGridSlotLat };
+  }
+
+  public startFormationLap(): void {
+    if (this.sessionMode !== 'RACE') return;
+    const lenM = this.track.lengthMeters;
+    const startT = this.findSafeStraightSpawnT(0.68, 0.86);
+    const ordered = [...this.racers].sort((a, b) => (a.startingGridPos ?? 99) - (b.startingGridPos ?? 99));
+    for (let i = 0; i < ordered.length; i++) {
+      const r = ordered[i];
+      const slotT = wrapT(startT - (i * 15) / lenM);
+      const halfW = this.track.getHalfWidthAt(slotT);
+      const lat = clamp((i % 2 === 0 ? -1 : 1) * Math.min(2.3, halfW * 0.38), -(halfW - 1.5), halfW - 1.5);
+      r.state.t = slotT;
+      r.state.lateralOffset = lat;
+      r.state.headingOffset = 0;
+      r.state.speedMs = 26;
+      r.state.vLong = 26;
+      r.state.lap = 1;
+      r.state.totalProgress = slotT - 1.0;
+      r.state.tyreTempC = 68;
+      syncWorldFromTrack(r.state, this.physicsCtx);
+    }
+    this.formationPhase = 'FORMATION_LAP';
+    this.raceStarted = false;
+    this.launchPhase = 'HIDDEN';
+    this.lightsLit = 0;
+    this.flag = 'GREEN';
+    this.gridBoxDistM = null;
+    this.gridBoxLatErrM = null;
+    this.gridBoxQuality = 'NONE';
+    this.emitStewardNotice('FORMATION LAP — WARM TYRES & FORM UP ON GRID', 'nfa', 4.5);
+  }
+
+  public skipFormationLap(): void {
+    if (this.formationPhase === 'NONE') return;
+    for (const r of this.racers) {
+      const slot = this.aiGridSlots.get(r.driverId);
+      if (!slot) continue;
+      r.state.t = slot.t;
+      r.state.lateralOffset = slot.lat;
+      r.state.headingOffset = 0;
+      r.state.speedMs = 0;
+      r.state.vLong = 0;
+      r.state.vLat = 0;
+      r.state.lap = 1;
+      const backM = forwardDeltaT(slot.t, 0) * this.track.lengthMeters;
+      r.state.totalProgress = backM < this.track.lengthMeters * 0.5 ? -backM / this.track.lengthMeters : 0;
+      r.state.tyreTempC = Math.max(r.state.tyreTempC, 90);
+      syncWorldFromTrack(r.state, this.physicsCtx);
+    }
+    this.formationPhase = 'NONE';
+    this.gridBoxDistM = null;
+    this.gridBoxLatErrM = null;
+    this.raceStarted = false;
+    this.lightsTimerSec = 0;
+    this.lightsOutAtSec = 2.65 + Math.random() * 1.45;
+    this.lightsLit = 0;
+    this.launchPhase = 'COUNTDOWN';
+    this.launchRpmNorm = 0.22;
+    this.launchClutchHeld = false;
+    this.launchClutchEngaged = false;
+    this.launchResolved = false;
+    this.flag = 'NONE';
   }
 
   public step(
@@ -1571,6 +1633,78 @@ export class RaceControl2026 {
   ): void {
     const stepDt = Math.min(dt, 0.05);
     if (this.qualiStageComplete) return;
+
+    // 0. Formation / Warm-Up Lap -> Interactive Grid Box Parking -> 5 Red Lights Launch
+    if (this.sessionMode === 'RACE' && this.formationPhase !== 'NONE') {
+      const lenM = this.track.lengthMeters;
+      const p = this.player;
+      const distToBoxM = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
+      const signedDistM = distToBoxM > lenM * 0.5 ? distToBoxM - lenM : distToBoxM;
+
+      if (this.formationPhase === 'FORMATION_LAP' && signedDistM <= 220 && signedDistM > -12) {
+        this.formationPhase = 'GRID_BOX_PARKING';
+        this.emitStewardNotice('PULL INTO YOUR GRID BOX', 'nfa', 3.6);
+      }
+
+      // Advance AI smoothly in formation, pulling into their exact grid slots near S/F
+      for (const r of this.racers) {
+        if (r.isPlayer) continue;
+        const slot = this.aiGridSlots.get(r.driverId);
+        const rDistM = slot ? forwardDeltaT(r.state.t, slot.t) * lenM : 999;
+        const rSignedM = rDistM > lenM * 0.5 ? rDistM - lenM : rDistM;
+        if (slot && rSignedM <= 18 && rSignedM > -6) {
+          r.state.t = slot.t;
+          r.state.lateralOffset = slot.lat;
+          r.state.headingOffset = 0;
+          r.state.speedMs = 0;
+          r.state.vLong = 0;
+          r.state.vLat = 0;
+          r.state.tyreTempC = Math.min(96, r.state.tyreTempC + 1.5 * stepDt);
+          syncWorldFromTrack(r.state, this.physicsCtx);
+          continue;
+        }
+        const halfW = this.track.getHalfWidthAt(r.state.t);
+        const aiSpeed = rSignedM < 85 ? clamp(rSignedM * 0.45 + 6, 8, 28) : 28;
+        r.state.speedMs = aiSpeed;
+        r.state.vLong = aiSpeed;
+        r.state.t = wrapT(r.state.t + (aiSpeed / lenM) * stepDt);
+        const weave = rSignedM > 110 ? Math.sin(r.state.t * 48 + (r.startingGridPos ?? 1)) * Math.min(2.2, halfW * 0.34) : (slot?.lat ?? 0);
+        r.state.lateralOffset += (weave - r.state.lateralOffset) * Math.min(1, 2.2 * stepDt);
+        r.state.headingOffset = 0;
+        r.state.tyreTempC = Math.min(94, r.state.tyreTempC + 1.1 * stepDt);
+        syncWorldFromTrack(r.state, this.physicsCtx);
+      }
+
+      // Advance player under full real physics during Formation Lap / Grid Box Parking
+      this.physicsCtx.speedCapMs = 44; // ~158 km/h formation lap speed guidance
+      stepCarPhysics(p.state, playerInput, this.physicsCtx, stepDt);
+      const weaveWarm = Math.abs(playerInput.steer) * 1.8 + playerInput.brake * 2.2;
+      p.state.tyreTempC = clamp(p.state.tyreTempC + (0.45 + weaveWarm) * stepDt, 65, 108);
+
+      const pDistAfter = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
+      const pSignedAfter = pDistAfter > lenM * 0.5 ? pDistAfter - lenM : pDistAfter;
+      this.gridBoxDistM = this.formationPhase === 'GRID_BOX_PARKING' ? pSignedAfter : null;
+      this.gridBoxLatErrM = this.formationPhase === 'GRID_BOX_PARKING' ? p.state.lateralOffset - this.playerGridSlotLat : null;
+
+      if (this.formationPhase === 'GRID_BOX_PARKING') {
+        const stoppedInBox = p.state.speedMs < 2.8 && Math.abs(pSignedAfter) <= 5.5;
+        const overshotBox = pSignedAfter < -6.0;
+        if (stoppedInBox || overshotBox) {
+          const absD = Math.abs(pSignedAfter);
+          const absLat = Math.abs(p.state.lateralOffset - this.playerGridSlotLat);
+          this.gridBoxQuality = absD <= 1.6 && absLat <= 0.8 ? 'OPTIMAL' : absD <= 4.0 ? 'CLOSE' : 'OFF';
+          const qualityLabel =
+            this.gridBoxQuality === 'OPTIMAL'
+              ? 'OPTIMAL GRID POSITION'
+              : this.gridBoxQuality === 'CLOSE'
+                ? 'GOOD GRID POSITION'
+                : 'SLIGHTLY OFF MARK';
+          this.skipFormationLap();
+          this.emitStewardNotice(qualityLabel, this.gridBoxQuality === 'OPTIMAL' ? 'nfa' : 'warn', 3.4);
+        }
+      }
+      return;
+    }
 
     // 1. 5-red-light -> Random Hold -> Realistic Clutch Launch (Shift + W) -> GREEN GO!
     if (this.sessionMode === 'RACE') {
@@ -1602,6 +1736,8 @@ export class RaceControl2026 {
           this.launchQuality = 'JUMP';
           this.player.state.timePenaltySec += 5;
           this.launchBannerTimerSec = 4.2;
+          this.emitStewardNotice('5s TIME PENALTY — FALSE START', 'pen', 5.2);
+          this.engineer.reportPenalty?.(5, 'FALSE START', nowMs);
         }
       }
 
@@ -1770,14 +1906,14 @@ export class RaceControl2026 {
           this.scTimerSec = -99; // cleanly parked inside pit lane
         }
       } else {
-        // ON_TRACK cruising: realistic GT3 1.35G look-ahead cornering (54 km/h hairpins .. 157 km/h straights)
+        // ON_TRACK cruising: authentic Aston Martin Vantage F1 Safety Car pace (54-66 m/s = 195-238 km/h straights!)
         this.scTunnelYOffset = 0;
         let maxAbsC = Math.abs(this.tmpSample.curv);
         for (const dm of [25, 55, 90]) {
           this.track.sampleAt(wrapT(this.scT + dm / lenM), this.tmpSample);
           maxAbsC = Math.max(maxAbsC, Math.abs(this.tmpSample.curv));
         }
-        const gt3CornerMs = clamp(Math.sqrt(13.2 / Math.max(0.0025, maxAbsC)), 15.0, 43.5);
+        const gt3CornerMs = clamp(Math.sqrt(15.2 / Math.max(0.0022, maxAbsC)), 18.0, 66.0);
         let minBehindM = 9999;
         for (let i = 0; i < this.racers.length; i++) {
           const o = this.racers[i];
@@ -1785,12 +1921,12 @@ export class RaceControl2026 {
           const behindM = forwardDeltaT(o.state.t, this.scT) * lenM;
           if (behindM >= 0 && behindM < minBehindM) minBehindM = behindM;
         }
-        const bunchCapMs = minBehindM > 55 ? 35.5 : 43.5;
+        const bunchCapMs = minBehindM > 90 ? 46.0 : 66.0;
         const targetScSpeed = Math.min(gt3CornerMs, bunchCapMs);
         if (this.scSpeedMs < targetScSpeed) {
-          this.scSpeedMs = Math.min(targetScSpeed, this.scSpeedMs + 5.8 * stepDt);
+          this.scSpeedMs = Math.min(targetScSpeed, this.scSpeedMs + 8.5 * stepDt);
         } else {
-          this.scSpeedMs = Math.max(targetScSpeed, this.scSpeedMs - 11.5 * stepDt);
+          this.scSpeedMs = Math.max(targetScSpeed, this.scSpeedMs - 14.0 * stepDt);
         }
 
         if (this.scTimerSec <= 6.5) {
@@ -1809,8 +1945,38 @@ export class RaceControl2026 {
 
       this.scT = wrapT(this.scT + (this.scSpeedMs / lenM) * stepDt);
       this.scWheelSpin -= (this.scSpeedMs / 0.34) * stepDt;
-      // Real FIA SC delta (~35% below 350 km/h race pace = 230 km/h catch-up cap, +73 to +102 km/h over GT3 SC!)
-      speedCap = 64;
+      // No artificial hard speedCap under SC — drivers manage pace naturally behind the Safety Car!
+      speedCap = undefined;
+
+      // FIA 10-car-length Safety Car gap check (> 65m gap while driving slowly under SC)
+      if (
+        this.scPitSubPhase === 'ON_TRACK' &&
+        !autopilotActive &&
+        !this.player.state.retired &&
+        !isInsidePitLane(this.player.state.pitState)
+      ) {
+        let gapAheadM = forwardDeltaT(this.player.state.t, this.scT) * lenM;
+        for (let i = 0; i < this.racers.length; i++) {
+          const o = this.racers[i];
+          if (o.isPlayer || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+          const d = forwardDeltaT(this.player.state.t, o.state.t) * lenM;
+          if (d > 2 && d < gapAheadM) gapAheadM = d;
+        }
+        if (gapAheadM > 65 && this.player.state.speedMs < 38) {
+          this.scGapTimerSec += stepDt;
+          if (this.scGapTimerSec > 4.0 && !this.scGapWarned) {
+            this.scGapWarned = true;
+            this.emitStewardNotice('STAY WITHIN 10 CAR LENGTHS OF SAFETY CAR', 'warn', 3.6);
+          } else if (this.scGapTimerSec > 7.5) {
+            this.scGapTimerSec = 0;
+            this.player.state.timePenaltySec += 5;
+            this.emitStewardNotice('5s TIME PENALTY — SAFETY CAR GAP INFRINGEMENT', 'pen', 5.0);
+            this.engineer.reportPenalty?.(5, 'SAFETY CAR GAP INFRINGEMENT', nowMs);
+          }
+        } else {
+          this.scGapTimerSec = Math.max(0, this.scGapTimerSec - stepDt);
+        }
+      }
 
       if (this.scTimerSec <= -18 || (this.scPitSubPhase === 'PIT_ENTRY' && this.scTimerSec <= -50)) {
         this.scActive = false;
@@ -1818,6 +1984,8 @@ export class RaceControl2026 {
         this.scPitSubPhase = 'NONE';
         this.scLatOffset = 0;
         this.scTunnelYOffset = 0;
+        this.scGapTimerSec = 0;
+        this.scGapWarned = false;
         this.incidentSector = null;
         this.noOvertakeWarning = null;
         this.neutralizedOrder.clear();
@@ -1830,6 +1998,7 @@ export class RaceControl2026 {
     } else if (this.vscTimerSec > 0) {
       this.vscTimerSec -= stepDt;
       this.flag = 'VSC';
+      this.incidentSector = null;
       const targetVscSpeedMs = 50;
       const prevDelta = this.vscDeltaSec ?? 0.35;
       this.vscDeltaSec = clamp(
@@ -1838,9 +2007,12 @@ export class RaceControl2026 {
         5.0
       );
       if (this.vscTimerSec <= 0) {
-        // FIA VSC infringement check: negative delta below -1.0s at VSC end -> +5s penalty
-        if (this.vscDeltaSec < -1.0 && !autopilotActive) {
-          this.player.state.timePenaltySec += 5;
+        // FIA VSC infringement check: negative delta below -0.2s at VSC end -> 5s/10s penalty + steward notice
+        if (this.vscDeltaSec < -0.2 && !autopilotActive) {
+          const vscPen = this.vscDeltaSec < -1.5 ? 10 : 5;
+          this.player.state.timePenaltySec += vscPen;
+          this.emitStewardNotice(`${vscPen}s TIME PENALTY — VSC DELTA INFRINGEMENT`, 'pen', 5.0);
+          this.engineer.reportPenalty?.(vscPen, 'VSC DELTA INFRINGEMENT', nowMs);
         }
         this.vscDeltaSec = null;
         this.incidentSector = null;
@@ -1894,26 +2066,42 @@ export class RaceControl2026 {
         this.flag = 'BLACK_WHITE';
       } else {
         let playerBlue = false;
+        let playerQualiBlue = false;
         let closestLapperBehindM = 999;
-        if (
-          this.sessionMode === 'RACE' &&
-          !isInsidePitLane(this.player.state.pitState) &&
-          !this.player.state.retired
-        ) {
-          const lenM = this.track.lengthMeters;
-          for (let i = 0; i < this.racers.length; i++) {
-            const o = this.racers[i];
-            if (o.isPlayer || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
-            if (o.state.totalProgress - this.player.state.totalProgress > 0.65) {
-              const behindM = forwardDeltaT(o.state.t, this.player.state.t) * lenM;
-              if (behindM > 0 && behindM < 105) {
-                playerBlue = true;
-                closestLapperBehindM = Math.min(closestLapperBehindM, behindM);
+        const lenM = this.track.lengthMeters;
+        if (!isInsidePitLane(this.player.state.pitState) && !this.player.state.retired) {
+          if (this.sessionMode === 'RACE') {
+            for (let i = 0; i < this.racers.length; i++) {
+              const o = this.racers[i];
+              if (o.isPlayer || o.qualiEliminated || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+              if (o.state.totalProgress - this.player.state.totalProgress > 0.65) {
+                const behindM = forwardDeltaT(o.state.t, this.player.state.t) * lenM;
+                if (behindM > 0 && behindM < 105) {
+                  playerBlue = true;
+                  closestLapperBehindM = Math.min(closestLapperBehindM, behindM);
+                }
+              } else if (this.player.state.totalProgress - o.state.totalProgress > 0.65) {
+                const aheadM = forwardDeltaT(this.player.state.t, o.state.t) * lenM;
+                if (aheadM > 0 && aheadM < 95 && !this.lappingCarAheadCode) {
+                  this.lappingCarAheadCode = o.driverCode;
+                }
               }
-            } else if (this.player.state.totalProgress - o.state.totalProgress > 0.65) {
-              const aheadM = forwardDeltaT(this.player.state.t, o.state.t) * lenM;
-              if (aheadM > 0 && aheadM < 95 && !this.lappingCarAheadCode) {
-                this.lappingCarAheadCode = o.driverCode;
+            }
+          } else if (this.sessionMode === 'QUALIFYING') {
+            for (let i = 0; i < this.racers.length; i++) {
+              const o = this.racers[i];
+              if (o.isPlayer || o.state.retired || isInsidePitLane(o.state.pitState)) continue;
+              if (this.player.qualiRunState !== 'FLYING' && o.qualiRunState === 'FLYING') {
+                const behindM = forwardDeltaT(o.state.t, this.player.state.t) * lenM;
+                if (behindM > 0 && behindM < 95) {
+                  playerQualiBlue = true;
+                  closestLapperBehindM = Math.min(closestLapperBehindM, behindM);
+                }
+              } else if (this.player.qualiRunState === 'FLYING' && o.qualiRunState !== 'FLYING') {
+                const aheadM = forwardDeltaT(this.player.state.t, o.state.t) * lenM;
+                if (aheadM > 0 && aheadM < 95 && !this.lappingCarAheadCode) {
+                  this.lappingCarAheadCode = o.driverCode;
+                }
               }
             }
           }
@@ -1923,20 +2111,43 @@ export class RaceControl2026 {
           this.noOvertakeWarning = 'BLUE FLAG — LET FASTER CAR PASS';
           const pHW = this.track.getHalfWidthAt(this.player.state.t);
           if (!autopilotActive && closestLapperBehindM < 45 && Math.abs(this.player.state.lateralOffset) < pHW - 2.1) {
-            this.playerBlueFlagIgnoreSec += stepDt;
-            if (this.playerBlueFlagIgnoreSec >= 6.5) {
+            // 2026 FIA Penalty Guidelines: failing to respect blue flags (~8 panels = 7.2s) or delaying with Overtake Mode
+            const rateMult = this.player.state.overtakeActive || playerInput.deploy ? 1.8 : 1.0;
+            this.playerBlueFlagIgnoreSec += stepDt * rateMult;
+            if (this.playerBlueFlagIgnoreSec >= 7.2) {
               this.blueFlagViolations += 1;
+              const isStopGo = this.blueFlagViolations >= 3;
               const bfPen = this.blueFlagViolations >= 2 ? 10 : 5;
               this.player.state.timePenaltySec += bfPen;
-              this.emitStewardNotice(`${bfPen}s TIME PENALTY — FAILING TO RESPECT BLUE FLAGS`, 'pen', 5.0);
+              if (isStopGo) this.player.state.stopAndGoPending = true;
+              const label = isStopGo
+                ? '10s STOP-AND-GO — FAILING TO RESPECT BLUE FLAGS'
+                : `${bfPen}s TIME PENALTY — FAILING TO RESPECT BLUE FLAGS`;
+              this.emitStewardNotice(label, 'pen', 5.0);
               this.engineer.reportPenalty?.(bfPen, 'FAILING TO RESPECT BLUE FLAGS', nowMs);
               this.playerBlueFlagIgnoreSec = 0;
             }
           } else {
             this.playerBlueFlagIgnoreSec = Math.max(0, this.playerBlueFlagIgnoreSec - stepDt * 0.6);
           }
+        } else if (playerQualiBlue) {
+          this.flag = 'BLUE';
+          this.noOvertakeWarning = 'BLUE FLAG — FAST CAR ON HOT LAP';
+          const pHW = this.track.getHalfWidthAt(this.player.state.t);
+          if (!autopilotActive && closestLapperBehindM < 25 && Math.abs(this.player.state.lateralOffset) < pHW - 2.0) {
+            this.qualiImpedeSec += stepDt;
+            if (this.qualiImpedeSec >= 2.5) {
+              this.qualiImpedeSec = 0;
+              this.player.state.timePenaltySec += 5;
+              this.emitStewardNotice('3-PLACE GRID PENALTY (5s) — IMPEDING IN QUALIFYING', 'pen', 5.2);
+              this.engineer.reportPenalty?.(5, 'IMPEDING IN QUALIFYING', nowMs);
+            }
+          } else {
+            this.qualiImpedeSec = Math.max(0, this.qualiImpedeSec - stepDt * 0.7);
+          }
         } else {
           this.playerBlueFlagIgnoreSec = 0;
+          this.qualiImpedeSec = 0;
           this.flag = 'GREEN';
         }
       }
@@ -2152,9 +2363,33 @@ export class RaceControl2026 {
         }
       }
 
-      // Auto-recharge battery gently during player Qualifying Lap 1 OUT_LAP
-      if (r.isPlayer && this.sessionMode === 'QUALIFYING' && r.qualiRunState === 'OUT_LAP' && r.state.lap === 1) {
+      // Auto-recharge battery gently during player Qualifying OUT_LAP / COOL_LAP
+      if (r.isPlayer && this.sessionMode === 'QUALIFYING' && r.qualiRunState !== 'FLYING') {
         r.state.ersCharge = Math.min(100, r.state.ersCharge + 7.5 * stepDt);
+      }
+
+      // Dynamic speed-based Qualifying lap abort detection for player
+      if (
+        r.isPlayer &&
+        this.sessionMode === 'QUALIFYING' &&
+        r.qualiRunState === 'FLYING' &&
+        !isInsidePitLane(r.state.pitState) &&
+        !r.state.retired &&
+        r.state.lapTimeSec > 4.0
+      ) {
+        const idealHere = this.sampleIdealLine(r.state.t).speed;
+        const slowNow = r.state.speedMs < idealHere * 0.72;
+        if (slowNow || (r.state.lapInvalidated && playerInput.throttle < 0.25)) {
+          r.qualiSlowTimerSec = (r.qualiSlowTimerSec ?? 0) + stepDt;
+          const threshold = r.state.lapInvalidated ? 1.2 : 2.0;
+          if (r.qualiSlowTimerSec >= threshold) {
+            r.qualiRunState = 'COOL_LAP';
+            r.qualiSlowTimerSec = 0;
+            this.emitStewardNotice('LAP ABORTED — COOL / RECHARGE LAP', 'warn', 3.4);
+          }
+        } else {
+          r.qualiSlowTimerSec = Math.max(0, (r.qualiSlowTimerSec ?? 0) - stepDt * 0.8);
+        }
       }
 
       // Lap Completion (guard staggered Practice/Quali AI out-laps & player 3-lap Quali Lap 1 recharge out-lap)
@@ -2162,14 +2397,24 @@ export class RaceControl2026 {
         const lapTime = r.state.lapTimeSec;
         const isAiStaggeredOutLap = !r.isPlayer && this.sessionMode !== 'RACE' && prevLap === 1;
         const isPlayerQualiOutLap =
-          r.isPlayer && this.sessionMode === 'QUALIFYING' && r.qualiRunState === 'OUT_LAP' && prevLap === 1;
+          r.isPlayer && this.sessionMode === 'QUALIFYING' && r.qualiRunState !== 'FLYING';
         const minFullLapSec = Math.max(30, this.track.data.lengthKm * 11.5);
         const countsAsFullLap = !isAiStaggeredOutLap && !isPlayerQualiOutLap && lapTime >= minFullLapSec;
 
         if (isPlayerQualiOutLap) {
-          r.qualiRunState = 'FLYING';
-          r.state.ersCharge = 100;
-          r.state.lapInvalidated = false;
+          const finishedStage = this.sessionMode === 'QUALIFYING' && r.state.lap > this.totalLaps;
+          if (finishedStage) {
+            this.completeQualiStage(nowMs);
+          } else {
+            const sfIdeal = this.sampleIdealLine(0).speed;
+            const atFlyingPace = r.state.speedMs >= sfIdeal * 0.62 || prevLap === 1;
+            r.qualiRunState = atFlyingPace ? 'FLYING' : 'OUT_LAP';
+            r.qualiSlowTimerSec = 0;
+            if (r.qualiRunState === 'FLYING') {
+              r.state.ersCharge = 100;
+              r.state.lapInvalidated = false;
+            }
+          }
         } else if (countsAsFullLap) {
           this.recordSector(r, 2, lapTime - r.state.sectorStartSec);
           const valid = !r.state.lapInvalidated && !(r.isPlayer && autopilotInvalidated);
@@ -2211,10 +2456,19 @@ export class RaceControl2026 {
         }
 
         if (!r.isPlayer && this.sessionMode === 'QUALIFYING') {
-          r.qualiRunState = r.qualiRunState === 'FLYING' ? 'COOL_LAP' : 'FLYING';
+          const plan = r.qualiPlan ?? 'OUT_HOT_HOT';
+          const nextLap = r.state.lap;
+          if (plan === 'OUT_HOT_COOL') {
+            r.qualiRunState = nextLap === 2 ? 'FLYING' : 'COOL_LAP';
+          } else if (plan === 'OUT_OUT_HOT') {
+            r.qualiRunState = nextLap >= 3 ? 'FLYING' : 'OUT_LAP';
+          } else {
+            r.qualiRunState = nextLap >= 2 ? 'FLYING' : 'OUT_LAP';
+          }
           if (r.qualiRunState === 'FLYING') {
             r.state.ersCharge = 100;
             r.state.tyreWear = 0;
+            r.state.tyreWearWheels = [0, 0, 0, 0];
           }
         }
 
@@ -2239,6 +2493,71 @@ export class RaceControl2026 {
 
       // FIA Track Limits Detection (all 4 wheels outside white line)
       this.checkTrackLimits(r);
+
+      // FIA Pit Lane Speeding Steward Notices (with exact km/h over!)
+      if (r.isPlayer && r.state.pitSpeedingOverKmh && r.state.pitSpeedingOverKmh > 1.0) {
+        const over = r.state.pitSpeedingOverKmh;
+        r.state.pitSpeedingOverKmh = 0;
+        if (this.sessionMode === 'RACE') {
+          if (over > 15) {
+            this.emitStewardNotice(`10s STOP-AND-GO — PIT LANE SPEEDING (+${over.toFixed(1)} KM/H)`, 'pen', 5.4);
+            this.engineer.reportPenalty?.(10, 'PIT LANE SPEEDING', nowMs);
+          } else if (over > 6) {
+            this.emitStewardNotice(`10s TIME PENALTY — PIT LANE SPEEDING (+${over.toFixed(1)} KM/H)`, 'pen', 5.2);
+            this.engineer.reportPenalty?.(10, 'PIT LANE SPEEDING', nowMs);
+          } else {
+            this.emitStewardNotice(`5s TIME PENALTY — PIT LANE SPEEDING (+${over.toFixed(1)} KM/H)`, 'pen', 5.0);
+            this.engineer.reportPenalty?.(5, 'PIT LANE SPEEDING', nowMs);
+          }
+        } else {
+          this.emitStewardNotice(`PIT LANE SPEEDING (+${over.toFixed(1)} KM/H) — REPRIMAND`, 'warn', 4.0);
+        }
+      }
+
+      // FIA Appendix L Ch. IV Art. 4: Crossing solid pit-exit blend line (+5s)
+      if (
+        r.isPlayer &&
+        this.sessionMode === 'RACE' &&
+        !autopilotActive &&
+        r.state.pitExitMergeTimer > 2.2 &&
+        !r.state.pitExitBlendPenaltyIssued &&
+        r.state.pitState === 'ON_TRACK' &&
+        this.track.data.pitLane.exitStyle !== 'yas_marina_tunnel' &&
+        this.track.data.pitLane.exitStyle !== 'monaco_ste_devote'
+      ) {
+        const pDir = this.track.data.pitLane.side === 'right' ? 1 : -1;
+        const eHW = this.track.getHalfWidthAt(r.state.t);
+        if (r.state.lateralOffset * pDir < eHW - 0.25) {
+          r.state.pitExitBlendPenaltyIssued = true;
+          r.state.timePenaltySec += 5;
+          this.emitStewardNotice('5s TIME PENALTY — CROSSING PIT EXIT LINE', 'pen', 5.0);
+          this.engineer.reportPenalty?.(5, 'CROSSING PIT EXIT LINE', nowMs);
+        }
+      }
+
+      // Yas Marina Race Director Notes: No overtaking inside the pit-exit tunnel
+      if (r.isPlayer && r.state.pitState === 'PIT_EXIT_TUNNEL' && !autopilotActive && !r.state.pitExitBlendPenaltyIssued) {
+        for (let k = 0; k < this.racers.length; k++) {
+          const o = this.racers[k];
+          if (o.isPlayer || o.state.pitState !== 'PIT_EXIT_TUNNEL') continue;
+          if (forwardDeltaT(o.state.t, r.state.t) * this.track.lengthMeters > 1.5 && r.state.speedMs > o.state.speedMs + 2.0) {
+            r.state.pitExitBlendPenaltyIssued = true;
+            r.state.timePenaltySec += 5;
+            this.emitStewardNotice('5s TIME PENALTY — OVERTAKING IN PIT EXIT TUNNEL', 'pen', 5.0);
+            this.engineer.reportPenalty?.(5, 'OVERTAKING IN PIT EXIT TUNNEL', nowMs);
+            break;
+          }
+        }
+      }
+
+      // Official FIA SC2 Line arbitration when exiting pit lane under SC/VSC
+      if ((this.flag === 'SC' || this.flag === 'VSC') && !isInsidePitLane(r.state.pitState)) {
+        const sc2T = this.track.getSc2T();
+        const crossedSc2 = isInRangeT(sc2T, prevT, r.state.t) && forwardDeltaT(prevT, r.state.t) < 0.15;
+        if (crossedSc2 && r.state.pitExitMergeTimer > 0) {
+          this.captureNeutralizedOrder();
+        }
+      }
 
       // FIA Appendix L Ch. IV Art. 2(b): Straight-line weaving steward check
       this.evaluateStraightWeaving(r, stepDt, nowMs);
@@ -3003,20 +3322,32 @@ export class RaceControl2026 {
     if (Math.abs(deltaT(r.state.lastLimitFlagT, r.state.t)) < 0.035) return;
     if (this.sessionMode === 'QUALIFYING' || this.sessionMode === 'PRACTICE') {
       r.state.lastLimitFlagT = r.state.t;
+      if (!r.state.lapInvalidated && r.isPlayer) {
+        this.emitStewardNotice('LAP TIME DELETED — TRACK LIMITS', 'warn', 3.4);
+      }
       r.state.lapInvalidated = true;
     } else if (r.state.speedMs > 15) {
       r.state.lastLimitFlagT = r.state.t;
       r.state.trackLimitWarnings += 1;
       r.state.lapInvalidated = true;
-      if (r.isPlayer) {
-        if (r.state.trackLimitWarnings === 3) {
-          this.blackWhiteTimerSec = 5.0;
-          this.flag = 'BLACK_WHITE';
-          this.emitStewardNotice('BLACK & WHITE FLAG — TRACK LIMITS', 'warn', 4.2);
-        }
-        if (r.state.trackLimitWarnings >= 4) r.state.timePenaltySec += 5;
-      } else if (r.state.trackLimitWarnings >= 4) {
+      if (r.state.trackLimitWarnings === 3 && r.isPlayer) {
+        this.blackWhiteTimerSec = 5.0;
+        this.flag = 'BLACK_WHITE';
+        this.emitStewardNotice('BLACK & WHITE FLAG — TRACK LIMITS', 'warn', 4.4);
+        this.engineer.reportStewardDecision?.('WARNING', 'Black and white flag for track limits. Stay inside the white lines.');
+      } else if (r.state.trackLimitWarnings === 4) {
         r.state.timePenaltySec += 5;
+        if (r.isPlayer) {
+          this.emitStewardNotice('5s TIME PENALTY — TRACK LIMITS', 'pen', 5.0);
+          this.engineer.reportPenalty?.(5, 'TRACK LIMITS');
+        }
+      } else if (r.state.trackLimitWarnings >= 5) {
+        r.state.timePenaltySec += 10;
+        r.state.trackLimitWarnings = 0; // Next FIA warning cycle begins after 5th strike (+10s)
+        if (r.isPlayer) {
+          this.emitStewardNotice('10s TIME PENALTY — TRACK LIMITS', 'pen', 5.2);
+          this.engineer.reportPenalty?.(10, 'TRACK LIMITS');
+        }
       }
     }
   }
@@ -4970,8 +5301,10 @@ export class RaceControl2026 {
     const avgRaceSpeedMs = 58;
     return [...this.racers].sort((a, b) => {
       if (a.state.retired !== b.state.retired) return a.state.retired ? 1 : -1;
-      const penA = this.raceFinished ? (a.state.timePenaltySec * avgRaceSpeedMs) / lenM : 0;
-      const penB = this.raceFinished ? (b.state.timePenaltySec * avgRaceSpeedMs) / lenM : 0;
+      const penSecA = a.state.timePenaltySec + (a.state.stopAndGoPending ? 20 : 0);
+      const penSecB = b.state.timePenaltySec + (b.state.stopAndGoPending ? 20 : 0);
+      const penA = this.raceFinished ? (penSecA * avgRaceSpeedMs) / lenM : 0;
+      const penB = this.raceFinished ? (penSecB * avgRaceSpeedMs) / lenM : 0;
       return (b.state.totalProgress - penB) - (a.state.totalProgress - penA);
     });
   }

@@ -74,6 +74,7 @@ export interface SessionHubProps {
   defaultMouseSteering?: boolean;
   defaultMuted?: boolean;
   qualifyingGrid?: QualifyingGridSlot[];
+  qualifyingGridsByTrack?: Record<string, QualifyingGridSlot[]>;
   onStartSession: (config: SessionLaunchConfig) => void;
 }
 
@@ -93,13 +94,13 @@ const SESSION_CARDS: Array<{
     mode: 'QUALIFYING',
     step: '2',
     title: 'Qualifying',
-    subtitle: '3-stage F1 knockout (Q1/Q2/Q3 · 3 laps: Lap 1 recharge out-lap + 2 flying laps).',
+    subtitle: '3-lap shootout (Lap 1 out-lap recharge + 2 flying laps). Saves grid for this circuit.',
   },
   {
     mode: 'RACE',
     step: '3',
     title: 'Race',
-    subtitle: '22-car grid, custom laps & position, weather, VSC & Safety Car.',
+    subtitle: '22-car grid, formation lap, weather briefing, VSC & Safety Car.',
   },
 ];
 
@@ -136,6 +137,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   defaultMouseSteering = false,
   defaultMuted = true,
   qualifyingGrid,
+  qualifyingGridsByTrack,
   onStartSession,
 }) => {
   void defaultHaloMode;
@@ -153,7 +155,13 @@ export const SessionHub: React.FC<SessionHubProps> = ({
       ''
   );
 
-  const hasQualiGrid = Boolean(qualifyingGrid && qualifyingGrid.length > 0);
+  const selectedTrack = useMemo(
+    () => circuits.find((c) => c.id === trackId) ?? circuits[0],
+    [circuits, trackId]
+  );
+
+  const activeQualiGrid = qualifyingGridsByTrack?.[selectedTrack.id] ?? qualifyingGrid;
+  const hasQualiGrid = Boolean(activeQualiGrid && activeQualiGrid.length > 0);
   const [raceLength, setRaceLength] = useState<RaceLengthMode>('QUICK');
   const [customLaps, setCustomLaps] = useState<number>(defaultLaps ?? 5);
   const [startingGridMode, setStartingGridMode] = useState<'CUSTOM' | 'QUALI'>(
@@ -170,11 +178,6 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   );
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(defaultAiDifficulty);
   const [engineerMuted, setEngineerMuted] = useState<boolean>(defaultMuted);
-
-  const selectedTrack = useMemo(
-    () => circuits.find((c) => c.id === trackId) ?? circuits[0],
-    [circuits, trackId]
-  );
 
   const filteredCircuits = useMemo(
     () => (region === 'ALL' ? circuits : circuits.filter((c) => c.region === region)),
@@ -199,8 +202,8 @@ export const SessionHub: React.FC<SessionHubProps> = ({
   }, [sessionMode, customLaps, selectedTrack]);
 
   const playerGridSlot = useMemo(
-    () => qualifyingGrid?.find((slot) => slot.driverId === selectedDriver?.id) ?? null,
-    [qualifyingGrid, selectedDriver]
+    () => activeQualiGrid?.find((slot) => slot.driverId === selectedDriver?.id) ?? null,
+    [activeQualiGrid, selectedDriver]
   );
 
   const effectiveGridMode: 'CUSTOM' | 'QUALI' =
@@ -508,7 +511,7 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                     <span className="hub-session-desc">{card.subtitle}</span>
                     {card.mode === 'RACE' && playerGridSlot && (
                       <span className="hub-grid-badge">
-                        Qualified P{playerGridSlot.position} · {formatLap(playerGridSlot.bestLapSec)}
+                        Qualified P{playerGridSlot.position} ({selectedTrack.name}) · {formatLap(playerGridSlot.bestLapSec)}
                       </span>
                     )}
                   </div>
@@ -634,6 +637,16 @@ export const SessionHub: React.FC<SessionHubProps> = ({
                       <span>{track.country}</span>
                       <span>{track.lengthKm.toFixed(2)} km</span>
                     </div>
+                    {(() => {
+                      const trackGrid = qualifyingGridsByTrack?.[track.id];
+                      const slot = trackGrid?.find((s) => s.driverId === selectedDriver?.id);
+                      if (!slot) return null;
+                      return (
+                        <div className="hub-grid-badge" style={{ marginTop: 4, fontSize: 10 }}>
+                          P{slot.position} · {formatLap(slot.bestLapSec)}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </button>
               );

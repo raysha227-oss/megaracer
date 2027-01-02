@@ -336,10 +336,10 @@ export class AiCarBatch2026 {
   private readonly finalMat = new THREE.Matrix4();
 
   private readonly wheelOffsets: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    [-0.80, 0.36, -1.70, 0.27, 1],
-    [0.80, 0.36, -1.70, 0.27, 1],
-    [-0.76, 0.36, 1.70, 0.33, 0],
-    [0.76, 0.36, 1.70, 0.33, 0],
+    [-0.81, 0.355, -1.70, 0.28, 1],
+    [0.81, 0.355, -1.70, 0.28, 1],
+    [-0.7625, 0.355, 1.70, 0.375, 0],
+    [0.7625, 0.355, 1.70, 0.375, 0],
   ];
 
   constructor(entries: AiBatchEntry[]) {
@@ -449,16 +449,14 @@ export class AiCarBatch2026 {
       makeFloorPlank(),
       // Lower rear gearbox / crash structure fairing anchoring rear wing solidly onto diffuser
       makeBox(0.22, 0.36, 0.58, 0, 0.44, 1.88),
-      // Lower carbon beam wing
-      makeSweptWing(0.84, 2.08, 0.16, 0.14, 0.0, 0.014, 0.018, 0.008, 0.42, 0, 4),
       // Angled diffuser tunnel ramp + 4 vertical carbon strakes
       makeBox(0.96, 0.022, 0.46, 0, 0.17, 1.76, -0.34),
       makeBox(0.018, 0.16, 0.42, -0.44, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, -0.16, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, +0.16, 0.145, 1.78),
       makeBox(0.018, 0.16, 0.42, +0.44, 0.145, 1.78),
-      // Swept 2026 1.72m front wing mainplane
-      makeSweptWing(1.72, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 0.095, 0, 8),
+      // Swept 2026 1.76m front wing mainplane
+      makeSweptWing(1.76, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 0.095, 0, 8),
       // Smooth curved U-shaped tubular Halo + slim pillar
       haloHoopGeo,
       haloPillarGeo,
@@ -490,17 +488,17 @@ export class AiCarBatch2026 {
       carbonGeos.push(makeStrut(s * 0.20, 0.43, -1.42, s * 0.68, 0.45, -1.70, 0.010));
       carbonGeos.push(makeStrut(s * 0.15, 0.24, -1.82, s * 0.68, 0.27, -1.70, 0.010));
       carbonGeos.push(makeStrut(s * 0.18, 0.47, -1.56, s * 0.68, 0.27, -1.70, 0.009));
-      carbonGeos.push(makeStrut(s * 0.17, 0.42, +1.46, s * 0.60, 0.45, +1.70, 0.010));
-      carbonGeos.push(makeStrut(s * 0.16, 0.22, +1.46, s * 0.60, 0.26, +1.70, 0.010));
-      carbonGeos.push(makeStrut(s * 0.14, 0.34, +1.68, s * 0.60, 0.35, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.17, 0.42, +1.46, s * 0.57, 0.45, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.16, 0.22, +1.46, s * 0.57, 0.26, +1.70, 0.010));
+      carbonGeos.push(makeStrut(s * 0.14, 0.34, +1.68, s * 0.57, 0.35, +1.70, 0.010));
     }
     const carbonGeo = mergeSimpleGeometries(carbonGeos);
 
-    // Smooth rounded toroidal 18-inch F1 tyres (unit width scaled per axle)
-    const wheelGeo = makeRoundedUnitTyreGeo(0.36, 22);
+    // Smooth rounded toroidal 18-inch 2026 F1 tyres (unit width scaled per axle)
+    const wheelGeo = makeRoundedUnitTyreGeo(0.355, 22);
 
-    // Crisp thin Pirelli compound sidewall ring (NOT thick 4 cm neon donuts!)
-    const ringGeo = new THREE.RingGeometry(0.256, 0.276, 24);
+    // Crisp thin Pirelli compound sidewall ring
+    const ringGeo = new THREE.RingGeometry(0.250, 0.270, 24);
     ringGeo.rotateY(Math.PI / 2);
 
     const shadowGeo = new THREE.PlaneGeometry(2.35, 5.15);

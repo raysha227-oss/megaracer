@@ -55,6 +55,7 @@ export interface CarDamageStatus {
   suspensionDamage?: [number, number, number, number]; // [FL, FR, RL, RR]
   tyreFlatSpot?: number;
   tyreTempC?: number;
+  tyreWearWheels?: [number, number, number, number]; // [FL, FR, RL, RR] 0..1
   steeringPull: number;    // -1..1
   puncture: boolean;
   overheatLevel: number;   // 0..1
@@ -122,6 +123,12 @@ export interface FastHudFrame {
   launchPhase?: 'COUNTDOWN' | 'HOLD_CLUTCH' | 'GO' | 'HIDDEN';
   launchRpmNorm?: number;
   launchClutchHeld?: boolean;
+  playerT?: number;
+  playerYaw?: number;
+  formationPhase?: 'NONE' | 'FORMATION_LAP' | 'GRID_BOX_PARKING' | 'GRID_READY';
+  gridBoxDistM?: number | null;
+  gridBoxLatErrM?: number | null;
+  gridBoxQuality?: 'NONE' | 'OPTIMAL' | 'CLOSE' | 'OFF';
 }
 
 export interface CalmHudSnapshot {
@@ -137,7 +144,7 @@ export interface CalmHudSnapshot {
   sectorStatuses: [SectorStatus, SectorStatus, SectorStatus];
   fastestLapSec: number | null;
   fastestQualiSec: number | null;
-  qualiPhase?: 'Q1' | 'Q2' | 'Q3';
+  qualiPhase?: 'QUALI' | 'Q1' | 'Q2' | 'Q3';
   qualiRunState?: 'OUT_LAP' | 'FLYING' | 'COOL_LAP';
   qualiCutPosition?: number | null;
   qualiActiveCount?: number;
@@ -150,6 +157,12 @@ export interface CalmHudSnapshot {
   scPhase?: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP';
   noOvertakeWarning?: string | null;
   weather: WeatherState;
+  trackTempC?: number;
+  airTempC?: number;
+  rainChancePct?: number;
+  preGridBriefingActive?: boolean;
+  formationPhase?: 'NONE' | 'FORMATION_LAP' | 'GRID_BOX_PARKING' | 'GRID_READY';
+  gridBoxQuality?: 'NONE' | 'OPTIMAL' | 'CLOSE' | 'OFF';
   autopilotActive: boolean;
   lapInvalidated: boolean;
   offTrack?: boolean;

@@ -19,6 +19,7 @@ export interface F1BroadcastHudProps {
   onCycleCamera?: () => void;
   onCycleNextTyre?: () => void;
   onSkipQualiStage?: () => void;
+  onSkipFormationLap?: () => void;
 }
 
 const TYRE_DOT: Record<TyreCompound, string> = {
@@ -38,6 +39,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onCycleCamera,
   onCycleNextTyre,
   onSkipQualiStage,
+  onSkipFormationLap,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
   const [towerOpen, setTowerOpen] = useState(false);
@@ -76,6 +78,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const pitPodPromptRef = useRef<HTMLSpanElement | null>(null);
   const pitPodBarRef = useRef<HTMLDivElement | null>(null);
   const pitPodLimitRef = useRef<HTMLSpanElement | null>(null);
+  const gridPodRef = useRef<HTMLDivElement | null>(null);
+  const gridDistRef = useRef<HTMLSpanElement | null>(null);
+  const gridAlignRef = useRef<HTMLSpanElement | null>(null);
+  const gridBarRef = useRef<HTMLDivElement | null>(null);
   const launchRevWrapRef = useRef<HTMLDivElement | null>(null);
   const launchRevFillRef = useRef<HTMLDivElement | null>(null);
   const launchHintRef = useRef<HTMLSpanElement | null>(null);
@@ -87,6 +93,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const minimapPathRef = useRef<Array<[number, number]>>(initialSnapshot.minimapPath ?? []);
   const minimapZonesRef = useRef(initialSnapshot.minimapZones);
   const weatherRef = useRef(initialSnapshot.weather);
+  const playerTRef = useRef(0);
 
   useEffect(() => {
     const syncTagsSize = () => {
@@ -268,6 +275,36 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               ? 'CLUTCH HELD · RELEASE [SHIFT] + [W] ON GREEN'
               : 'HOLD [SHIFT] TO REV · [W] + RELEASE ON GREEN';
       }
+      // Live 60Hz playerT for zoomed-in heading-up minimap
+      if (typeof f.playerT === 'number') {
+        playerTRef.current = f.playerT;
+      }
+
+      // Live 60Hz Grid Box Parking Pod during Formation Lap final approach
+      const showGridPod = f.formationPhase === 'GRID_BOX_PARKING';
+      if (gridPodRef.current) {
+        gridPodRef.current.dataset.active = showGridPod ? 'true' : 'false';
+      }
+      if (showGridPod) {
+        const d = f.gridBoxDistM ?? 0;
+        const lat = f.gridBoxLatErrM ?? 0;
+        const absD = Math.abs(d);
+        if (gridDistRef.current) gridDistRef.current.textContent = `${d >= 0 ? d.toFixed(1) : d.toFixed(1)}m`;
+        if (gridAlignRef.current) {
+          gridAlignRef.current.textContent =
+            absD <= 1.6 && Math.abs(lat) <= 0.8
+              ? 'OPTIMAL — STOP!'
+              : Math.abs(lat) > 0.85
+                ? lat > 0 ? '← STEER LEFT' : 'STEER RIGHT →'
+                : 'ALIGNED · BRAKE INTO BOX';
+        }
+        if (gridBarRef.current) {
+          gridBarRef.current.style.transform = `scaleX(${clamp01(1 - Math.max(0, d) / 140)})`;
+        }
+        if (gridPodRef.current) {
+          gridPodRef.current.dataset.tone = absD <= 1.6 ? 'green' : absD <= 8 ? 'amber' : 'magenta';
+        }
+      }
     });
 
     const unsubMirror = bridge.subscribeRearMirror((blips, count) => {
@@ -298,34 +335,70 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       const h = c.height;
       ctx.clearRect(0, 0, w, h);
       const path = minimapPathRef.current;
-      const pad = 10;
-      const iw = w - pad * 2;
-      const ih = h - pad * 2;
       if (path && path.length > 4) {
-        ctx.beginPath();
-        for (let i = 0; i < path.length; i++) {
-          const px = pad + path[i][0] * iw;
-          const py = pad + path[i][1] * ih;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+        const nPts = path.length;
+        // Find player normalized dot position & forward tangent for heading-up zoomed local view (F1 25 style!)
+        let pNormX = 0.5;
+        let pNormY = 0.5;
+        for (let i = 0; i < count; i++) {
+          if (dots[i].isPlayer) {
+            pNormX = dots[i].x ?? 0.5;
+            pNormY = dots[i].y ?? 0.5;
+            break;
+          }
         }
-        ctx.closePath();
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.34)';
-        ctx.lineWidth = 6;
+        const pIdx = Math.round(((playerTRef.current % 1) + 1) % 1 * nPts) % nPts;
+        const pNextIdx = (pIdx + 2) % nPts;
+        const fdx = path[pNextIdx][0] - path[pIdx][0];
+        const fdy = path[pNextIdx][1] - path[pIdx][1];
+        const forwardAng = Math.atan2(fdy, fdx);
+        // Rotate so forward track points straight UP (-PI/2)
+        const rot = -Math.PI * 0.5 - forwardAng;
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+        const zoom = 460;
+        const anchorX = w * 0.5;
+        const anchorY = h * 0.72;
+        const toScreen = (nx: number, ny: number): [number, number] => {
+          const rx = (nx - pNormX) * zoom;
+          const ry = (ny - pNormY) * zoom;
+          return [anchorX + rx * cosR - ry * sinR, anchorY + rx * sinR + ry * cosR];
+        };
+
+        ctx.save();
         ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        const traceTrack = () => {
+          ctx.beginPath();
+          for (let i = 0; i < nPts; i++) {
+            const [sx, sy] = toScreen(path[i][0], path[i][1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+        };
+
+        // Dark outer shadow + crisp white border + dark asphalt core (high contrast over any sky/track!)
+        traceTrack();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.lineWidth = 11.5;
         ctx.stroke();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 3;
+        traceTrack();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 8.0;
+        ctx.stroke();
+        traceTrack();
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 4.6;
         ctx.stroke();
 
-        // 2026 FIA Straight Mode (SM) zone overlays (red = DRY normal grip, blue = DAMP low grip)
+        // 2026 FIA Straight Mode (SM) zone overlays (green/cyan = active zone readability)
         const mz = minimapZonesRef.current;
         const wx = weatherRef.current;
         if (mz && wx !== 'WET' && mz.sm.length > 0) {
-          const nPts = path.length;
-          ctx.strokeStyle = wx === 'DAMP' ? '#3b82f6' : '#ef4444';
-          ctx.lineWidth = 3.2;
-          ctx.lineCap = 'round';
+          ctx.strokeStyle = wx === 'DAMP' ? '#3b82f6' : '#22c55e';
+          ctx.lineWidth = 4.2;
           for (const z of mz.sm) {
             const effStart = wx === 'DAMP' ? z.lowGripStartT : z.startT;
             if (typeof effStart !== 'number') continue;
@@ -336,93 +409,58 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             ctx.beginPath();
             for (let k = 0; k <= span; k++) {
               const idx = (sIdx + k) % nPts;
-              const zx = pad + path[idx][0] * iw;
-              const zy = pad + path[idx][1] * ih;
+              const [zx, zy] = toScreen(path[idx][0], path[idx][1]);
               if (k === 0) ctx.moveTo(zx, zy);
               else ctx.lineTo(zx, zy);
             }
             ctx.stroke();
           }
-          ctx.lineCap = 'butt';
         }
 
-        // Start/finish tick at index 0
-        const sx = pad + path[0][0] * iw;
-        const sy = pad + path[0][1] * ih;
-        const nx = pad + path[1][0] * iw;
-        const ny = pad + path[1][1] * ih;
-        const ddx = nx - sx;
-        const ddy = ny - sy;
-        const len = Math.max(1e-4, Math.hypot(ddx, ddy));
-        const px = -ddy / len;
-        const py = ddx / len;
+        // Start/Finish checkered tick
+        const [sx0, sy0] = toScreen(path[0][0], path[0][1]);
+        const [nx0, ny0] = toScreen(path[1][0], path[1][1]);
+        const ddx = nx0 - sx0;
+        const ddy = ny0 - sy0;
+        const dLen = Math.max(1e-4, Math.hypot(ddx, ddy));
+        const px = -ddy / dLen;
+        const py = ddx / dLen;
         ctx.beginPath();
-        ctx.moveTo(sx - px * 5, sy - py * 5);
-        ctx.lineTo(sx + px * 5, sy + py * 5);
-        ctx.strokeStyle = '#0f172a';
+        ctx.moveTo(sx0 - px * 6, sy0 - py * 6);
+        ctx.lineTo(sx0 + px * 6, sy0 + py * 6);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+
+        // Rival dots (filtered cleanly to visible canvas) + ringed F1 25 player dot
+        for (let i = 0; i < count; i++) {
+          const d = dots[i];
+          if (d.isPlayer) continue;
+          const [dx, dy] = toScreen(d.x ?? 0.5, d.y ?? 0.5);
+          if (dx < -10 || dx > w + 10 || dy < -10 || dy > h + 10) continue;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 3.6, 0, Math.PI * 2);
+          ctx.fillStyle = d.retired ? '#64748b' : d.colorHex;
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+        // Player bright ringed target marker at local anchor
+        ctx.beginPath();
+        ctx.arc(anchorX, anchorY, 7.2, 0, Math.PI * 2);
+        ctx.strokeStyle = '#22c55e';
         ctx.lineWidth = 2.2;
         ctx.stroke();
-
-        // 2026 FIA Overtake Mode Detection (OT D) & Activation (OT A) green ticks
-        if (mz) {
-          const nPts = path.length;
-          const drawOtTick = (otT: number | undefined) => {
-            if (typeof otT !== 'number') return;
-            const idx = Math.round(((otT % 1) + 1) % 1 * nPts) % nPts;
-            const nIdx = (idx + 1) % nPts;
-            const ax = pad + path[idx][0] * iw;
-            const ay = pad + path[idx][1] * ih;
-            const bx = pad + path[nIdx][0] * iw;
-            const by = pad + path[nIdx][1] * ih;
-            const tdx = bx - ax;
-            const tdy = by - ay;
-            const tl = Math.max(1e-4, Math.hypot(tdx, tdy));
-            const tx = -tdy / tl;
-            const ty = tdx / tl;
-            ctx.beginPath();
-            ctx.moveTo(ax - tx * 4, ay - ty * 4);
-            ctx.lineTo(ax + tx * 4, ay + ty * 4);
-            ctx.strokeStyle = '#10b981';
-            ctx.lineWidth = 2.0;
-            ctx.stroke();
-          };
-          drawOtTick(mz.otDetT);
-          drawOtTick(mz.otActT);
-        }
-
-        for (let i = 0; i < count; i++) {
-          const d = dots[i];
-          const dx = pad + (d.x ?? 0.5) * iw;
-          const dy = pad + (d.y ?? 0.5) * ih;
-          ctx.beginPath();
-          ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
-          ctx.fill();
-          if (d.isPlayer) {
-            ctx.strokeStyle = '#0f172a';
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-          }
-        }
-      } else {
-        const cx = w * 0.5;
-        const cy = h * 0.5;
-        const r = Math.min(w, h) * 0.38;
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
-        ctx.lineWidth = 4;
+        ctx.arc(anchorX, anchorY, 4.0, 0, Math.PI * 2);
+        ctx.fillStyle = '#facc15';
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
-        for (let i = 0; i < count; i++) {
-          const d = dots[i];
-          const ang = d.t * Math.PI * 2 - Math.PI * 0.5;
-          const dx = cx + Math.cos(ang) * r;
-          const dy = cy + Math.sin(ang) * r;
-          ctx.beginPath();
-          ctx.arc(dx, dy, d.isPlayer ? 4.2 : 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = d.isPlayer ? '#ef4444' : d.retired ? '#64748b' : d.colorHex;
-          ctx.fill();
-        }
+
+        ctx.restore();
       }
     });
 
@@ -438,17 +476,24 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
   const dmg = snap.damage;
   const maxSusp = dmg.suspensionDamage ? Math.max(...dmg.suspensionDamage) : 0;
+  const wheelWears = dmg.tyreWearWheels ?? [snap.tyreWearPct / 100, snap.tyreWearPct / 100, snap.tyreWearPct / 100, snap.tyreWearPct / 100];
+  const maxTyreWear = Math.max(...wheelWears);
   const showDamageDiagram =
+    snap.sessionMode === 'RACE' ||
+    snap.sessionMode === 'QUALIFYING' ||
+    snap.formationPhase === 'FORMATION_LAP' ||
+    snap.formationPhase === 'GRID_BOX_PARKING' ||
+    maxTyreWear >= 0.12 ||
     dmg.puncture ||
     Boolean(dmg.breakdownLabel) ||
-    dmg.frontWingDamage >= 0.06 ||
-    (dmg.frontWingDamageL ?? 0) >= 0.06 ||
-    (dmg.frontWingDamageR ?? 0) >= 0.06 ||
-    (dmg.rearWingDamage ?? 0) >= 0.06 ||
-    (dmg.sidepodDamageL ?? 0) >= 0.06 ||
-    (dmg.sidepodDamageR ?? 0) >= 0.06 ||
-    (dmg.floorDamage ?? 0) >= 0.06 ||
-    maxSusp >= 0.06 ||
+    dmg.frontWingDamage >= 0.05 ||
+    (dmg.frontWingDamageL ?? 0) >= 0.05 ||
+    (dmg.frontWingDamageR ?? 0) >= 0.05 ||
+    (dmg.rearWingDamage ?? 0) >= 0.05 ||
+    (dmg.sidepodDamageL ?? 0) >= 0.05 ||
+    (dmg.sidepodDamageR ?? 0) >= 0.05 ||
+    (dmg.floorDamage ?? 0) >= 0.05 ||
+    maxSusp >= 0.05 ||
     (dmg.tyreFlatSpot ?? 0) >= 0.25 ||
     dmg.overheatLevel >= 0.55;
 
@@ -471,7 +516,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                   {snap.sessionMode === 'RACE'
                     ? 'RACE'
                     : snap.sessionMode === 'QUALIFYING'
-                      ? (snap.qualiPhase ?? 'Q1')
+                      ? 'QUALI'
                       : 'PRAC'}
                 </span>
                 <span className="f1-tower-lap">
@@ -553,6 +598,14 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                   FLYING LAP
                 </span>
               )}
+              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'COOL_LAP' && (
+                <span
+                  className="f1-chip"
+                  style={{ background: '#f59e0b', color: '#0f172a' }}
+                >
+                  ABORTED · COOL LAP
+                </span>
+              )}
               {snap.lappingCarAheadCode && snap.flag === 'GREEN' && (
                 <span className="f1-chip chip-blue-ahead">BLUE · LAPPING {snap.lappingCarAheadCode}</span>
               )}
@@ -594,7 +647,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               <div className="f1-tt-header-dark">
                 <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
                 <span>
-                  {snap.sessionMode === 'QUALIFYING' ? `${snap.qualiPhase ?? 'Q1'} P1` : 'FL'}{' '}
+                  {snap.sessionMode === 'QUALIFYING' ? 'QUALI P1' : 'FL'}{' '}
                   {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
                 </span>
               </div>
@@ -639,8 +692,43 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           )}
         </div>
 
-        {/* TOP CENTER: Completely Open Sky during normal driving (Start Lights / Pit Pod / Pit Banner only!) */}
+        {/* TOP CENTER: Completely Open Sky during normal driving (Start Lights / Formation / Pit Pod / Pit Banner only!) */}
         <div className="f1-hud-top-center">
+          {(snap.formationPhase === 'FORMATION_LAP' || snap.formationPhase === 'GRID_BOX_PARKING') && (
+            <div className="f1-formation-banner" role="status">
+              <span>
+                {snap.formationPhase === 'GRID_BOX_PARKING'
+                  ? 'FORMATION LAP · BOX INTO GRID SLOT'
+                  : 'FORMATION LAP · WARM TYRES & BRAKES'}
+              </span>
+              {onSkipFormationLap && (
+                <button
+                  type="button"
+                  className="f1-skip-inline-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSkipFormationLap();
+                  }}
+                >
+                  SKIP →
+                </button>
+              )}
+            </div>
+          )}
+
+          <div ref={gridPodRef} className="f1-pit-pod f1-grid-pod" data-active="false" data-tone="magenta" role="status">
+            <div className="f1-pit-pod-header">
+              <span>GRID BOX</span>
+              <span ref={gridDistRef}>0.0m</span>
+            </div>
+            <div className="f1-pit-pod-main">
+              <span ref={gridAlignRef} className="f1-pit-pod-phase">ALIGNED · BRAKE INTO BOX</span>
+            </div>
+            <div className="f1-pit-pod-track">
+              <div ref={gridBarRef} className="f1-pit-pod-bar" />
+            </div>
+          </div>
+
           {snap.startLightsState.phase !== 'HIDDEN' && (
             <div
               className={`f1-start-lights-pod ${
@@ -775,19 +863,19 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                 e.currentTarget.blur();
                 onSkipQualiStage();
               }}
-              title="Skip remaining laps in this Qualifying stage"
+              title="Skip remaining laps in Qualifying"
             >
-              SKIP {snap.qualiPhase ?? 'Q1'} →
+              SKIP QUALI →
             </button>
           )}
 
           {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
         </div>
 
-        {/* BOTTOM LEFT: Compact Field Map + Radio Subtitle + Minimal BOX / RADIO Bar */}
+        {/* BOTTOM LEFT: Zoomed Heading-Up Upcoming-Turns Map (F1 25 style) + Radio + Controls */}
         <div className="f1-hud-bottom-left">
-          <div className="f1-field-map" title="Live 2D circuit map layout">
-            <canvas ref={minimapCanvasRef} width={116} height={92} />
+          <div className="f1-field-map" title="Zoomed upcoming turns map">
+            <canvas ref={minimapCanvasRef} width={184} height={126} />
           </div>
           {snap.radioMessage && (
             <div className={`f1-card f1-radio-card priority-${snap.radioMessage.priority}`}>
@@ -926,38 +1014,45 @@ const FlagBadge: React.FC<{
   incidentSector?: 1 | 2 | 3 | null;
   scPhase?: 'NONE' | 'DEPLOYED' | 'IN_THIS_LAP';
 }> = ({ flag, incidentSector, scPhase }) => {
-  if (flag === 'VSC' || flag === 'SC') {
-    const secTxt = incidentSector ? ` · S${incidentSector}` : '';
-    const label =
-      flag === 'VSC'
-        ? `VSC${secTxt}`
-        : scPhase === 'IN_THIS_LAP'
-          ? 'SC IN THIS LAP'
-          : `SC${secTxt}`;
-    return <span className="f1-flag-pill f1-flag-sc">{label}</span>;
+  if (flag === 'SC') {
+    const label = scPhase === 'IN_THIS_LAP' ? 'SC IN THIS LAP' : 'SAFETY CAR';
+    return (
+      <span className="f1-flag-pill f1-flag-sc" role="status">
+        <span className="f1-flag-icon">SC</span>
+        <span>{label}</span>
+      </span>
+    );
+  }
+  if (flag === 'VSC') {
+    return (
+      <span className="f1-flag-pill f1-flag-vsc" role="status">
+        <span className="f1-flag-icon">VSC</span>
+        <span>VIRTUAL SAFETY CAR</span>
+      </span>
+    );
+  }
+  if (flag === 'YELLOW') {
+    return (
+      <span className="f1-flag-pill f1-flag-yellow" role="status">
+        <span className="f1-flag-icon">{incidentSector ? `S${incidentSector}` : 'YEL'}</span>
+        <span>{incidentSector ? `YELLOW · SECTOR ${incidentSector}` : 'YELLOW FLAG'}</span>
+      </span>
+    );
   }
 
   return (
     <span className="f1-flag-pill" role="img" aria-label={`${flag} flag`}>
-      <svg width="36" height="22" viewBox="0 0 36 22" className="f1-flag-svg">
-        {flag === 'YELLOW' && (
-          <>
-            <rect width="36" height="22" rx="2" fill="#facc15" />
-            <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#713f12">
-              {incidentSector ? `YS${incidentSector}` : 'YEL'}
-            </text>
-          </>
-        )}
+      <svg width="42" height="24" viewBox="0 0 36 22" className="f1-flag-svg">
         {flag === 'BLUE' && (
           <>
-            <rect width="36" height="22" rx="2" fill="#2563eb" />
-            <line x1="0" y1="22" x2="36" y2="0" stroke="#93c5fd" strokeWidth="3" />
+            <rect width="36" height="22" rx="2" fill="#2563eb" stroke="#0f172a" strokeWidth="1.5" />
+            <line x1="0" y1="22" x2="36" y2="0" stroke="#93c5fd" strokeWidth="3.5" />
             <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#ffffff">BLU</text>
           </>
         )}
         {flag === 'RED' && (
           <>
-            <rect width="36" height="22" rx="2" fill="#dc2626" />
+            <rect width="36" height="22" rx="2" fill="#dc2626" stroke="#0f172a" strokeWidth="1.5" />
             <text x="18" y="14" textAnchor="middle" fontSize="9" fontWeight="900" fill="#ffffff">RED</text>
           </>
         )}
@@ -965,12 +1060,12 @@ const FlagBadge: React.FC<{
           <>
             <polygon points="0,0 36,0 0,22" fill="#0f172a" />
             <polygon points="36,0 36,22 0,22" fill="#ffffff" />
-            <rect width="36" height="22" rx="2" fill="none" stroke="#334155" strokeWidth="1" />
+            <rect width="36" height="22" rx="2" fill="none" stroke="#0f172a" strokeWidth="1.6" />
           </>
         )}
         {flag === 'CHEQUERED' && (
           <>
-            <rect width="36" height="22" rx="2" fill="#ffffff" />
+            <rect width="36" height="22" rx="2" fill="#ffffff" stroke="#0f172a" strokeWidth="1.4" />
             {[0, 1, 2, 3, 4, 5].map((c) =>
               [0, 1, 2].map((r) =>
                 (c + r) % 2 === 0 ? (
@@ -992,6 +1087,35 @@ function dmgColor(val: number): string {
   return '#22c55e';
 }
 
+const TyreWearRing: React.FC<{ wear: number; label: string }> = ({ wear, label }) => {
+  const pct = Math.round(Math.max(0, Math.min(1, wear)) * 100);
+  const r = 16;
+  const circ = 2 * Math.PI * r;
+  const dash = circ * Math.max(0, Math.min(1, 1 - wear));
+  const color = dmgColor(wear);
+  return (
+    <div className="f1-tyre-ring-widget" aria-label={`${label} tyre wear ${pct}%`}>
+      <svg width="42" height="42" viewBox="0 0 42 42">
+        <circle cx="21" cy="21" r={r} fill="rgba(15,23,42,0.72)" stroke="rgba(148,163,184,0.28)" strokeWidth="3.2" />
+        <circle
+          cx="21"
+          cy="21"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="3.2"
+          strokeDasharray={`${dash} ${circ}`}
+          strokeLinecap="round"
+          transform="rotate(-90 21 21)"
+        />
+        <text x="21" y="24" textAnchor="middle" fontSize="10" fontWeight="800" fill="#f8fafc">
+          {pct}%
+        </text>
+      </svg>
+    </div>
+  );
+};
+
 const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) => {
   const fwL = dmg.frontWingDamageL ?? dmg.frontWingDamage;
   const fwR = dmg.frontWingDamageR ?? dmg.frontWingDamage;
@@ -1000,56 +1124,52 @@ const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) =>
   const spR = dmg.sidepodDamageR ?? 0;
   const floor = dmg.floorDamage ?? 0;
   const [sFL, sFR, sRL, sRR] = dmg.suspensionDamage ?? [0, 0, 0, 0];
+  const [wFL, wFR, wRL, wRR] = dmg.tyreWearWheels ?? [0, 0, 0, 0];
   const flatSpot = dmg.tyreFlatSpot ?? 0;
 
-  const lines: Array<{ text: string; crit: boolean }> = [];
-  if (dmg.breakdownLabel) lines.push({ text: dmg.breakdownLabel, crit: true });
-  if (dmg.puncture) lines.push({ text: 'PUNCTURE — BOX NOW', crit: true });
-  if (Math.max(fwL, fwR) >= 0.25) lines.push({ text: `FRONT WING ${Math.round(Math.max(fwL, fwR) * 100)}%`, crit: Math.max(fwL, fwR) >= 0.65 });
-  if (rw >= 0.2) lines.push({ text: `REAR WING ${Math.round(rw * 100)}%`, crit: rw >= 0.65 });
-  if (Math.max(spL, spR) >= 0.2) lines.push({ text: `SIDEPOD ${Math.round(Math.max(spL, spR) * 100)}%`, crit: Math.max(spL, spR) >= 0.65 });
-  if (floor >= 0.2) lines.push({ text: `FLOOR ${Math.round(floor * 100)}%`, crit: floor >= 0.65 });
-  const maxS = Math.max(sFL, sFR, sRL, sRR);
-  if (maxS >= 0.2) lines.push({ text: `SUSPENSION ${Math.round(maxS * 100)}%`, crit: maxS >= 0.7 });
-  if (flatSpot >= 0.28) lines.push({ text: `FLAT SPOT ${Math.round(flatSpot * 100)}%`, crit: flatSpot >= 0.7 });
-  if (dmg.overheatLevel >= 0.62) lines.push({ text: 'ENGINE OVERHEAT', crit: dmg.overheatLevel >= 0.85 });
-
   return (
-    <div className="f1-card f1-damage-card">
-      <svg width="58" height="96" viewBox="0 0 58 96" className="f1-damage-svg" aria-label="Car component damage diagram">
-        {/* Floor / monocoque spine */}
-        <path d="M24 16 L34 16 L36 74 L22 74 Z" fill={dmgColor(floor)} stroke="#0f172a" strokeWidth="1" />
-        {/* Front wing L & R */}
-        <rect x="7" y="8" width="21" height="7" rx="1.5" fill={dmgColor(fwL)} stroke="#0f172a" strokeWidth="1" />
-        <rect x="30" y="8" width="21" height="7" rx="1.5" fill={dmgColor(fwR)} stroke="#0f172a" strokeWidth="1" />
-        {/* Nose cone */}
-        <path d="M26 10 L32 10 L33 28 L25 28 Z" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1" />
-        {/* Suspension wishbones */}
-        <line x1="15" y1="24" x2="25" y2="26" stroke={dmgColor(sFL)} strokeWidth="2.6" />
-        <line x1="43" y1="24" x2="33" y2="26" stroke={dmgColor(sFR)} strokeWidth="2.6" />
-        <line x1="15" y1="70" x2="23" y2="69" stroke={dmgColor(sRL)} strokeWidth="2.8" />
-        <line x1="43" y1="70" x2="35" y2="69" stroke={dmgColor(sRR)} strokeWidth="2.8" />
-        {/* Wheels / tyres */}
-        <rect x="7" y="18" width="8" height="14" rx="2" fill={dmgColor(Math.max(sFL, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
-        <rect x="43" y="18" width="8" height="14" rx="2" fill={dmgColor(Math.max(sFR, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
-        <rect x="6" y="62" width="10" height="16" rx="2" fill={dmgColor(sRL)} stroke="#0f172a" strokeWidth="1" />
-        <rect x="42" y="62" width="10" height="16" rx="2" fill={dmgColor(sRR)} stroke="#0f172a" strokeWidth="1" />
-        {/* Sidepods L & R */}
-        <path d="M16 36 L24 34 L24 60 L18 58 Z" fill={dmgColor(spL)} stroke="#0f172a" strokeWidth="1" />
-        <path d="M42 36 L34 34 L34 60 L40 58 Z" fill={dmgColor(spR)} stroke="#0f172a" strokeWidth="1" />
-        {/* Rear wing */}
-        <rect x="13" y="81" width="32" height="8" rx="1.5" fill={dmgColor(rw)} stroke="#0f172a" strokeWidth="1" />
-      </svg>
-      <div className="f1-damage-list">
-        {lines.map((l, i) => (
-          <div key={i} className={l.crit ? 'dmg-crit' : 'dmg-warn'}>
-            {l.text}
-          </div>
-        ))}
-        {typeof dmg.tyreTempC === 'number' && (
-          <div className="dmg-temp">TYRE {Math.round(dmg.tyreTempC)}°C</div>
-        )}
+    <div className="f1-card f1-damage-card-f125">
+      <div className="f1-dmg-rings-col">
+        <TyreWearRing wear={wFL} label="FL" />
+        <TyreWearRing wear={wRL} label="RL" />
       </div>
+
+      <svg width="68" height="114" viewBox="0 0 68 114" className="f1-damage-svg" aria-label="Car component damage diagram">
+        {/* Flat stepped 2026 floor / underbody */}
+        <path d="M22 30 L46 30 L48 82 L40 94 L28 94 L20 82 Z" fill="rgba(15,23,42,0.75)" stroke={dmgColor(floor)} strokeWidth="1.8" />
+        {/* Sidepods L & R */}
+        <path d="M16 38 L26 35 L26 70 L18 68 Z" fill={dmgColor(spL)} fillOpacity="0.82" stroke="#0f172a" strokeWidth="1" />
+        <path d="M52 38 L42 35 L42 70 L50 68 Z" fill={dmgColor(spR)} fillOpacity="0.82" stroke="#0f172a" strokeWidth="1" />
+        {/* Narrow 2026 nose & monocoque */}
+        <path d="M31 12 L37 12 L39 42 L39 78 L29 78 L29 42 Z" fill={dmgColor(Math.max(floor * 0.6, dmg.overheatLevel * 0.5))} fillOpacity="0.7" stroke="#e2e8f0" strokeWidth="1" />
+        {/* Front wing L & R */}
+        <path d="M6 10 L32 8 L32 16 L8 18 Z" fill={dmgColor(fwL)} stroke="#0f172a" strokeWidth="1" />
+        <path d="M62 10 L36 8 L36 16 L60 18 Z" fill={dmgColor(fwR)} stroke="#0f172a" strokeWidth="1" />
+        {/* Suspension wishbones */}
+        <line x1="16" y1="25" x2="29" y2="28" stroke={dmgColor(sFL)} strokeWidth="2.8" />
+        <line x1="52" y1="25" x2="39" y2="28" stroke={dmgColor(sFR)} strokeWidth="2.8" />
+        <line x1="16" y1="84" x2="28" y2="82" stroke={dmgColor(sRL)} strokeWidth="2.8" />
+        <line x1="52" y1="84" x2="40" y2="82" stroke={dmgColor(sRR)} strokeWidth="2.8" />
+        {/* 2026 tyres */}
+        <rect x="6" y="19" width="10" height="16" rx="2.5" fill={dmgColor(Math.max(sFL, wFL, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
+        <rect x="52" y="19" width="10" height="16" rx="2.5" fill={dmgColor(Math.max(sFR, wFR, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
+        <rect x="5" y="75" width="12" height="19" rx="2.5" fill={dmgColor(Math.max(sRL, wRL))} stroke="#0f172a" strokeWidth="1" />
+        <rect x="51" y="75" width="12" height="19" rx="2.5" fill={dmgColor(Math.max(sRR, wRR))} stroke="#0f172a" strokeWidth="1" />
+        {/* 3-element active rear wing */}
+        <rect x="17" y="96" width="34" height="10" rx="2" fill={dmgColor(rw)} stroke="#0f172a" strokeWidth="1" />
+        <line x1="18" y1="101" x2="50" y2="101" stroke="#0f172a" strokeWidth="1" />
+      </svg>
+
+      <div className="f1-dmg-rings-col">
+        <TyreWearRing wear={wFR} label="FR" />
+        <TyreWearRing wear={wRR} label="RR" />
+      </div>
+
+      {typeof dmg.tyreTempC === 'number' && (
+        <div className="f1-dmg-temp-foot">
+          {dmg.puncture ? 'PUNCTURE' : dmg.breakdownLabel ?? `TYRE ${Math.round(dmg.tyreTempC)}°C`}
+        </div>
+      )}
     </div>
   );
 };

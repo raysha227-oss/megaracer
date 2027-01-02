@@ -154,6 +154,7 @@ export interface CarState {
   suspensionDamage: [number, number, number, number]; // [FL, FR, RL, RR] 0..1
   tyreFlatSpot: number;    // 0..1 flat-spot vibration & grip loss
   tyreTempC: number;       // 60..135 C operating window ~95-108 C
+  tyreWearWheels?: [number, number, number, number]; // [FL, FR, RL, RR] 0..1
   steeringPull: number;    // -1..1
   puncture: boolean;
   overheatLevel: number;   // 0..1
@@ -173,6 +174,8 @@ export interface CarState {
   pitTurnInQuality: PitTurnInQuality;
   pitTurnInFeedbackTimer: number;
   pitSpeedingPenalty: boolean;
+  pitSpeedingOverKmh?: number;
+  pitExitBlendPenaltyIssued?: boolean;
   pitBoxStartT: number;
   pitBoxStartLat: number;
   teamBaseStopSec: number;

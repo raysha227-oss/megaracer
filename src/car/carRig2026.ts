@@ -632,14 +632,14 @@ export class CarRig2026 {
     this.rainLightMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x7f1d1d }));
 
     // --- 1. ROUNDED 18-INCH 2026 WHEELS (narrower 0.27m F / 0.33m R + crisp Pirelli stripe) ---
-    const frontTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.36, 0.27));
-    const rearTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.36, 0.33));
-    const compoundRingGeo = this.trackGeo(new THREE.RingGeometry(0.258, 0.278, 24));
-    const rimCoverGeo = this.trackGeo(new THREE.CylinderGeometry(0.228, 0.228, 0.02, 16));
+    const frontTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.355, 0.28));
+    const rearTyreGeo = this.trackGeo(createRoundedTyreGeometry(0.355, 0.375));
+    const compoundRingGeo = this.trackGeo(new THREE.RingGeometry(0.252, 0.272, 24));
+    const rimCoverGeo = this.trackGeo(new THREE.CylinderGeometry(0.224, 0.224, 0.02, 16));
     rimCoverGeo.rotateZ(Math.PI / 2);
     const nutGeo = this.trackGeo(new THREE.CylinderGeometry(0.036, 0.044, 0.05, 8));
     nutGeo.rotateZ(Math.PI / 2);
-    const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.012, 0.41, 0.022));
+    const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.012, 0.40, 0.022));
     const brakeDuctGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.055, 10));
     brakeDuctGeo.rotateZ(Math.PI / 2);
 
@@ -649,9 +649,9 @@ export class CarRig2026 {
       isFront: boolean
     ): { steerPivot: THREE.Group; spinPivot: THREE.Group; tyreMesh: THREE.Mesh } => {
       const steerPivot = new THREE.Group();
-      steerPivot.position.set(x, 0.36, z);
+      steerPivot.position.set(x, 0.355, z);
       const sideSign = Math.sign(x);
-      const halfW = isFront ? 0.135 : 0.165;
+      const halfW = isFront ? 0.14 : 0.1875;
 
       // Non-spinning inner carbon brake duct & upright ("cake tin")
       const duct = new THREE.Mesh(brakeDuctGeo, carbonMat);
@@ -710,10 +710,11 @@ export class CarRig2026 {
       return { steerPivot, spinPivot, tyreMesh };
     };
 
-    const fl = buildWheel(-0.80, -1.70, true);
-    const fr = buildWheel(+0.80, -1.70, true);
-    const rl = buildWheel(-0.76, +1.70, false);
-    const rr = buildWheel(+0.76, +1.70, false);
+    // Exact 2026 FIA exterior width 1900 mm (±0.95 m) & wheelbase 3400 mm (±1.70 m)
+    const fl = buildWheel(-0.81, -1.70, true);
+    const fr = buildWheel(+0.81, -1.70, true);
+    const rl = buildWheel(-0.7625, +1.70, false);
+    const rr = buildWheel(+0.7625, +1.70, false);
 
     this.frontSteerPivots = [fl.steerPivot, fr.steerPivot];
     this.frontSpinPivots = [fl.spinPivot, fr.spinPivot];
@@ -730,11 +731,11 @@ export class CarRig2026 {
       this.trackStrut(new THREE.Vector3(s * 0.18, 0.47, -1.56), new THREE.Vector3(s * 0.68, 0.27, -1.70), 0.007, carbonMat, 'fPushrod');
       this.trackStrut(new THREE.Vector3(s * 0.17, 0.34, -1.62), new THREE.Vector3(s * 0.68, 0.34, -1.62), 0.007, carbonMat, 'fTieRod');
 
-      this.trackStrut(new THREE.Vector3(s * 0.17, 0.42, +1.46), new THREE.Vector3(s * 0.59, 0.45, +1.70), 0.008, carbonMat, 'rUpperFwd');
-      this.trackStrut(new THREE.Vector3(s * 0.14, 0.40, +1.84), new THREE.Vector3(s * 0.59, 0.45, +1.70), 0.008, carbonMat, 'rUpperRear');
-      this.trackStrut(new THREE.Vector3(s * 0.16, 0.22, +1.46), new THREE.Vector3(s * 0.59, 0.26, +1.70), 0.008, carbonMat, 'rLowerFwd');
-      this.trackStrut(new THREE.Vector3(s * 0.15, 0.24, +1.84), new THREE.Vector3(s * 0.59, 0.26, +1.70), 0.008, carbonMat, 'rLowerRear');
-      this.trackStrut(new THREE.Vector3(s * 0.14, 0.34, +1.68), new THREE.Vector3(s * 0.59, 0.35, +1.70), 0.008, carbonMat, 'rDriveshaft');
+      this.trackStrut(new THREE.Vector3(s * 0.17, 0.42, +1.46), new THREE.Vector3(s * 0.57, 0.45, +1.70), 0.008, carbonMat, 'rUpperFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.14, 0.40, +1.84), new THREE.Vector3(s * 0.57, 0.45, +1.70), 0.008, carbonMat, 'rUpperRear');
+      this.trackStrut(new THREE.Vector3(s * 0.16, 0.22, +1.46), new THREE.Vector3(s * 0.57, 0.26, +1.70), 0.008, carbonMat, 'rLowerFwd');
+      this.trackStrut(new THREE.Vector3(s * 0.15, 0.24, +1.84), new THREE.Vector3(s * 0.57, 0.26, +1.70), 0.008, carbonMat, 'rLowerRear');
+      this.trackStrut(new THREE.Vector3(s * 0.14, 0.34, +1.68), new THREE.Vector3(s * 0.57, 0.35, +1.70), 0.008, carbonMat, 'rDriveshaft');
     }
 
     // --- 2. SCULPTED LOFTED NOSE, TUB, AIRBOX & ENGINE COVER ---
@@ -979,26 +980,33 @@ export class CarRig2026 {
       this.root.add(wake);
     }
 
-    // --- 4. SWEPT 2026 1.72m MULTI-ELEMENT ACTIVE FRONT WING (clears tyres -2.06 by 9 cm) ---
+    // --- 4. SWEPT 2026 1.72m MULTI-ELEMENT ACTIVE FRONT WING (clears tyres -2.055 by 9 cm) ---
     const fwMainGeo = this.trackGeo(
-      createSweptAirfoil(1.72, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 12)
+      createSweptAirfoil(1.76, -2.23, 0.23, 0.20, 0.08, 0.017, 0.024, 0.018, 12)
     );
     this.frontWingMainMesh = new THREE.Mesh(fwMainGeo, carbonMat);
     this.frontWingMainMesh.position.set(0, 0.095, 0);
     this.frontWingMainMesh.name = 'frontWingMain';
     this.root.add(this.frontWingMainMesh);
 
-    this.activeFrontWingPivot.position.set(0, 0.14, -2.22);
+    this.activeFrontWingPivot.position.set(0, 0.138, -2.22);
     this.activeFrontWingPivot.name = 'activeFrontWing';
     const fwFlapGeo = this.trackGeo(
-      createSweptAirfoil(1.66, 0.0, 0.125, 0.105, 0.07, 0.013, 0.017, 0.0, 10)
+      createSweptAirfoil(1.70, 0.0, 0.105, 0.088, 0.06, 0.012, 0.015, 0.0, 10)
     );
     const fwFlap = new THREE.Mesh(fwFlapGeo, accentMat);
     fwFlap.name = 'frontWingFlap';
     this.activeFrontWingPivot.add(fwFlap);
+    const fwFlap2Geo = this.trackGeo(
+      createSweptAirfoil(1.66, 0.055, 0.072, 0.062, 0.05, 0.010, 0.012, 0.0, 10)
+    );
+    const fwFlap2 = new THREE.Mesh(fwFlap2Geo, secondaryMat);
+    fwFlap2.position.y = 0.028;
+    fwFlap2.name = 'frontWingFlap2';
+    this.activeFrontWingPivot.add(fwFlap2);
     this.root.add(this.activeFrontWingPivot);
 
-    // Sculpted curved front endplates + small diveplane winglets
+    // Sculpted 2026 front endplates with inward-turned footplates (no outwash flicks!)
     const fwEpShape = new THREE.Shape();
     fwEpShape.moveTo(2.36, 0.09);
     fwEpShape.lineTo(2.14, 0.09);
@@ -1011,17 +1019,17 @@ export class CarRig2026 {
 
     for (const s of [-1, 1]) {
       const ep = new THREE.Mesh(fwEpGeo, secondaryMat);
-      ep.position.x = s * 0.86;
+      ep.position.x = s * 0.88;
       ep.name = `frontEndplate_${s < 0 ? 'L' : 'R'}`;
       this.root.add(ep);
-      const dive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.045, 0.009, 0.17)), sidepodBodyMat);
-      dive.position.set(s * 0.885, 0.17, -2.23);
-      dive.rotation.z = s * 0.22;
-      this.root.add(dive);
+      const footplate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.055, 0.009, 0.19)), carbonMat);
+      footplate.position.set(s * 0.845, 0.095, -2.24);
+      footplate.name = `frontFootplate_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(footplate);
       this.trackStrut(new THREE.Vector3(s * 0.075, 0.10, -2.32), new THREE.Vector3(s * 0.075, 0.22, -2.30), 0.008, carbonMat, 'frontWingPylon');
     }
 
-    // --- 5. SLEEK 2026 0.96m CARBON REAR WING, BEAM WING, ACTUATOR POD & TEARDROP ENDPLATES ---
+    // --- 5. SLEEK 2026 0.96m 3-ELEMENT ACTIVE REAR WING (NO beam wing per 2026 FIA Tech Regs!) ---
     const rwMainGeo = this.trackGeo(
       createSweptAirfoil(0.96, 2.13, 0.25, 0.23, 0.0, 0.020, 0.036, 0.024, 10)
     );
@@ -1030,25 +1038,19 @@ export class CarRig2026 {
     rwMain.name = 'rearWingMain';
     this.root.add(rwMain);
 
-    // Sculpted lower carbon beam wing directly above the diffuser
-    const beamWingGeo = this.trackGeo(
-      createSweptAirfoil(0.84, 2.08, 0.16, 0.14, 0.0, 0.014, 0.018, 0.008, 6)
-    );
-    const beamWing = new THREE.Mesh(beamWingGeo, carbonMat);
-    beamWing.position.set(0, 0.42, 0);
-    beamWing.name = 'rearBeamWing';
-    this.root.add(beamWing);
-
-    this.activeRearWingPivot.position.set(0, 0.86, 2.09);
+    this.activeRearWingPivot.position.set(0, 0.84, 2.09);
     this.activeRearWingPivot.name = 'activeRearWing';
     const rwFlapGeo = this.trackGeo(
-      createSweptAirfoil(0.94, 0.12, 0.15, 0.15, 0.0, 0.015, 0.022, 0.012, 8)
+      createSweptAirfoil(0.94, 0.095, 0.115, 0.115, 0.0, 0.013, 0.018, 0.010, 8)
     );
     this.activeRearWingPivot.add(Object.assign(new THREE.Mesh(rwFlapGeo, carbonMat), { name: 'rearWingFlap' }));
-    // Thin painted team accent strip on top trailing lip of active flap
-    const rwLip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.92, 0.014, 0.045)), secondaryMat);
-    rwLip.position.set(0, 0.024, 0.095);
-    this.activeRearWingPivot.add(rwLip);
+    const rwFlap2Geo = this.trackGeo(
+      createSweptAirfoil(0.94, 0.155, 0.088, 0.088, 0.0, 0.011, 0.014, 0.008, 8)
+    );
+    const rwFlap2 = new THREE.Mesh(rwFlap2Geo, secondaryMat);
+    rwFlap2.position.y = 0.052;
+    rwFlap2.name = 'rearWingFlapUpper';
+    this.activeRearWingPivot.add(rwFlap2);
     this.root.add(this.activeRearWingPivot);
 
     // Center active-aero actuator pod
@@ -1880,13 +1882,22 @@ export class CarRig2026 {
     const wheelBoxes = [...this.frontTyreMeshes, ...this.rearTyreMeshes].map((m) =>
       new THREE.Box3().setFromObject(m)
     );
-    const sidepodBoxes = this.sidepodMeshes.map((m) => new THREE.Box3().setFromObject(m));
-
     let wheelClear = true;
-    for (const wb of wheelBoxes) {
-      for (const sb of sidepodBoxes) {
-        if (wb.intersectsBox(sb)) wheelClear = false;
+    const vTmp = new THREE.Vector3();
+    for (const sm of this.sidepodMeshes) {
+      const posAttr = sm.geometry.getAttribute('position');
+      if (!posAttr) continue;
+      for (let i = 0; i < posAttr.count; i++) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(sm.matrixWorld);
+        for (const wb of wheelBoxes) {
+          if (wb.containsPoint(vTmp)) {
+            wheelClear = false;
+            break;
+          }
+        }
+        if (!wheelClear) break;
       }
+      if (!wheelClear) break;
     }
     if (floorHalfWidthAtZ(1.30) >= 0.57) wheelClear = false;
 
