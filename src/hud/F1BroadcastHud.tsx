@@ -20,6 +20,7 @@ export interface F1BroadcastHudProps {
   onCycleNextTyre?: () => void;
   onSkipQualiStage?: () => void;
   onSkipFormationLap?: () => void;
+  hidden?: boolean;
 }
 
 const TYRE_DOT: Record<TyreCompound, string> = {
@@ -40,6 +41,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onCycleNextTyre,
   onSkipQualiStage,
   onSkipFormationLap,
+  hidden = false,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
   const smoothedMapAngRef = useRef<number | null>(null);
@@ -150,7 +152,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           dialModeRef.current.textContent = 'OVERTAKE BOOST';
           dialModeRef.current.dataset.tone = 'cyan';
         } else if (f.superClipping) {
-          dialModeRef.current.textContent = 'SUPER CLIP';
+          dialModeRef.current.textContent = '⚡ SUPER CLIP';
           dialModeRef.current.dataset.tone = 'lime';
         } else if (f.ersActiveState === 'DEPLOYING') {
           dialModeRef.current.textContent = 'DEPLOY';
@@ -547,9 +549,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 
   return (
     <>
-      <canvas ref={tagsCanvasRef} className="f1-tags-canvas" aria-hidden="true" />
+      <canvas ref={tagsCanvasRef} className={`f1-tags-canvas${hidden ? ' is-hidden' : ''}`} aria-hidden="true" />
 
-      <div className="f1-hud-root" aria-live="polite">
+      <div className={`f1-hud-root${hidden ? ' is-hidden' : ''}`} aria-live="polite">
         {/* TOP LEFT: Minimal Dark F1 26 Tower with Integrated Top Flag Status Banner */}
         <div className="f1-hud-top-left">
           <div className="f1-tower-shell">
@@ -889,8 +891,6 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               SKIP QUALI →
             </button>
           )}
-
-          {showDamageDiagram && <F1DamagePanel dmg={dmg} compound={snap.currentTyre} />}
         </div>
 
         {/* BOTTOM LEFT: Zoomed Heading-Up Upcoming-Turns Map (F1 25 style) + Radio + Controls */}
@@ -954,8 +954,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM RIGHT: Official F1 26 Minimal Dual-Dial Telemetry Pod */}
-        <div className="f1-hud-bottom-right">
+        {/* BOTTOM CENTER: Official F1 26 Minimal Dual-Dial Telemetry Pod */}
+        <div className="f1-hud-bottom-center">
           <div className="f1-dial-pod">
             <div className="f1-dial-main-row">
               {/* LEFT DIAL: BATT circular gauge */}
@@ -1077,6 +1077,11 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               </span>
             </div>
           </div>
+        </div>
+
+        {/* BOTTOM RIGHT: Frosted Car Damage & 4-Corner Radial Tyre Wear MFD */}
+        <div className="f1-hud-bottom-right">
+          {showDamageDiagram && <F1DamagePanel dmg={dmg} compound={snap.currentTyre} />}
         </div>
       </div>
     </>

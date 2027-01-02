@@ -33,11 +33,11 @@ export const RL_POLICY_WEIGHTS: number[][] = [
   // Action 0: OPTIMAL (Menger min-curvature racing line)
   [1.105, -0.331, -0.418, 0.336, 0.243, -0.513, -0.230, -0.517, 0.060, 0.194, -0.173, -0.083],
   // Action 1: INSIDE (defensive / dive-bomb inside apex line)
-  [0.235, 0.516, 0.284, -2.269, 0.426, -1.182, 0.793, 1.276, -0.187, 0.331, 0.613, 0.332],
+  [0.58, 0.516, 0.284, -2.269, 0.426, -1.182, 1.18, 1.276, -0.187, 0.331, 0.78, 0.332],
   // Action 2: OUTSIDE (high-momentum outside sweep / T1 fan-out)
   [0.197, 0.568, 0.477, 0.852, -2.269, 0.386, 0.330, -0.281, 0.151, -0.138, 0.291, 0.526],
   // Action 3: SWITCHBACK (wide entry -> delayed late apex -> strong exit drive)
-  [-0.072, 0.381, 0.224, 0.325, -0.906, 1.356, 0.620, -0.195, 0.969, 0.795, 0.451, 0.359],
+  [-0.072, 0.381, 0.224, 0.325, -0.906, 1.356, 0.620, -0.195, 1.18, 0.795, 0.451, 0.359],
 ];
 
 export interface CornerFeatureInput {

@@ -132,6 +132,7 @@ export interface CarState {
   overtakeActive: boolean;
   superClipping?: boolean;
   collisionPenaltyCooldownSec?: number;
+  contactDamageCooldownSec?: number;
   stewardWarnings?: number;
   recentContactGraceSec?: number;
   stratMode?: number; // 1..10 (5 = STANDARD)

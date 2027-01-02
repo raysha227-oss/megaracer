@@ -285,6 +285,7 @@ const GameViewport: React.FC<{
           onCycleNextTyre={() => engineRef.current?.cycleNextTyre()}
           onSkipQualiStage={() => engineRef.current?.skipQualiStage()}
           onSkipFormationLap={() => engineRef.current?.skipFormationLap()}
+          hidden={briefingOpen}
         />
       )}
 

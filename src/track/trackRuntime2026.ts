@@ -1105,7 +1105,7 @@ export class TrackRuntime2026 {
     scene.fog = new THREE.FogExp2(horHex, fogDensity);
     if (this.skyMesh && typeof document !== 'undefined') {
       const mat = this.skyMesh.material as THREE.MeshBasicMaterial;
-      mat.map = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, addClouds));
+      mat.map = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, tod));
       mat.needsUpdate = true;
     }
   }
@@ -1132,10 +1132,11 @@ export class TrackRuntime2026 {
   private buildVisualScene(scene: THREE.Scene): void {
     // 1. Crisp GoRaceF1-inspired daylight sky with light clear horizon fog so corners pop sharply
     const isSunset = this.data.id === 'abudhabi';
-    const topHex = this.isNightTrack ? '#0b101d' : isSunset ? (this.data.sky?.[0] || '#3b4f8c') : '#4b8fd6';
-    const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c86a8') : '#9ac4ea';
-    const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f6d2a4') : '#dce8f3';
-    const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, !this.isNightTrack));
+    const skyMode: TimeOfDay = this.isNightTrack ? 'NIGHT' : isSunset ? 'SUNSET' : 'NOON';
+    const topHex = this.isNightTrack ? '#0b101d' : isSunset ? (this.data.sky?.[0] || '#2f3e78') : '#4b8fd6';
+    const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c6e8e') : '#9ac4ea';
+    const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f5b884') : '#dce8f3';
+    const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, skyMode));
     const skyGeo = this.trackGeo(new THREE.SphereGeometry(2600, 32, 20));
     const skyMesh = new THREE.Mesh(
       skyGeo,
@@ -3807,51 +3808,106 @@ export class TrackRuntime2026 {
 
 /* ==================== PROCEDURAL 256×256 TEXTURES (CREATED ONCE AT LOAD) ==================== */
 
-function createSkyCloudTexture(top: string, mid: string, horiz: string, addClouds: boolean): THREE.CanvasTexture {
+function createSkyCloudTexture(top: string, mid: string, horiz: string, mode: TimeOfDay): THREE.CanvasTexture {
+  const W = 1024;
+  const H = 512;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
+  c.width = W;
+  c.height = H;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
   grad.addColorStop(0.0, top);
   grad.addColorStop(0.28, mid);
   grad.addColorStop(0.50, horiz);
   grad.addColorStop(1.0, horiz);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, W, H);
 
-  if (addClouds) {
-    // Smooth wide atmospheric glow (zero hard circular edge!)
-    const sunGrad = ctx.createRadialGradient(340, 68, 0, 340, 68, 120);
-    sunGrad.addColorStop(0.0, 'rgba(255, 252, 238, 0.55)');
-    sunGrad.addColorStop(0.28, 'rgba(255, 246, 218, 0.22)');
-    sunGrad.addColorStop(0.65, 'rgba(255, 244, 215, 0.06)');
-    sunGrad.addColorStop(1.0, 'rgba(255, 244, 215, 0.00)');
+  // Silky feathered radial-gradient cloud puff (zero hard edges!)
+  const drawSoftCloud = (
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    r: number,
+    g: number,
+    b: number,
+    alpha: number
+  ) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / Math.max(1, rx));
+    const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    rg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${alpha})`);
+    rg.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.48).toFixed(3)})`);
+    rg.addColorStop(0.75, `rgba(${r}, ${g}, ${b}, ${(alpha * 0.14).toFixed(3)})`);
+    rg.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  if (mode === 'SUNSET') {
+    // Low golden-apricot horizon solar glow
+    const sunGrad = ctx.createRadialGradient(660, 228, 0, 660, 228, 250);
+    sunGrad.addColorStop(0.0, 'rgba(255, 232, 186, 0.72)');
+    sunGrad.addColorStop(0.22, 'rgba(255, 194, 128, 0.40)');
+    sunGrad.addColorStop(0.55, 'rgba(244, 146, 108, 0.16)');
+    sunGrad.addColorStop(1.0, 'rgba(244, 146, 108, 0)');
     ctx.fillStyle = sunGrad;
-    ctx.fillRect(0, 0, 512, 200);
+    ctx.fillRect(0, 0, W, 360);
 
-    // Subtle multi-lobe volumetric cumulus clouds (cool underside + sunlit white crest)
+    // Stretched golden-hour stratocumulus / cirrus wisps: dusky lavender-plum top + warm peach-gold underlit edge
+    const wisps: Array<[number, number, number, number]> = [
+      [110, 178, 125, 16], [285, 148, 165, 20], [470, 192, 138, 15],
+      [635, 162, 175, 18], [820, 184, 148, 17], [960, 154, 118, 13],
+      [195, 208, 112, 12], [540, 126, 132, 14], [740, 212, 120, 12],
+      [380, 116, 105, 11], [895, 134, 108, 12], [58, 140, 96, 11],
+    ];
+    for (const [cx, cy, rx, ry] of wisps) {
+      // Dusky plum-lavender upper cloud shadow
+      drawSoftCloud(cx - 8, cy - 3, rx * 1.05, ry * 1.08, 96, 70, 112, 0.22);
+      // Warm coral / peach-gold underlit rim
+      drawSoftCloud(cx + 10, cy + ry * 0.42, rx * 0.92, ry * 0.68, 255, 182, 124, 0.28);
+      drawSoftCloud(cx + 22, cy + ry * 0.55, rx * 0.62, ry * 0.48, 246, 148, 114, 0.22);
+    }
+  } else if (mode === 'NOON') {
+    // Soft wide atmospheric solar glow (zero hard circular edge!)
+    const sunGrad = ctx.createRadialGradient(680, 136, 0, 680, 136, 240);
+    sunGrad.addColorStop(0.0, 'rgba(255, 252, 238, 0.52)');
+    sunGrad.addColorStop(0.30, 'rgba(255, 246, 218, 0.20)');
+    sunGrad.addColorStop(0.68, 'rgba(255, 244, 215, 0.05)');
+    sunGrad.addColorStop(1.0, 'rgba(255, 244, 215, 0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, W, 380);
+
+    // Soft feathered cumulus puffs (cool underside + warm-white sunlit crown)
     const clouds: Array<[number, number, number, number]> = [
-      [74, 96, 48, 12], [182, 82, 62, 15], [296, 102, 52, 12],
-      [428, 88, 66, 14], [32, 114, 38, 10], [244, 112, 44, 11],
-      [126, 72, 34, 9], [380, 110, 42, 9],
+      [148, 188, 96, 24], [364, 164, 124, 28], [592, 204, 104, 24],
+      [856, 174, 132, 28], [64, 224, 78, 18], [488, 220, 88, 20],
+      [252, 142, 72, 18], [760, 218, 86, 18],
     ];
     for (const [cx, cy, rx, ry] of clouds) {
-      ctx.fillStyle = 'rgba(203, 218, 238, 0.32)';
-      ctx.beginPath(); ctx.ellipse(cx + 4, cy + 4, rx * 0.96, ry * 0.72, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
-      ctx.beginPath(); ctx.ellipse(cx - 10, cy - 4, rx * 0.55, ry * 0.68, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(cx + 14, cy - 3, rx * 0.38, ry * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      drawSoftCloud(cx + 6, cy + 8, rx * 0.98, ry * 0.85, 188, 208, 232, 0.28);
+      drawSoftCloud(cx, cy, rx * 0.95, ry * 0.92, 255, 255, 255, 0.50);
+      drawSoftCloud(cx - rx * 0.20, cy - ry * 0.22, rx * 0.56, ry * 0.72, 255, 255, 252, 0.60);
+      drawSoftCloud(cx + rx * 0.24, cy - ry * 0.14, rx * 0.44, ry * 0.60, 255, 255, 252, 0.48);
     }
   } else {
-    // Subtle crisp starlight dots on night circuits
+    // Faint soft horizon luminance + crisp subtle starlight dots on night circuits
+    const hGlow = ctx.createLinearGradient(0, H * 0.36, 0, H * 0.56);
+    hGlow.addColorStop(0.0, 'rgba(36, 52, 77, 0)');
+    hGlow.addColorStop(0.6, 'rgba(56, 78, 112, 0.22)');
+    hGlow.addColorStop(1.0, 'rgba(36, 52, 77, 0)');
+    ctx.fillStyle = hGlow;
+    ctx.fillRect(0, H * 0.36, W, H * 0.20);
     let seed = 777;
     ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
-    for (let i = 0; i < 60; i++) {
-      seed = (seed * 16807) % 2147483647; const x = seed % 512;
-      seed = (seed * 16807) % 2147483647; const y = seed % 98;
+    for (let i = 0; i < 84; i++) {
+      seed = (seed * 16807) % 2147483647; const x = seed % W;
+      seed = (seed * 16807) % 2147483647; const y = seed % 192;
       ctx.fillRect(x, y, 1.5, 1.5);
     }
   }

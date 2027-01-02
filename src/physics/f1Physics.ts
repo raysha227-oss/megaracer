@@ -315,6 +315,7 @@ function stepCarPhysicsSingle(
   }
 
   const prevT = car.t;
+  car.contactDamageCooldownSec = Math.max(0, (car.contactDamageCooldownSec ?? 0) - stepDt);
   track.sampleAt(car.t, SCRATCH_SAMPLE);
   const halfW = getTrackHalfW(track, car.t);
   const roadCurv = SCRATCH_SAMPLE.curv;
@@ -472,12 +473,10 @@ function stepCarPhysicsSingle(
     !input.deploy &&
     !car.inReverse &&
     input.throttle > 0.86 &&
-    speedKmh >= 285 &&
-    car.ersCharge < 96 &&
     car.lapHarvestedMj < lapHarvestCapMj &&
-    (car.ersSetting === 'HARVEST' ||
-      (car.stratMode ?? 5) >= 7 ||
-      (car.ersSetting === 'BALANCED' && car.ersCharge < 58));
+    ((speedKmh >= 275 && car.ersCharge < 98 && (car.ersSetting === 'HARVEST' || (car.stratMode ?? 5) >= 7)) ||
+      (speedKmh >= 290 && car.ersCharge < 92 && car.ersSetting === 'BALANCED') ||
+      (speedKmh >= 312 && car.ersCharge < 82 && car.ersSetting === 'DEPLOY' && !otEligible));
 
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
     // Manual Spacebar Overtake / Deploy push
@@ -973,6 +972,16 @@ function stepCarPhysicsSingle(
       car.worldX += SCRATCH_SAMPLE.rx * corr;
       car.worldZ += SCRATCH_SAMPLE.rz * corr;
       car.lateralOffset = targetLat;
+      // Straighten nose parallel to the dividing wall BEFORE projecting velocity into vLong!
+      if (car.headingOffset * pitDir > 0.05 && input.throttle > 0.08) {
+        const defl = clamp(car.headingOffset * pitDir * 0.42 + 0.08, 0.08, 0.42);
+        car.worldYaw = wrapAngle(car.worldYaw + pitDir * defl);
+        car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
+      }
+      const nfx = -Math.sin(car.worldYaw);
+      const nfz = -Math.cos(car.worldYaw);
+      const nrx = Math.cos(car.worldYaw);
+      const nrz = -Math.sin(car.worldYaw);
       const vNorm = car.worldVx * SCRATCH_SAMPLE.rx * pitDir + car.worldVz * SCRATCH_SAMPLE.rz * pitDir;
       if (vNorm > 0) {
         car.worldVx -= SCRATCH_SAMPLE.rx * pitDir * vNorm * 1.12;
@@ -983,8 +992,8 @@ function stepCarPhysicsSingle(
         const scrub = wallGlide * impactLoss;
         car.worldVx *= scrub;
         car.worldVz *= scrub;
-        car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
-        car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.35;
+        car.vLong = clamp(car.worldVx * nfx + car.worldVz * nfz, -7.5, SAFETY_MAX_SPEED_MS);
+        car.vLat = (car.worldVx * nrx + car.worldVz * nrz) * 0.35;
         if (vNorm > (assist === 'EASY' ? 9.5 : 5.5)) {
           const wDmg = clamp((vNorm - 5.0) * 0.022, 0, 0.32);
           if (pitDir > 0) {
@@ -995,6 +1004,10 @@ function stepCarPhysicsSingle(
             car.sidepodDamageL = Math.min(1, car.sidepodDamageL + wDmg * 0.6);
           }
         }
+      }
+      if (input.throttle > 0.12 && !car.inReverse && car.vLong < 5.5) {
+        car.vLong = Math.max(car.vLong, 5.5);
+        car.speedMs = Math.abs(car.vLong);
       }
       car.yawRate *= 0.30;
     } else if (isPitSideCar && signedLat < effectivePitSideMinLat) {
@@ -1059,6 +1072,17 @@ function stepCarPhysicsSingle(
     const vNormal = (car.worldVx * SCRATCH_SAMPLE.rx + car.worldVz * SCRATCH_SAMPLE.rz) * wallSide;
     const impactSpeed = Math.max(0, vNormal);
 
+    // Anti-wedge yaw straightening FIRST so projecting velocity into vLong preserves forward glide!
+    if (car.headingOffset * wallSide > 0.05 && (impactSpeed > 0.1 || input.throttle > 0.08)) {
+      const defl = clamp(car.headingOffset * wallSide * 0.42 + 0.08, 0.08, 0.42);
+      car.worldYaw = wrapAngle(car.worldYaw + wallSide * defl);
+      car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
+    }
+    const nfx = -Math.sin(car.worldYaw);
+    const nfz = -Math.cos(car.worldYaw);
+    const nrx = Math.cos(car.worldYaw);
+    const nrz = -Math.sin(car.worldYaw);
+
     if (vNormal > 0) {
       car.worldVx -= SCRATCH_SAMPLE.rx * wallSide * vNormal * 1.14;
       car.worldVz -= SCRATCH_SAMPLE.rz * wallSide * vNormal * 1.14;
@@ -1071,21 +1095,15 @@ function stepCarPhysicsSingle(
       const scrub = wallGlide * impactLoss;
       car.worldVx *= scrub;
       car.worldVz *= scrub;
-      car.vLong = clamp(car.worldVx * fx + car.worldVz * fz, -7.5, SAFETY_MAX_SPEED_MS);
-      car.vLat = (car.worldVx * rx + car.worldVz * rz) * 0.45;
+      car.vLong = clamp(car.worldVx * nfx + car.worldVz * nfz, -7.5, SAFETY_MAX_SPEED_MS);
+      car.vLat = (car.worldVx * nrx + car.worldVz * nrz) * 0.45;
       car.speedMs = Math.abs(car.vLong);
       car.lateralVel = car.vLat;
       car.yawRate *= 0.25;
     }
-    // Anti-wedge deflection: whenever pinned against a barrier pointing into it, gently straighten parallel so throttle always drives forward!
-    if (car.headingOffset * wallSide > 0.06 && (impactSpeed > 0.1 || input.throttle > 0.08)) {
-      const defl = Math.min(0.24, car.headingOffset * wallSide * 0.35 + 0.06);
-      car.worldYaw = wrapAngle(car.worldYaw + wallSide * defl);
-      car.headingOffset = wrapAngle(SCRATCH_SAMPLE.yaw - car.worldYaw);
-      if (input.throttle > 0.15 && !car.inReverse && car.vLong < 4.0) {
-        car.vLong = Math.max(car.vLong, 4.0);
-        car.speedMs = Math.abs(car.vLong);
-      }
+    if (input.throttle > 0.12 && !car.inReverse && car.vLong < 5.5) {
+      car.vLong = Math.max(car.vLong, 5.5);
+      car.speedMs = Math.abs(car.vLong);
     }
 
     if (impactSpeed > (assist === 'EASY' ? 11 : 6.0)) {
@@ -1115,7 +1133,7 @@ function stepCarPhysicsSingle(
         car.suspensionDamage[2],
         car.suspensionDamage[3]
       );
-      if (maxSusp >= 0.94 && assist !== 'EASY') {
+      if (impactSpeed > 18 && maxSusp >= 0.96 && assist !== 'EASY') {
         car.retired = true;
         car.breakdownLabel = 'SUSPENSION FAILURE';
       }
