@@ -82,6 +82,15 @@ CLIPS = {
     "stopped_s2": "has stopped in sector two, yellow flag.",
     "stopped_s3": "has stopped in sector three, yellow flag.",
     "stopped_gen": "has stopped off the line, yellow flag.",
+    # Cause-driven SC/VSC, recovery & formation lap
+    "sc_crash": "Safety car deployed, heavy incident on track. Hold your delta and watch for debris.",
+    "vsc_debris": "Virtual safety car for debris clearance. Keep that delta positive.",
+    "recovery_on_track": "Recovery vehicle on track clearing the car. Stay strictly on the delta.",
+    "car_removed": "car has been removed and the track is clear. Be ready for green.",
+    "vsc_ending": "VSC ending now, mate. Keep delta positive until the green lights.",
+    "sc_in_this_lap": "Safety car in this lap. Warm the tyres and get ready for the restart.",
+    "track_green": "Green flag, green flag! Push now.",
+    "formation_start": "Formation lap underway. Pull away smoothly, warm the brakes and tyres.",
 }
 
 

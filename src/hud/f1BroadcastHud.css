@@ -3,7 +3,10 @@
   inset: 0;
   pointer-events: none;
   padding: 14px 18px;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
   z-index: 20;
@@ -19,17 +22,17 @@
   z-index: 12;
 }
 
-/* ZERO backdrop-filter blur anywhere — crisp flat translucent broadcast cards */
+/* ZERO heavy blur on telemetry — crisp frosted broadcast cards */
 .f1-card {
-  background: rgba(252, 253, 255, 0.94);
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  border-radius: 10px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.10);
+  background: rgba(252, 253, 255, 0.90);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
 }
 
 .f1-label {
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.08em;
   color: #334155;
   text-transform: uppercase;
@@ -41,10 +44,10 @@
 .f1-hud-bottom-left { position: fixed; bottom: 16px; left: 18px; display: flex; flex-direction: column; gap: 7px; }
 .f1-hud-bottom-right { position: fixed; bottom: 16px; right: 18px; }
 
-/* ACC-Style Proximity Radar (fixed overlay — zero 136px layout jump when hidden!) */
+/* ACC-Style Proximity Radar (fixed overlay below top-center banners, suppressed on start/formation!) */
 .f1-rear-mirror-wrap {
   position: fixed;
-  top: 56px;
+  top: 96px;
   left: 50%;
   width: 132px;
   height: 132px;
@@ -62,6 +65,10 @@
 .f1-rear-mirror-wrap[data-active='true'] {
   opacity: 1;
   transform: translateX(-50%) scale(1);
+}
+.f1-rear-mirror-wrap[data-suppressed='true'] {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 .f1-rear-mirror-wrap canvas {
   display: block;
@@ -1007,67 +1014,156 @@
 
 
 
-/* --- 2026 Aerial Pre-Grid Briefing Overlay --- */
+/* --- 2026 Aerial Pre-Session Briefing Overlay (SF Pro Frosted Glass) --- */
 .f1-briefing-overlay {
   position: fixed;
   inset: 0;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 28px;
+  padding: 24px;
   pointer-events: none;
   z-index: 40;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 .f1-briefing-card {
   pointer-events: auto;
-  width: min(780px, 94vw);
-  background: rgba(15, 23, 42, 0.84);
-  backdrop-filter: blur(12px);
-  border: 1.5px solid rgba(248, 250, 252, 0.22);
-  border-radius: 16px;
+  width: min(820px, 95vw);
+  background: rgba(15, 23, 42, 0.60);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 18px;
   padding: 18px 22px;
   color: #f8fafc;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.34);
 }
 .f1-briefing-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
+.f1-briefing-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .f1-briefing-kicker {
-  font: 800 11px Inter, sans-serif;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.12em;
-  color: #38bdf8;
+  color: #7dd3fc;
   text-transform: uppercase;
 }
 .f1-briefing-header h2 {
-  margin: 2px 0 0;
-  font: 900 22px Inter, sans-serif;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #ffffff;
 }
-.f1-briefing-wx {
+.f1-briefing-meta-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  font: 700 11px Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(226, 232, 240, 0.90);
+}
+.f1-tod-row {
+  display: inline-flex;
+  gap: 5px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.f1-tod-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  background: rgba(15, 23, 42, 0.42);
   color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.f1-tod-btn:hover {
+  border-color: rgba(125, 211, 252, 0.65);
+}
+.f1-tod-btn.active {
+  background: rgba(14, 165, 233, 0.32);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.f1-tod-def {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.90);
+  color: #0f172a;
+}
+.f1-briefing-radar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 8px 12px;
+}
+.f1-radar-box {
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+}
+@keyframes f1RadarSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.f1-radar-sweep {
+  transform-origin: 44px 44px;
+  animation: f1RadarSpin 3.6s linear infinite;
+}
+.f1-briefing-wx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(226, 232, 240, 0.86);
+}
+.f1-briefing-wx-grid strong {
+  color: #ffffff;
+  font-weight: 700;
 }
 .f1-wx-badge {
-  padding: 3px 9px;
+  grid-column: 1 / -1;
+  justify-self: start;
+  padding: 2px 9px;
   border-radius: 999px;
-  font-weight: 900;
+  font-size: 10.5px;
+  font-weight: 800;
   color: #0f172a;
+  margin-bottom: 2px;
 }
 .f1-wx-badge.wx-dry { background: #facc15; }
 .f1-wx-badge.wx-damp { background: #22c55e; color: #ffffff; }
 .f1-wx-badge.wx-wet { background: #3b82f6; color: #ffffff; }
 .f1-briefing-label {
-  font: 800 10px Inter, sans-serif;
-  letter-spacing: 0.14em;
-  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(203, 213, 225, 0.86);
   margin-bottom: 8px;
 }
 .f1-tyre-picker-row {
@@ -1083,40 +1179,42 @@
   align-items: center;
   gap: 2px;
   padding: 10px 6px;
-  background: rgba(30, 41, 59, 0.78);
-  border: 1.5px solid rgba(148, 163, 184, 0.28);
-  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 11px;
   color: #f8fafc;
   cursor: pointer;
   transition: transform 0.12s, border-color 0.12s, background 0.12s;
 }
-.f1-tyre-choice:hover { transform: translateY(-1px); border-color: #cbd5e1; }
+.f1-tyre-choice:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.45); }
 .f1-tyre-choice.active {
-  background: rgba(51, 65, 85, 0.96);
+  background: rgba(14, 165, 233, 0.24);
   border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
 }
 .f1-tyre-ring {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  border: 4px solid #ef4444;
+  border: 3.5px solid #ef4444;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: 900 12px Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
   margin-bottom: 2px;
 }
-.f1-tyre-choice strong { font: 800 11px Inter, sans-serif; }
-.f1-tyre-choice small { font: 600 9.5px Inter, sans-serif; color: #cbd5e1; }
-.f1-tyre-choice .f1-tyre-stint { color: #94a3b8; }
+.f1-tyre-choice strong { font-size: 11px; font-weight: 700; }
+.f1-tyre-choice small { font-size: 9.5px; font-weight: 500; color: rgba(226, 232, 240, 0.85); }
+.f1-tyre-choice .f1-tyre-stint { color: rgba(148, 163, 184, 0.90); }
 .f1-tyre-rec {
   position: absolute;
   top: -7px;
   right: -4px;
   background: #22c55e;
   color: #052e16;
-  font: 900 8.5px Inter, sans-serif;
+  font-size: 8.5px;
+  font-weight: 800;
   padding: 2px 5px;
   border-radius: 999px;
 }
@@ -1126,10 +1224,51 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+.f1-briefing-actions-split {
+  justify-content: space-between;
+  align-items: center;
+}
+.f1-briefing-actions-right {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.f1-briefing-exit-btn {
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.44);
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.f1-briefing-exit-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.65);
+}
 .f1-btn-toggle-on {
-  background: rgba(20, 83, 45, 0.92) !important;
+  background: rgba(20, 83, 45, 0.88) !important;
   border-color: #22c55e !important;
   color: #dcfce7 !important;
+}
+
+/* --- Upper-Left Timing Tower Tyre Badge --- */
+.f1-mt-tyre {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.8px solid #facc15;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-right: 2px;
 }
 
 /* --- High-Contrast Illustrative Flag Badges --- */
@@ -1141,39 +1280,43 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
 }
 .f1-flag-sc {
   background: #facc15;
   color: #0f172a;
-  font: 900 12px Inter, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
   padding: 4px 10px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   border: 2px solid #0f172a;
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55), 0 4px 16px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45), 0 4px 14px rgba(0, 0, 0, 0.38);
 }
 .f1-flag-vsc {
-  background: #0f172a;
+  background: rgba(15, 23, 42, 0.82);
   color: #facc15;
-  font: 900 11.5px Inter, sans-serif;
+  font-size: 11.5px;
+  font-weight: 800;
   padding: 4px 10px;
-  letter-spacing: 0.07em;
-  border: 2px solid #facc15;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.06em;
+  border: 1.5px solid #facc15;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
 }
 .f1-flag-yellow {
   background: #fde047;
   color: #0f172a;
-  font: 900 11.5px Inter, sans-serif;
+  font-size: 11.5px;
+  font-weight: 800;
   padding: 4px 10px;
-  letter-spacing: 0.06em;
-  border: 2px solid #0f172a;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+  letter-spacing: 0.05em;
+  border: 1.5px solid #0f172a;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
 }
 .f1-flag-icon {
   background: #0f172a;
   color: #facc15;
-  font: 900 10px Inter, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
   padding: 1px 5px;
   border-radius: 4px;
 }
@@ -1187,40 +1330,46 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1.5px solid #38bdf8;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.72);
   color: #f8fafc;
-  font: 800 12px Inter, sans-serif;
-  letter-spacing: 0.06em;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   padding: 6px 12px;
-  border-radius: 9px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
 }
 .f1-skip-inline-btn {
   pointer-events: auto;
-  background: #0ea5e9;
+  background: #38bdf8;
   color: #0f172a;
   border: none;
   border-radius: 6px;
-  padding: 3px 8px;
-  font: 900 10.5px Inter, sans-serif;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 800;
   cursor: pointer;
 }
 .f1-grid-pod[data-tone="magenta"] { border-color: #d946ef; }
 .f1-grid-pod[data-tone="amber"] { border-color: #facc15; }
 .f1-grid-pod[data-tone="green"] { border-color: #22c55e; }
 
-/* --- F1 25 Car Damage & 4-Corner Radial Tyre Wear MFD --- */
+/* --- F1 25 Frosted Translucent Car Damage & 4-Corner Radial Tyre Wear MFD --- */
 .f1-damage-card-f125 {
   display: grid;
   grid-template-columns: auto auto auto;
   align-items: center;
   gap: 4px;
   padding: 8px 10px 6px;
-  background: rgba(15, 23, 42, 0.86);
-  border: 1px solid rgba(148, 163, 184, 0.32);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  background: rgba(15, 23, 42, 0.38) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22) !important;
 }
 .f1-dmg-rings-col {
   display: flex;
@@ -1235,20 +1384,465 @@
 }
 .f1-dmg-temp-foot {
   grid-column: 1 / -1;
-  text-align: center;
-  font: 800 10px Inter, sans-serif;
-  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   color: #e2e8f0;
   margin-top: 2px;
 }
+.f1-temp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.f1-tyre-temp-inline {
+  margin-left: 4px;
+  font-weight: 800;
+}
 
-/* --- Enlarged Dark-Backed Local Upcoming-Turns Minimap --- */
+/* --- Enlarged Frosted Local Upcoming-Turns Minimap (Floating Borderless F1 26 Style!) --- */
 .f1-field-map {
   width: 192px !important;
   height: 132px !important;
-  background: rgba(15, 23, 42, 0.56) !important;
-  border: 1.5px solid rgba(248, 250, 252, 0.24) !important;
-  border-radius: 12px !important;
-  padding: 3px !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
 }
+
+/* =====================================================================
+   OFFICIAL F1 26 MINIMAL DARK-TRANSLUCENT BROADCAST HUD
+   ===================================================================== */
+
+/* Top-Left Dark Tower + Full-Width Integrated Flag Status Banner */
+.f1-tower-shell {
+  width: 176px !important;
+  background: rgba(11, 15, 22, 0.76) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 10px !important;
+  color: #f8fafc !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+}
+.f1-tower-flag-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  background: #facc15;
+  color: #0f172a;
+}
+.f1-tower-flag-bar.flag-sc { background: #facc15; color: #0f172a; }
+.f1-tower-flag-bar.flag-vsc { background: #eab308; color: #0f172a; }
+.f1-tower-flag-bar.flag-yellow { background: #fde047; color: #0f172a; }
+.f1-tower-flag-bar.flag-blue { background: #2563eb; color: #ffffff; }
+.f1-tower-flag-bar.flag-red { background: #dc2626; color: #ffffff; }
+.f1-tower-flag-bar.flag-green { background: #16a34a; color: #ffffff; }
+.f1-tower-flag-bar.flag-black_white { background: linear-gradient(135deg, #0f172a 50%, #f8fafc 50%); color: #0f172a; text-shadow: 0 0 4px #ffffff; }
+.f1-tower-flag-bar.flag-chequered { background: repeating-conic-gradient(#0f172a 0% 25%, #f8fafc 0% 50%) 0 0 / 10px 10px; color: #ffffff; text-shadow: 0 1px 4px #000000, 0 0 6px #000000; }
+
+.f1-tower-hdr {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10) !important;
+  color: #f8fafc !important;
+}
+.f1-tower-mode { color: #f8fafc !important; }
+.f1-tower-lap { color: #94a3b8 !important; }
+.f1-mt-row {
+  grid-template-columns: 18px 3px 36px 16px 1fr !important;
+  color: #e2e8f0 !important;
+  padding: 2.5px 6px !important;
+}
+.f1-mt-row.is-player {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  border-left: 2px solid #e11d48;
+}
+.f1-mt-pos { color: #94a3b8 !important; }
+.f1-mt-row.is-player .f1-mt-pos { color: #ffffff !important; }
+.f1-mt-gap { color: #cbd5e1 !important; }
+.f1-mt-row.is-player .f1-mt-gap { color: #ffffff !important; }
+.f1-mt-row.is-danger { background: rgba(220, 38, 38, 0.22) !important; color: #fecaca !important; }
+.f1-mt-row.is-eliminated { opacity: 0.45 !important; }
+.f1-mt-tyre { background: rgba(15, 23, 42, 0.72); }
+
+/* Dark Chips Under Tower */
+.f1-chip-dark {
+  background: rgba(11, 15, 22, 0.76) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f8fafc !important;
+  backdrop-filter: blur(10px);
+}
+.f1-chip-dark.chip-sky { border-color: rgba(56, 189, 248, 0.65) !important; color: #7dd3fc !important; }
+.f1-chip-dark.chip-purple { border-color: rgba(192, 132, 252, 0.72) !important; color: #e9d5ff !important; }
+.f1-chip-dark.chip-amber { border-color: rgba(250, 204, 21, 0.72) !important; color: #fde68a !important; }
+
+/* EA F1 25/26 Wide Horizontal [FIA] | RACE CONTROL | MESSAGE Bar */
+.f1-rc-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 16px;
+  border-radius: 6px;
+  background: rgba(11, 15, 22, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 4px solid #64748b;
+  border-right: 4px solid #64748b;
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  white-space: nowrap;
+}
+.f1-rc-bar.tone-nfa { border-left-color: #94a3b8; border-right-color: #94a3b8; }
+.f1-rc-bar.tone-warn { border-left-color: #facc15; border-right-color: #facc15; }
+.f1-rc-bar.tone-pen { border-left-color: #ef4444; border-right-color: #ef4444; }
+.f1-rc-fia {
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: #38bdf8;
+}
+.f1-rc-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.24);
+}
+.f1-rc-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+.f1-rc-msg { color: #ffffff; }
+
+/* Dark Top-Right Timing Box & Chips */
+.f1-timing-box-dark {
+  background: rgba(11, 15, 22, 0.76) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+}
+.f1-sb-seg { background: rgba(255, 255, 255, 0.14) !important; }
+.f1-tb-pos { color: #ffffff !important; }
+.f1-tb-pos small { color: #94a3b8 !important; }
+.f1-tb-time { color: #ffffff !important; }
+.f1-tb-sub { color: #cbd5e1 !important; }
+.f1-tb-delta { border-top-color: rgba(255, 255, 255, 0.12) !important; }
+.f1-tb-delta.good { background: rgba(22, 163, 74, 0.28) !important; color: #86efac !important; }
+.f1-tb-delta.warn { background: rgba(220, 38, 38, 0.28) !important; color: #fca5a5 !important; }
+
+.f1-perf-chip-dark {
+  background: rgba(11, 15, 22, 0.74) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #e2e8f0 !important;
+  backdrop-filter: blur(10px);
+}
+.f1-perf-chip-dark kbd {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+}
+
+/* Dark Minimal Start Lights & Pit Pod */
+.f1-start-lights-pod {
+  background: rgba(11, 15, 22, 0.84) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #f8fafc !important;
+  backdrop-filter: blur(14px);
+}
+.f1-start-bulb { background: rgba(255, 255, 255, 0.16) !important; border-color: rgba(255, 255, 255, 0.22) !important; }
+.f1-start-lights-pod.go .f1-start-text { color: #4ade80 !important; }
+.f1-launch-rev-track { background: rgba(255, 255, 255, 0.14) !important; }
+.f1-launch-hint { color: #cbd5e1 !important; }
+
+.f1-pit-pod {
+  background: rgba(11, 15, 22, 0.84) !important;
+  color: #f8fafc !important;
+  backdrop-filter: blur(14px);
+}
+.f1-pit-pod-header, .f1-pit-pod-prompt { color: #cbd5e1 !important; }
+.f1-pit-pod-phase { color: #ffffff !important; }
+.f1-pit-pod-track { background: rgba(255, 255, 255, 0.14) !important; }
+
+/* Dark Minimal Radio & Controls Strip */
+.f1-radio-card {
+  background: rgba(11, 15, 22, 0.78) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-left: 4px solid #38bdf8 !important;
+  color: #f8fafc !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+}
+.f1-radio-tag { color: #7dd3fc !important; }
+.f1-radio-text { color: #f8fafc !important; }
+
+.f1-controls-strip {
+  background: rgba(11, 15, 22, 0.72) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 10px !important;
+  padding: 5px 8px !important;
+  gap: 6px !important;
+}
+.f1-box-btn {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f8fafc !important;
+}
+.f1-box-btn.active {
+  background: #facc15 !important;
+  border-color: #eab308 !important;
+  color: #0f172a !important;
+}
+.f1-key {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+}
+.f1-box-btn.active .f1-key {
+  background: rgba(15, 23, 42, 0.18) !important;
+  color: #0f172a !important;
+}
+
+/* Iconic F1 26 Curved Dual-Dial Telemetry Pod (Bottom-Right) */
+.f1-dial-pod {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 8px;
+  border-radius: 22px;
+  background: rgba(11, 15, 22, 0.76);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.40);
+  color: #f8fafc;
+}
+.f1-dial-main-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.f1-dial-unit {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+}
+.f1-dial-svg {
+  width: 84px;
+  height: 84px;
+  display: block;
+}
+.f1-dial-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 6.5;
+  stroke-linecap: round;
+}
+.f1-dial-arc {
+  fill: none;
+  stroke-width: 6.5;
+  stroke-linecap: round;
+  transition: stroke 120ms linear, stroke-dashoffset 40ms linear;
+}
+.f1-batt-arc[data-state='BALANCED'] { stroke: #f59e0b; }
+.f1-batt-arc[data-state='CHARGING'] { stroke: #84cc16; }
+.f1-batt-arc[data-state='superclip'] { stroke: #a3e635; filter: drop-shadow(0 0 6px rgba(163, 230, 53, 0.7)); }
+.f1-batt-arc[data-state='DEPLOYING'] { stroke: #38bdf8; }
+.f1-batt-arc[data-state='overtake'] { stroke: #22d3ee; filter: drop-shadow(0 0 7px rgba(34, 211, 238, 0.85)); }
+
+.f1-rpm-arc[data-zone='normal'] { stroke: #e2e8f0; }
+.f1-rpm-arc[data-zone='sm'] { stroke: #ec4899; filter: drop-shadow(0 0 6px rgba(236, 72, 153, 0.75)); }
+.f1-rpm-arc[data-zone='red'] { stroke: #ef4444; filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.85)); }
+
+.f1-dial-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  line-height: 1.02;
+}
+.f1-dial-kicker {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+}
+.f1-dial-num-sm {
+  font-size: 19px;
+  font-weight: 900;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.f1-dial-sub {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f59e0b;
+  margin-top: 1px;
+}
+.f1-dial-sub[data-state='CHARGING'] { color: #a3e635; }
+.f1-dial-sub[data-state='DEPLOYING'] { color: #38bdf8; }
+
+.f1-dial-speed-num {
+  font-size: 24px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.f1-dial-unit-lbl {
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #94a3b8;
+  letter-spacing: 0.08em;
+}
+.f1-sm-badge {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  background: rgba(255, 255, 255, 0.12);
+  color: #94a3b8;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  white-space: nowrap;
+}
+.f1-sm-badge[data-state='avail'] {
+  background: rgba(236, 72, 153, 0.25);
+  color: #f9a8d4;
+  border-color: rgba(236, 72, 153, 0.65);
+}
+.f1-sm-badge[data-state='open'] {
+  background: #ec4899;
+  color: #ffffff;
+  border-color: #f472b6;
+  box-shadow: 0 0 10px rgba(236, 72, 153, 0.78);
+}
+
+.f1-dial-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 96px;
+}
+.f1-dial-mid .f1-rpm-strip {
+  width: 100%;
+  gap: 1.5px;
+}
+.f1-dial-mid .f1-rpm-led {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.f1-dial-gear {
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 0.96;
+  color: #ffffff;
+}
+.f1-dial-mode {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #fbbf24;
+}
+.f1-dial-mode[data-tone='cyan'] { color: #22d3ee; text-shadow: 0 0 8px rgba(34, 211, 238, 0.55); }
+.f1-dial-mode[data-tone='cyan-dim'] { color: #7dd3fc; }
+.f1-dial-mode[data-tone='lime'] { color: #a3e635; text-shadow: 0 0 8px rgba(163, 230, 53, 0.5); }
+
+.f1-micro-pedals {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+  width: 100%;
+  margin-top: 1px;
+}
+.f1-micro-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.f1-micro-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+.f1-mid-pills {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+.f1-dial-pod .f1-drs-pill,
+.f1-dial-pod .f1-overtake-pill {
+  font-size: 8px;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.10);
+  color: #94a3b8;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.f1-dial-pod .f1-drs-pill[data-state='open'] {
+  background: #ec4899;
+  color: #ffffff;
+  border-color: #f472b6;
+}
+.f1-dial-pod .f1-overtake-pill[data-active='true'] {
+  background: #06b6d4;
+  color: #083344;
+  border-color: #22d3ee;
+}
+
+.f1-dial-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+}
+.f1-dial-pod .f1-strat-pill {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+  font-size: 9px;
+}
+.f1-dial-pod .f1-tyre-fitted {
+  color: #e2e8f0;
+  font-size: 9.5px;
+}
+

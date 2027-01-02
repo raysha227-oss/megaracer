@@ -42,22 +42,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   onSkipFormationLap,
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
-  const [towerOpen, setTowerOpen] = useState(false);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' && e.code !== 'Tab') return;
-      if (e.repeat) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
-      e.preventDefault();
-      setTowerOpen((v) => !v);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  const smoothedMapAngRef = useRef<number | null>(null);
 
   const speedRef = useRef<HTMLSpanElement | null>(null);
   const gearRef = useRef<HTMLSpanElement | null>(null);
@@ -68,6 +53,10 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const ersBarRef = useRef<HTMLDivElement | null>(null);
   const ersPctRef = useRef<HTMLSpanElement | null>(null);
   const ersStateRef = useRef<HTMLSpanElement | null>(null);
+  const battRingRef = useRef<SVGCircleElement | null>(null);
+  const rpmRingRef = useRef<SVGCircleElement | null>(null);
+  const dialModeRef = useRef<HTMLSpanElement | null>(null);
+  const smBadgeRef = useRef<HTMLSpanElement | null>(null);
   const overtakeBadgeRef = useRef<HTMLSpanElement | null>(null);
   const drsBadgeRef = useRef<HTMLSpanElement | null>(null);
   const offTrackBadgeRef = useRef<HTMLSpanElement | null>(null);
@@ -143,10 +132,49 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       if (ersPctRef.current) {
         ersPctRef.current.textContent = `${Math.round(f.ersCharge)}%`;
       }
+      const dialCirc = 2 * Math.PI * 34; // 213.628
+      const dialArc = dialCirc * 0.78;
+      if (battRingRef.current) {
+        const pct = clamp01(f.ersCharge / 100);
+        battRingRef.current.style.strokeDashoffset = `${dialArc * (1 - pct)}`;
+        battRingRef.current.dataset.state =
+          f.overtakeActive ? 'overtake' : f.superClipping ? 'superclip' : f.ersActiveState;
+      }
+      if (rpmRingRef.current) {
+        const rpmP = clamp01(f.rpmNorm);
+        rpmRingRef.current.style.strokeDashoffset = `${dialArc * (1 - rpmP)}`;
+        rpmRingRef.current.dataset.zone = rpmP > 0.88 ? 'red' : f.drsActive ? 'sm' : 'normal';
+      }
+      if (dialModeRef.current) {
+        if (f.overtakeActive) {
+          dialModeRef.current.textContent = 'OVERTAKE BOOST';
+          dialModeRef.current.dataset.tone = 'cyan';
+        } else if (f.superClipping) {
+          dialModeRef.current.textContent = 'SUPER CLIP';
+          dialModeRef.current.dataset.tone = 'lime';
+        } else if (f.ersActiveState === 'DEPLOYING') {
+          dialModeRef.current.textContent = 'DEPLOY';
+          dialModeRef.current.dataset.tone = 'cyan';
+        } else if (f.ersActiveState === 'CHARGING') {
+          dialModeRef.current.textContent = 'HARVESTING';
+          dialModeRef.current.dataset.tone = 'lime';
+        } else if (f.overtakeEligible) {
+          dialModeRef.current.textContent = 'OT AVAILABLE';
+          dialModeRef.current.dataset.tone = 'cyan-dim';
+        } else {
+          dialModeRef.current.textContent = 'BALANCED';
+          dialModeRef.current.dataset.tone = 'amber';
+        }
+      }
+      if (smBadgeRef.current) {
+        const smState = f.drsActive ? 'open' : f.drsAvailable ? 'avail' : 'off';
+        smBadgeRef.current.dataset.state = smState;
+        smBadgeRef.current.textContent = smState === 'open' ? 'S MODE' : smState === 'avail' ? 'SM [F]' : 'CM';
+      }
       if (ersStateRef.current) {
         ersStateRef.current.textContent =
-          f.ersActiveState === 'CHARGING' ? 'CHG' : f.ersActiveState === 'DEPLOYING' ? 'DEP' : 'BAL';
-        ersStateRef.current.dataset.state = f.ersActiveState;
+          f.superClipping ? 'CLIP' : f.ersActiveState === 'CHARGING' ? 'CHG' : f.ersActiveState === 'DEPLOYING' ? 'DEP' : 'BAL';
+        ersStateRef.current.dataset.state = f.superClipping ? 'CHARGING' : f.ersActiveState;
       }
       if (overtakeBadgeRef.current) {
         const otState = f.overtakeActive ? 'active' : f.overtakeEligible ? 'avail' : 'off';
@@ -347,11 +375,27 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             break;
           }
         }
-        const pIdx = Math.round(((playerTRef.current % 1) + 1) % 1 * nPts) % nPts;
-        const pNextIdx = (pIdx + 2) % nPts;
-        const fdx = path[pNextIdx][0] - path[pIdx][0];
-        const fdy = path[pNextIdx][1] - path[pIdx][1];
-        const forwardAng = Math.atan2(fdy, fdx);
+        // Continuous fractional-index track tangent + exponential shortest-angle smoothing (zero stutter!)
+        const fIdx = ((((playerTRef.current % 1) + 1) % 1) * nPts) % nPts;
+        const samplePath = (idxFloat: number): [number, number] => {
+          const wrapped = ((idxFloat % nPts) + nPts) % nPts;
+          const i0 = Math.floor(wrapped);
+          const i1 = (i0 + 1) % nPts;
+          const frac = wrapped - i0;
+          return [
+            path[i0][0] + (path[i1][0] - path[i0][0]) * frac,
+            path[i0][1] + (path[i1][1] - path[i0][1]) * frac,
+          ];
+        };
+        const [bx, by] = samplePath(fIdx - 0.8);
+        const [fx, fy] = samplePath(fIdx + 1.8);
+        const rawAng = Math.atan2(fy - by, fx - bx);
+        let forwardAng = rawAng;
+        if (smoothedMapAngRef.current !== null) {
+          const diff = Math.atan2(Math.sin(rawAng - smoothedMapAngRef.current), Math.cos(rawAng - smoothedMapAngRef.current));
+          forwardAng = smoothedMapAngRef.current + diff * 0.22;
+        }
+        smoothedMapAngRef.current = forwardAng;
         // Rotate so forward track points straight UP (-PI/2)
         const rot = -Math.PI * 0.5 - forwardAng;
         const cosR = Math.cos(rot);
@@ -506,46 +550,81 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       <canvas ref={tagsCanvasRef} className="f1-tags-canvas" aria-hidden="true" />
 
       <div className="f1-hud-root" aria-live="polite">
-        {/* TOP LEFT: Compact Dark F1 Tower + Left-Side Flags & Inline Penalty Pill */}
+        {/* TOP LEFT: Minimal Dark F1 26 Tower with Integrated Top Flag Status Banner */}
         <div className="f1-hud-top-left">
-          <div className="f1-left-row">
-            <div className="f1-tower-shell">
-              <div className="f1-tower-hdr">
-                <span className="mr-brand-pill-sm" title="MR Mega Racer">MR</span>
-                <span className="f1-tower-mode">
-                  {snap.sessionMode === 'RACE'
-                    ? 'RACE'
-                    : snap.sessionMode === 'QUALIFYING'
-                      ? 'QUALI'
-                      : 'PRAC'}
-                </span>
-                <span className="f1-tower-lap">
-                  L{snap.lap}/{snap.totalLaps}
+          <div className="f1-tower-shell">
+            {showFlag && (
+              <div
+                className={`f1-tower-flag-bar flag-${snap.flag.toLowerCase()}`}
+                role="status"
+                aria-label={`${snap.flag} flag`}
+              >
+                <span className="f1-tower-flag-label">
+                  {snap.flag === 'SC'
+                    ? snap.scPhase === 'IN_THIS_LAP'
+                      ? 'SC IN THIS LAP'
+                      : 'SAFETY CAR'
+                    : snap.flag === 'VSC'
+                      ? 'VIRTUAL SAFETY CAR'
+                      : snap.flag === 'YELLOW'
+                        ? snap.incidentSector
+                          ? `CAUTION · SECTOR ${snap.incidentSector}`
+                          : 'YELLOW FLAG'
+                        : snap.flag === 'BLUE'
+                          ? 'BLUE FLAG'
+                          : snap.flag === 'RED'
+                            ? 'RED FLAG'
+                            : snap.flag === 'BLACK_WHITE'
+                              ? 'BLACK & WHITE'
+                              : snap.flag === 'CHEQUERED'
+                                ? 'CHEQUERED FLAG'
+                                : snap.flag}
                 </span>
               </div>
+            )}
+            {!showFlag && snap.greenClearActive && snap.flag === 'GREEN' && (
+              <div className="f1-tower-flag-bar flag-green" role="status">
+                <span className="f1-tower-flag-label">GREEN · TRACK CLEAR</span>
+              </div>
+            )}
+            <div className="f1-tower-hdr">
+              <span className="mr-brand-pill-sm" title="MR Mega Racer">MR</span>
+              <span className="f1-tower-mode">
+                {snap.sessionMode === 'RACE'
+                  ? 'RACE'
+                  : snap.sessionMode === 'QUALIFYING'
+                    ? 'QUALI'
+                    : 'PRAC'}
+              </span>
+              <span className="f1-tower-lap">
+                L{snap.lap}/{snap.totalLaps}
+              </span>
+            </div>
 
-              {snap.timingTower && snap.timingTower.length > 0 && (() => {
-                const rows = snap.timingTower;
-                const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
-                const winStart = Math.max(0, Math.min(rows.length - 3, pIdx - 1));
-                const miniRows = rows.slice(winStart, winStart + 3);
-                const fmtRowVal = (row: typeof rows[number]) =>
-                  row.eliminated
-                    ? 'OUT'
-                    : row.retired
-                      ? 'DNF'
-                      : row.inPit
-                        ? 'PIT'
-                        : row.outLap && snap.sessionMode !== 'RACE'
-                          ? 'OUT'
-                          : row.pos === 1 && row.bestLapSec !== null
-                            ? formatLapTime(row.bestLapSec)
-                            : row.gapSec !== null
-                              ? `+${row.gapSec.toFixed(1)}`
-                              : '--';
-                return (
-                  <div className="f1-mini-tower" aria-label="Position tower">
-                    {miniRows.map((row) => (
+            {snap.timingTower && snap.timingTower.length > 0 && (() => {
+              const rows = snap.timingTower;
+              const pIdx = Math.max(0, rows.findIndex((r) => r.isPlayer));
+              const winStart = Math.max(0, Math.min(rows.length - 5, pIdx - 2));
+              const miniRows = rows.slice(winStart, winStart + 5);
+              const fmtRowVal = (row: typeof rows[number]) =>
+                row.eliminated
+                  ? 'OUT'
+                  : row.retired
+                    ? 'DNF'
+                    : row.inPit
+                      ? 'PIT'
+                      : row.outLap && snap.sessionMode !== 'RACE'
+                        ? 'OUT'
+                        : row.pos === 1 && row.bestLapSec !== null
+                          ? formatLapTime(row.bestLapSec)
+                          : row.gapSec !== null
+                            ? `+${row.gapSec.toFixed(1)}`
+                            : '--';
+              return (
+                <div className="f1-mini-tower" aria-label="Position tower">
+                  {miniRows.map((row) => {
+                    const comp = row.compound ?? 'MEDIUM';
+                    return (
                       <div
                         key={row.code}
                         className={`f1-mt-row ${row.isPlayer ? 'is-player' : ''} ${row.inDangerZone ? 'is-danger' : ''} ${row.eliminated ? 'is-eliminated' : ''}`}
@@ -553,143 +632,55 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                         <span className="f1-mt-pos">{row.pos}</span>
                         <i className="f1-mt-bar" style={{ background: row.teamHex }} />
                         <span className="f1-mt-code">{row.code}</span>
+                        <span
+                          className="f1-mt-tyre"
+                          style={{ borderColor: TYRE_DOT[comp], color: TYRE_DOT[comp] }}
+                          title={comp}
+                        >
+                          {comp[0]}
+                        </span>
                         <span className="f1-mt-gap">{fmtRowVal(row)}</span>
                       </div>
-                    ))}
-                    <button
-                      type="button"
-                      className="f1-mt-toggle"
-                      onClick={() => setTowerOpen((v) => !v)}
-                      aria-expanded={towerOpen}
-                      title="Toggle full standings (Tab)"
-                    >
-                      {towerOpen ? 'HIDE' : 'GRID'} <kbd>TAB</kbd>
-                    </button>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Compact Flag & Inline Penalty Badges tucked neatly beside the tower (zero top-center clutter!) */}
-            <div className="f1-left-alerts">
-              {showFlag && (
-                <FlagBadge
-                  flag={snap.flag}
-                  incidentSector={snap.incidentSector}
-                  scPhase={snap.scPhase}
-                />
-              )}
-              {snap.greenClearActive && snap.flag === 'GREEN' && (
-                <span className="f1-chip chip-green-clear">GREEN · TRACK CLEAR</span>
-              )}
-              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'OUT_LAP' && (
-                <span
-                  className="f1-chip"
-                  style={{ background: '#0ea5e9', color: '#ffffff' }}
-                >
-                  OUT LAP · RECHARGE
-                </span>
-              )}
-              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'FLYING' && (
-                <span
-                  className="f1-chip"
-                  style={{ background: '#7c3aed', color: '#ffffff' }}
-                >
-                  FLYING LAP
-                </span>
-              )}
-              {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'COOL_LAP' && (
-                <span
-                  className="f1-chip"
-                  style={{ background: '#f59e0b', color: '#0f172a' }}
-                >
-                  ABORTED · COOL LAP
-                </span>
-              )}
-              {snap.lappingCarAheadCode && snap.flag === 'GREEN' && (
-                <span className="f1-chip chip-blue-ahead">BLUE · LAPPING {snap.lappingCarAheadCode}</span>
-              )}
-              {snap.noOvertakeWarning && (
-                <span
-                  className={`f1-chip ${
-                    snap.noOvertakeWarning.includes('GIVE BACK') || snap.noOvertakeWarning.startsWith('DO NOT')
-                      ? 'chip-no-ot-crit'
-                      : 'chip-no-ot'
-                  }`}
-                >
-                  {snap.noOvertakeWarning}
-                </span>
-              )}
-              {snap.timePenaltySec > 0 && (
-                <span className="f1-pen-pill">+{snap.timePenaltySec}s</span>
-              )}
-              {snap.weather !== 'DRY' && (
-                <span className={`f1-chip weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
-              )}
-              <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
-                OFF TRACK
-              </span>
-              {snap.vscDeltaSec !== null && (
-                <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
-                  VSC {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(1)}s
-                </span>
-              )}
-              {snap.autopilotActive && <span className="f1-chip chip-autopilot">AUTO</span>}
-              {snap.lapInvalidated && !snap.autopilotActive && <span className="f1-chip chip-invalid">DEL</span>}
-              {snap.trackLimitWarnings > 0 && (
-                <span className="f1-chip chip-limits">TL {snap.trackLimitWarnings}/3</span>
-              )}
-            </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
-          {towerOpen && snap.timingTower && snap.timingTower.length > 0 && (
-            <div className="f1-timing-drawer-dark" aria-label="Live timing standings">
-              <div className="f1-tt-header-dark">
-                <span>BEST {formatLapTime(snap.playerBestLapSec ?? null)}</span>
-                <span>
-                  {snap.sessionMode === 'QUALIFYING' ? 'QUALI P1' : 'FL'}{' '}
-                  {formatLapTime(snap.sessionMode === 'QUALIFYING' ? snap.fastestQualiSec : snap.fastestLapSec)}
-                </span>
-              </div>
-              {snap.timingTower.map((row, i, arr) => {
-                const cutPos = snap.sessionMode === 'QUALIFYING' ? snap.qualiCutPosition ?? null : null;
-                const showCutLine =
-                  cutPos !== null &&
-                  row.pos > cutPos &&
-                  (i === 0 || arr[i - 1].pos <= cutPos);
-                return (
-                  <React.Fragment key={row.code}>
-                    {showCutLine && (
-                      <div className="f1-tt-cut-line">
-                        KNOCKOUT ZONE — TOP {cutPos}
-                      </div>
-                    )}
-                    {!showCutLine && i > 0 && row.pos - arr[i - 1].pos > 1 && <div className="f1-tt-sep-dark" />}
-                    <div
-                      className={`f1-tt-row-dark ${row.isPlayer ? 'is-player' : ''} ${row.inDangerZone ? 'is-danger' : ''} ${row.eliminated ? 'is-eliminated' : ''}`}
-                    >
-                      <span className="f1-tt-pos">{row.pos}</span>
-                      <i className="f1-tt-bar" style={{ background: row.teamHex }} />
-                      <span className="f1-tt-code">{row.isPlayer ? `${row.code}*` : row.code}</span>
-                      <span className="f1-tt-time">
-                        {row.eliminated
-                          ? 'OUT'
-                          : row.retired
-                            ? 'DNF'
-                            : row.inPit
-                              ? 'PIT'
-                              : row.pos === 1 && row.bestLapSec !== null
-                                ? formatLapTime(row.bestLapSec)
-                                : row.gapSec !== null
-                                  ? `+${row.gapSec.toFixed(1)}`
-                                  : '--'}
-                      </span>
-                    </div>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          )}
+          <div className="f1-left-alerts">
+            {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'OUT_LAP' && (
+              <span className="f1-chip f1-chip-dark chip-sky">OUT LAP · RECHARGE</span>
+            )}
+            {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'FLYING' && (
+              <span className="f1-chip f1-chip-dark chip-purple">FLYING LAP</span>
+            )}
+            {snap.sessionMode === 'QUALIFYING' && snap.qualiRunState === 'COOL_LAP' && (
+              <span className="f1-chip f1-chip-dark chip-amber">ABORTED · COOL LAP</span>
+            )}
+            {snap.lappingCarAheadCode && snap.flag === 'GREEN' && (
+              <span className="f1-chip chip-blue-ahead">BLUE · LAPPING {snap.lappingCarAheadCode}</span>
+            )}
+            {snap.timePenaltySec > 0 && (
+              <span className="f1-pen-pill">PENALTY +{snap.timePenaltySec}s</span>
+            )}
+            {snap.weather !== 'DRY' && (
+              <span className={`f1-chip f1-chip-dark weather-${snap.weather.toLowerCase()}`}>{snap.weather}</span>
+            )}
+            <span ref={offTrackBadgeRef} className="f1-chip chip-offtrack" data-active="false">
+              OFF TRACK
+            </span>
+            {snap.vscDeltaSec !== null && (
+              <span className={`f1-chip ${snap.vscDeltaSec >= 0 ? 'chip-vsc-ok' : 'chip-penalty'}`}>
+                VSC {snap.vscDeltaSec >= 0 ? '+' : ''}{snap.vscDeltaSec.toFixed(1)}s
+              </span>
+            )}
+            {snap.autopilotActive && <span className="f1-chip f1-chip-dark chip-autopilot">AUTO</span>}
+            {snap.lapInvalidated && !snap.autopilotActive && <span className="f1-chip chip-invalid">LAP DEL</span>}
+            {snap.trackLimitWarnings > 0 && (
+              <span className="f1-chip f1-chip-dark chip-limits">TL {snap.trackLimitWarnings}/3</span>
+            )}
+          </div>
         </div>
 
         {/* TOP CENTER: Completely Open Sky during normal driving (Start Lights / Formation / Pit Pod / Pit Banner only!) */}
@@ -793,10 +784,29 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
 
           {pitBanner && <div className={`f1-pit-banner ${pitBanner.tone}`}>{pitBanner.label}</div>}
+          {snap.noOvertakeWarning && (
+            <div
+              className={`f1-rc-bar ${
+                snap.noOvertakeWarning.includes('GIVE BACK') || snap.noOvertakeWarning.startsWith('DO NOT')
+                  ? 'tone-pen'
+                  : 'tone-warn'
+              }`}
+              role="status"
+            >
+              <span className="f1-rc-fia">FIA</span>
+              <span className="f1-rc-sep" />
+              <span className="f1-rc-tag">RACE CONTROL</span>
+              <span className="f1-rc-sep" />
+              <span className="f1-rc-msg">{snap.noOvertakeWarning}</span>
+            </div>
+          )}
           {snap.stewardNotice && (
-            <div className={`f1-steward-notice tone-${snap.stewardNotice.tone}`} role="status">
-              <span className="f1-steward-tag">FIA STEWARDS</span>
-              <span>{snap.stewardNotice.text}</span>
+            <div className={`f1-rc-bar tone-${snap.stewardNotice.tone}`} role="status">
+              <span className="f1-rc-fia">FIA</span>
+              <span className="f1-rc-sep" />
+              <span className="f1-rc-tag">RACE CONTROL</span>
+              <span className="f1-rc-sep" />
+              <span className="f1-rc-msg">{snap.stewardNotice.text}</span>
             </div>
           )}
           {snap.rewards.lastRewardBanner && (
@@ -805,8 +815,19 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <SteerSensToast sens={snap.steerSensitivity} />
         </div>
 
-        {/* Fixed-position proximity radar (auto-hides cleanly with zero layout jump!) */}
-        <div ref={rearMirrorWrapRef} className="f1-rear-mirror-wrap" data-active="false" aria-label="Proximity radar">
+        {/* Fixed-position proximity radar (auto-hides cleanly during start lights/formation lap with zero overlap!) */}
+        <div
+          ref={rearMirrorWrapRef}
+          className="f1-rear-mirror-wrap"
+          data-active="false"
+          data-suppressed={
+            snap.startLightsState.phase !== 'HIDDEN' ||
+            (snap.formationPhase !== undefined && snap.formationPhase !== 'NONE')
+              ? 'true'
+              : 'false'
+          }
+          aria-label="Proximity radar"
+        >
           <canvas ref={rearCanvasRef} width={132} height={132} />
         </div>
 
@@ -869,7 +890,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
             </button>
           )}
 
-          {showDamageDiagram && <F1DamagePanel dmg={dmg} />}
+          {showDamageDiagram && <F1DamagePanel dmg={dmg} compound={snap.currentTyre} />}
         </div>
 
         {/* BOTTOM LEFT: Zoomed Heading-Up Upcoming-Turns Map (F1 25 style) + Radio + Controls */}
@@ -933,73 +954,126 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM RIGHT: Compact Speed, Gear, 15-LED RPM, THR/BRK/ERS & 2026 SM/OT Pills */}
+        {/* BOTTOM RIGHT: Official F1 26 Minimal Dual-Dial Telemetry Pod */}
         <div className="f1-hud-bottom-right">
-          <div className="f1-card f1-telemetry-cluster">
-            <div className="f1-rpm-strip" aria-hidden="true">
-              {Array.from({ length: 15 }, (_, i) => (
-                <span
-                  key={i}
-                  ref={(el) => {
-                    rpmSegRefs.current[i] = el;
-                  }}
-                  className={`f1-rpm-led ${i < 5 ? 'led-green' : i < 10 ? 'led-red' : 'led-cyan'}`}
-                  data-lit="false"
-                />
-              ))}
+          <div className="f1-dial-pod">
+            <div className="f1-dial-main-row">
+              {/* LEFT DIAL: BATT circular gauge */}
+              <div className="f1-dial-unit f1-dial-batt">
+                <svg viewBox="0 0 84 84" className="f1-dial-svg" aria-hidden="true">
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="34"
+                    className="f1-dial-track"
+                    strokeDasharray="166.63 213.63"
+                    transform="rotate(130 42 42)"
+                  />
+                  <circle
+                    ref={battRingRef}
+                    cx="42"
+                    cy="42"
+                    r="34"
+                    className="f1-dial-arc f1-batt-arc"
+                    data-state="BALANCED"
+                    strokeDasharray="166.63 213.63"
+                    strokeDashoffset="16.66"
+                    transform="rotate(130 42 42)"
+                  />
+                </svg>
+                <div className="f1-dial-center">
+                  <span className="f1-dial-kicker">BATT</span>
+                  <span ref={ersPctRef} className="f1-dial-num-sm">90%</span>
+                  <span ref={ersStateRef} className="f1-dial-sub" data-state="BALANCED" title="Cycle ERS Mode (E)">
+                    BAL
+                  </span>
+                </div>
+              </div>
+
+              {/* CENTER: 15 shift LEDs + Gear + Mode Text + Dual THR/BRK Micro-Bars */}
+              <div className="f1-dial-mid">
+                <div className="f1-rpm-strip" aria-hidden="true">
+                  {Array.from({ length: 15 }, (_, i) => (
+                    <span
+                      key={i}
+                      ref={(el) => {
+                        rpmSegRefs.current[i] = el;
+                      }}
+                      className={`f1-rpm-led ${i < 5 ? 'led-green' : i < 10 ? 'led-red' : 'led-cyan'}`}
+                      data-lit="false"
+                    />
+                  ))}
+                </div>
+                <span ref={gearRef} className="f1-dial-gear">N</span>
+                <span ref={dialModeRef} className="f1-dial-mode" data-tone="amber">
+                  BALANCED
+                </span>
+                <div className="f1-micro-pedals">
+                  <div className="f1-micro-track" title="Throttle">
+                    <div ref={throttleBarRef} className="f1-micro-fill fill-throttle" />
+                  </div>
+                  <div className="f1-micro-track" title="Brake">
+                    <div ref={brakeBarRef} className="f1-micro-fill fill-brake" />
+                  </div>
+                </div>
+                <div className="f1-mid-pills">
+                  <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false" title="2026 Overtake / Deploy Push (Space)">
+                    OT
+                  </span>
+                  <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off" title="Close Active Aero (F) · Auto-opens in SM zones">
+                    CM
+                  </span>
+                </div>
+              </div>
+
+              {/* RIGHT DIAL: SPEED + RPM circular gauge + magenta S MODE badge */}
+              <div className="f1-dial-unit f1-dial-speed">
+                <svg viewBox="0 0 84 84" className="f1-dial-svg" aria-hidden="true">
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="34"
+                    className="f1-dial-track"
+                    strokeDasharray="166.63 213.63"
+                    transform="rotate(130 42 42)"
+                  />
+                  <circle
+                    ref={rpmRingRef}
+                    cx="42"
+                    cy="42"
+                    r="34"
+                    className="f1-dial-arc f1-rpm-arc"
+                    data-zone="normal"
+                    strokeDasharray="166.63 213.63"
+                    strokeDashoffset="166.63"
+                    transform="rotate(130 42 42)"
+                  />
+                </svg>
+                <div className="f1-dial-center">
+                  <span ref={speedRef} className="f1-dial-speed-num">0</span>
+                  <span className="f1-dial-unit-lbl">{unit}</span>
+                </div>
+                <span ref={smBadgeRef} className="f1-sm-badge" data-state="off">
+                  CM
+                </span>
+              </div>
             </div>
 
-            <div className="f1-speed-gear-row">
-              <div className="f1-speed-block">
-                <span ref={speedRef} className="f1-speed-num">0</span>
-                <span className="f1-speed-unit">{unit}</span>
-              </div>
-              <div className="f1-gear-block">
-                <span className="f1-label">GEAR</span>
-                <span ref={gearRef} className="f1-gear-num">N</span>
-              </div>
-            </div>
-
-            <div className="f1-pedal-row">
-              <span className="f1-bar-label">THR</span>
-              <div className="f1-bar-track">
-                <div ref={throttleBarRef} className="f1-bar-fill fill-throttle" />
-              </div>
-              <span ref={throttlePctRef} className="f1-bar-pct">0%</span>
-            </div>
-
-            <div className="f1-pedal-row">
-              <span className="f1-bar-label">BRK</span>
-              <div className="f1-bar-track">
-                <div ref={brakeBarRef} className="f1-bar-fill fill-brake" />
-              </div>
-              <span ref={brakePctRef} className="f1-bar-pct">0%</span>
-            </div>
-
-            <div className="f1-pedal-row">
-              <span className="f1-bar-label">ERS</span>
-              <div className="f1-bar-track">
-                <div ref={ersBarRef} className="f1-bar-fill fill-ers" data-state="BALANCED" />
-              </div>
-              <span ref={ersPctRef} className="f1-bar-pct">90%</span>
-            </div>
-
-            <div className="f1-cluster-footer">
-              <span ref={ersStateRef} className="f1-ers-state-pill" data-state="BALANCED" title="Cycle ERS Mode (E)">
-                BAL
-              </span>
+            <div className="f1-dial-footer">
               <span className="f1-strat-pill" title="Engine Strategy Rotary (keys 1–9, 0)">
                 STRAT {(snap.stratMode ?? 5) === 10 ? 0 : (snap.stratMode ?? 5)} · {snap.stratLabel ?? 'STD'}
-              </span>
-              <span ref={drsBadgeRef} className="f1-drs-pill" data-state="off" title="Close Active Aero (F) · Auto-opens in SM zones">
-                CM
-              </span>
-              <span ref={overtakeBadgeRef} className="f1-overtake-pill" data-active="false" title="2026 Overtake / Deploy Push (Space)">
-                OT
               </span>
               <span className="f1-tyre-fitted">
                 <i className="f1-tyre-dot" style={{ background: TYRE_DOT[snap.currentTyre] }} />
                 {snap.currentTyre[0]} {Math.round(100 - snap.tyreWearPct)}%
+                {typeof dmg.tyreTempC === 'number' && (() => {
+                  const th = tyreTempColor(dmg.tyreTempC, snap.currentTyre);
+                  return (
+                    <span className="f1-tyre-temp-inline" style={{ color: th.color }}>
+                      {Math.round(dmg.tyreTempC)}°
+                    </span>
+                  );
+                })()}
               </span>
             </div>
           </div>
@@ -1087,6 +1161,29 @@ function dmgColor(val: number): string {
   return '#22c55e';
 }
 
+function tyreTempColor(
+  tempC: number,
+  compound: CalmHudSnapshot['currentTyre']
+): { color: string; label: 'COLD' | 'OPT' | 'WARM' | 'HOT' } {
+  if (compound === 'WET') {
+    if (tempC < 50) return { color: '#38bdf8', label: 'COLD' };
+    if (tempC <= 82) return { color: '#22c55e', label: 'OPT' };
+    if (tempC <= 95) return { color: '#f97316', label: 'WARM' };
+    return { color: '#ef4444', label: 'HOT' };
+  }
+  if (compound === 'INTER') {
+    if (tempC < 60) return { color: '#38bdf8', label: 'COLD' };
+    if (tempC <= 92) return { color: '#22c55e', label: 'OPT' };
+    if (tempC <= 105) return { color: '#f97316', label: 'WARM' };
+    return { color: '#ef4444', label: 'HOT' };
+  }
+  if (tempC < 74) return { color: '#38bdf8', label: 'COLD' };
+  if (tempC < 82) return { color: '#60a5fa', label: 'COLD' };
+  if (tempC <= 106) return { color: '#22c55e', label: 'OPT' };
+  if (tempC <= 116) return { color: '#f97316', label: 'WARM' };
+  return { color: '#ef4444', label: 'HOT' };
+}
+
 const TyreWearRing: React.FC<{ wear: number; label: string }> = ({ wear, label }) => {
   const pct = Math.round(Math.max(0, Math.min(1, wear)) * 100);
   const r = 16;
@@ -1096,7 +1193,7 @@ const TyreWearRing: React.FC<{ wear: number; label: string }> = ({ wear, label }
   return (
     <div className="f1-tyre-ring-widget" aria-label={`${label} tyre wear ${pct}%`}>
       <svg width="42" height="42" viewBox="0 0 42 42">
-        <circle cx="21" cy="21" r={r} fill="rgba(15,23,42,0.72)" stroke="rgba(148,163,184,0.28)" strokeWidth="3.2" />
+        <circle cx="21" cy="21" r={r} fill="rgba(15,23,42,0.28)" stroke="rgba(255,255,255,0.22)" strokeWidth="3.2" />
         <circle
           cx="21"
           cy="21"
@@ -1108,7 +1205,7 @@ const TyreWearRing: React.FC<{ wear: number; label: string }> = ({ wear, label }
           strokeLinecap="round"
           transform="rotate(-90 21 21)"
         />
-        <text x="21" y="24" textAnchor="middle" fontSize="10" fontWeight="800" fill="#f8fafc">
+        <text x="21" y="24" textAnchor="middle" fontSize="10" fontWeight="700" fill="#f8fafc">
           {pct}%
         </text>
       </svg>
@@ -1116,7 +1213,10 @@ const TyreWearRing: React.FC<{ wear: number; label: string }> = ({ wear, label }
   );
 };
 
-const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) => {
+const F1DamagePanel: React.FC<{
+  dmg: CalmHudSnapshot['damage'];
+  compound: CalmHudSnapshot['currentTyre'];
+}> = ({ dmg, compound }) => {
   const fwL = dmg.frontWingDamageL ?? dmg.frontWingDamage;
   const fwR = dmg.frontWingDamageR ?? dmg.frontWingDamage;
   const rw = dmg.rearWingDamage ?? 0;
@@ -1126,6 +1226,12 @@ const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) =>
   const [sFL, sFR, sRL, sRR] = dmg.suspensionDamage ?? [0, 0, 0, 0];
   const [wFL, wFR, wRL, wRR] = dmg.tyreWearWheels ?? [0, 0, 0, 0];
   const flatSpot = dmg.tyreFlatSpot ?? 0;
+  const thermal =
+    typeof dmg.tyreTempC === 'number'
+      ? tyreTempColor(dmg.tyreTempC, compound)
+      : { color: '#22c55e', label: 'OPT' as const };
+  const tyreFill = (s: number, w: number) =>
+    dmg.puncture || Math.max(s, w, flatSpot * 0.8) >= 0.72 ? '#dc2626' : thermal.color;
 
   return (
     <div className="f1-card f1-damage-card-f125">
@@ -1136,28 +1242,28 @@ const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) =>
 
       <svg width="68" height="114" viewBox="0 0 68 114" className="f1-damage-svg" aria-label="Car component damage diagram">
         {/* Flat stepped 2026 floor / underbody */}
-        <path d="M22 30 L46 30 L48 82 L40 94 L28 94 L20 82 Z" fill="rgba(15,23,42,0.75)" stroke={dmgColor(floor)} strokeWidth="1.8" />
+        <path d="M22 30 L46 30 L48 82 L40 94 L28 94 L20 82 Z" fill="rgba(15,23,42,0.28)" stroke={dmgColor(floor)} strokeWidth="1.8" />
         {/* Sidepods L & R */}
-        <path d="M16 38 L26 35 L26 70 L18 68 Z" fill={dmgColor(spL)} fillOpacity="0.82" stroke="#0f172a" strokeWidth="1" />
-        <path d="M52 38 L42 35 L42 70 L50 68 Z" fill={dmgColor(spR)} fillOpacity="0.82" stroke="#0f172a" strokeWidth="1" />
+        <path d="M16 38 L26 35 L26 70 L18 68 Z" fill={dmgColor(spL)} fillOpacity="0.80" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
+        <path d="M52 38 L42 35 L42 70 L50 68 Z" fill={dmgColor(spR)} fillOpacity="0.80" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
         {/* Narrow 2026 nose & monocoque */}
-        <path d="M31 12 L37 12 L39 42 L39 78 L29 78 L29 42 Z" fill={dmgColor(Math.max(floor * 0.6, dmg.overheatLevel * 0.5))} fillOpacity="0.7" stroke="#e2e8f0" strokeWidth="1" />
+        <path d="M31 12 L37 12 L39 42 L39 78 L29 78 L29 42 Z" fill={dmgColor(Math.max(floor * 0.6, dmg.overheatLevel * 0.5))} fillOpacity="0.65" stroke="rgba(248,250,252,0.75)" strokeWidth="1" />
         {/* Front wing L & R */}
-        <path d="M6 10 L32 8 L32 16 L8 18 Z" fill={dmgColor(fwL)} stroke="#0f172a" strokeWidth="1" />
-        <path d="M62 10 L36 8 L36 16 L60 18 Z" fill={dmgColor(fwR)} stroke="#0f172a" strokeWidth="1" />
+        <path d="M6 10 L32 8 L32 16 L8 18 Z" fill={dmgColor(fwL)} stroke="rgba(15,23,42,0.55)" strokeWidth="0.8" />
+        <path d="M62 10 L36 8 L36 16 L60 18 Z" fill={dmgColor(fwR)} stroke="rgba(15,23,42,0.55)" strokeWidth="0.8" />
         {/* Suspension wishbones */}
-        <line x1="16" y1="25" x2="29" y2="28" stroke={dmgColor(sFL)} strokeWidth="2.8" />
-        <line x1="52" y1="25" x2="39" y2="28" stroke={dmgColor(sFR)} strokeWidth="2.8" />
-        <line x1="16" y1="84" x2="28" y2="82" stroke={dmgColor(sRL)} strokeWidth="2.8" />
-        <line x1="52" y1="84" x2="40" y2="82" stroke={dmgColor(sRR)} strokeWidth="2.8" />
-        {/* 2026 tyres */}
-        <rect x="6" y="19" width="10" height="16" rx="2.5" fill={dmgColor(Math.max(sFL, wFL, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
-        <rect x="52" y="19" width="10" height="16" rx="2.5" fill={dmgColor(Math.max(sFR, wFR, flatSpot * 0.8))} stroke="#0f172a" strokeWidth="1" />
-        <rect x="5" y="75" width="12" height="19" rx="2.5" fill={dmgColor(Math.max(sRL, wRL))} stroke="#0f172a" strokeWidth="1" />
-        <rect x="51" y="75" width="12" height="19" rx="2.5" fill={dmgColor(Math.max(sRR, wRR))} stroke="#0f172a" strokeWidth="1" />
+        <line x1="16" y1="25" x2="29" y2="28" stroke={dmgColor(sFL)} strokeWidth="2.6" />
+        <line x1="52" y1="25" x2="39" y2="28" stroke={dmgColor(sFR)} strokeWidth="2.6" />
+        <line x1="16" y1="84" x2="28" y2="82" stroke={dmgColor(sRL)} strokeWidth="2.6" />
+        <line x1="52" y1="84" x2="40" y2="82" stroke={dmgColor(sRR)} strokeWidth="2.6" />
+        {/* 2026 tyres colored by thermal window (cold=blue, opt=green, hot=red) */}
+        <rect x="6" y="19" width="10" height="16" rx="2.5" fill={tyreFill(sFL, wFL)} stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+        <rect x="52" y="19" width="10" height="16" rx="2.5" fill={tyreFill(sFR, wFR)} stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+        <rect x="5" y="75" width="12" height="19" rx="2.5" fill={tyreFill(sRL, wRL)} stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+        <rect x="51" y="75" width="12" height="19" rx="2.5" fill={tyreFill(sRR, wRR)} stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
         {/* 3-element active rear wing */}
-        <rect x="17" y="96" width="34" height="10" rx="2" fill={dmgColor(rw)} stroke="#0f172a" strokeWidth="1" />
-        <line x1="18" y1="101" x2="50" y2="101" stroke="#0f172a" strokeWidth="1" />
+        <rect x="17" y="96" width="34" height="10" rx="2" fill={dmgColor(rw)} stroke="rgba(15,23,42,0.55)" strokeWidth="0.8" />
+        <line x1="18" y1="101" x2="50" y2="101" stroke="rgba(15,23,42,0.45)" strokeWidth="1" />
       </svg>
 
       <div className="f1-dmg-rings-col">
@@ -1166,8 +1272,9 @@ const F1DamagePanel: React.FC<{ dmg: CalmHudSnapshot['damage'] }> = ({ dmg }) =>
       </div>
 
       {typeof dmg.tyreTempC === 'number' && (
-        <div className="f1-dmg-temp-foot">
-          {dmg.puncture ? 'PUNCTURE' : dmg.breakdownLabel ?? `TYRE ${Math.round(dmg.tyreTempC)}°C`}
+        <div className="f1-dmg-temp-foot" style={{ color: dmg.puncture ? '#fca5a5' : thermal.color }}>
+          <span className="f1-temp-dot" style={{ background: dmg.puncture ? '#ef4444' : thermal.color }} />
+          {dmg.puncture ? 'PUNCTURE' : dmg.breakdownLabel ?? `TYRE ${Math.round(dmg.tyreTempC)}°C · ${thermal.label}`}
         </div>
       )}
     </div>

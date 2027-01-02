@@ -12,7 +12,7 @@ import { F1BroadcastHud } from './hud/F1BroadcastHud';
 import { createHudBridge, type AiDifficulty, type CalmHudSnapshot, type PowerMode } from './hud/hudTypes';
 import { F1GameEngine } from './engine/gameEngine';
 import type { FullTeamEntry } from './ai/raceControl';
-import type { TrackData2026 } from './track/trackRuntime2026';
+import { getDefaultTimeOfDay, type TimeOfDay, type TrackData2026 } from './track/trackRuntime2026';
 
 const ALL_TRACKS = tracksJson.tracks as unknown as TrackData2026[];
 const ALL_TEAMS = teamsJson.teams as unknown as FullTeamEntry[];
@@ -186,9 +186,9 @@ const GameViewport: React.FC<{
     config.tcAbsLevel ?? (config.assistMode === 'SIM' ? 'OFF' : config.assistMode === 'EASY' ? 'HIGH' : 'LOW')
   );
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(config.aiDifficulty ?? 'REAL');
-  const [briefingOpen, setBriefingOpen] = useState<boolean>(
-    !debugCam && (config.sessionMode === 'RACE' || config.sessionMode === 'QUALIFYING')
-  );
+  const defaultTod = useMemo(() => getDefaultTimeOfDay(config.track.id), [config.track.id]);
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>(defaultTod);
+  const [briefingOpen, setBriefingOpen] = useState<boolean>(!debugCam);
   const [startingTyre, setStartingTyre] = useState<'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET'>(
     config.sessionMode === 'QUALIFYING' ? 'SOFT' : 'MEDIUM'
   );
@@ -214,6 +214,8 @@ const GameViewport: React.FC<{
     });
     engineRef.current = engine;
     setInitialSnap(engine.getInitialSnapshot());
+    setBriefingOpen(engine.isPreGridBriefingActive());
+    setTimeOfDay(engine.getTimeOfDay());
 
     return () => {
       engine.dispose();
@@ -286,96 +288,189 @@ const GameViewport: React.FC<{
         />
       )}
 
-      {briefingOpen && !debugCam && initialSnap && (
-        <div className="f1-briefing-overlay" role="dialog" aria-modal="true" aria-label="Pre-Session Briefing">
-          <div className="f1-briefing-card">
-            <div className="f1-briefing-header">
-              <div>
-                <div className="f1-briefing-kicker">
-                  R{config.track.round} · {config.sessionMode === 'RACE' ? 'PRE-RACE GRID BRIEFING' : 'QUALIFYING BRIEFING'}
-                </div>
-                <h2>{config.track.name}</h2>
-              </div>
-              <div className="f1-briefing-wx">
-                <span className={`f1-wx-badge wx-${(initialSnap.weather ?? 'DRY').toLowerCase()}`}>
-                  {initialSnap.weather ?? 'DRY'}
-                </span>
-                <span>AIR {initialSnap.airTempC ?? 24}°C</span>
-                <span>TRACK {initialSnap.trackTempC ?? 36}°C</span>
-                <span>RAIN {initialSnap.rainChancePct ?? 0}%</span>
-              </div>
-            </div>
-
-            <div className="f1-briefing-label">
-              SELECT STARTING TYRE COMPOUND
-            </div>
-            <div className="f1-tyre-picker-row">
-              {([
-                { id: 'SOFT', letter: 'S', color: '#ef4444', grip: 'MAX GRIP', stint: 'SHORT STINT' },
-                { id: 'MEDIUM', letter: 'M', color: '#facc15', grip: 'BALANCED', stint: 'MED STINT' },
-                { id: 'HARD', letter: 'H', color: '#f8fafc', grip: 'DURABLE', stint: 'LONG STINT' },
-                { id: 'INTER', letter: 'I', color: '#22c55e', grip: 'DAMP TRACK', stint: 'INTERMEDIATE' },
-                { id: 'WET', letter: 'W', color: '#3b82f6', grip: 'HEAVY RAIN', stint: 'FULL WET' },
-              ] as const).map((ty) => {
-                const wx = initialSnap.weather ?? 'DRY';
-                const isRec =
-                  wx === 'WET'
-                    ? ty.id === 'WET'
-                    : wx === 'DAMP'
-                      ? ty.id === 'INTER'
-                      : config.sessionMode === 'QUALIFYING'
-                        ? ty.id === 'SOFT'
-                        : ty.id === 'MEDIUM';
-                return (
-                  <button
-                    key={ty.id}
-                    type="button"
-                    className={`f1-tyre-choice ${startingTyre === ty.id ? 'active' : ''}`}
-                    onClick={() => setStartingTyre(ty.id)}
-                  >
-                    {isRec && <span className="f1-tyre-rec">REC</span>}
-                    <span className="f1-tyre-ring" style={{ borderColor: ty.color, color: ty.color }}>
-                      {ty.letter}
+      {briefingOpen && !debugCam && initialSnap && (() => {
+        const wx = initialSnap.weather ?? 'DRY';
+        const rainPct = initialSnap.rainChancePct ?? 0;
+        const airC = initialSnap.airTempC ?? 24;
+        const trackC = initialSnap.trackTempC ?? 36;
+        const td = ALL_TRACKS.find((t) => t.id === config.track.id);
+        const estMin = Math.max(2, Math.round((config.lapsToRun * (td ? td.lengthKm * 16.5 : 90)) / 60));
+        const windKmh = 8 + ((config.track.round * 3) % 12);
+        const windDirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+        const windDir = windDirs[config.track.round % windDirs.length];
+        const gripLabel = wx === 'WET' ? 'LOW' : wx === 'DAMP' ? 'MEDIUM' : 'HIGH';
+        const localTimeLabel = timeOfDay === 'NIGHT' ? '20:00 LOCAL' : timeOfDay === 'SUNSET' ? '17:00 LOCAL' : '15:00 LOCAL';
+        const sessionLabel =
+          config.sessionMode === 'RACE'
+            ? 'PRE-RACE GRID BRIEFING'
+            : config.sessionMode === 'QUALIFYING'
+              ? 'QUALIFYING BRIEFING'
+              : 'PRACTICE BRIEFING';
+        return (
+          <div className="f1-briefing-overlay" role="dialog" aria-modal="true" aria-label="Pre-Session Briefing">
+            <div className="f1-briefing-card">
+              <div className="f1-briefing-header">
+                <div className="f1-briefing-title-col">
+                  <div className="f1-briefing-kicker">
+                    R{config.track.round} · {sessionLabel}
+                  </div>
+                  <h2>{config.track.name}</h2>
+                  <div className="f1-briefing-meta-row">
+                    <span>{localTimeLabel}</span>
+                    <span>·</span>
+                    <span>
+                      {config.sessionMode === 'PRACTICE'
+                        ? 'FREE RUNNING'
+                        : `${config.lapsToRun} LAPS · EST. ${estMin} MIN`}
                     </span>
-                    <strong>{ty.id}</strong>
-                    <small>{ty.grip}</small>
-                    <small className="f1-tyre-stint">{ty.stint}</small>
-                  </button>
-                );
-              })}
-            </div>
+                    {config.sessionMode === 'RACE' && (
+                      <>
+                        <span>·</span>
+                        <span>GRID P{initialSnap.position}</span>
+                      </>
+                    )}
+                  </div>
 
-            <div className="f1-briefing-actions">
-              {config.sessionMode === 'RACE' && (
+                  <div className="f1-tod-row" role="group" aria-label="Time of day">
+                    {([
+                      { id: 'NOON', label: 'Noon · 15:00' },
+                      { id: 'SUNSET', label: 'Sunset · 17:00' },
+                      { id: 'NIGHT', label: 'Night · 20:00' },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`f1-tod-btn ${timeOfDay === opt.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setTimeOfDay(opt.id);
+                          engineRef.current?.setTimeOfDay(opt.id);
+                        }}
+                      >
+                        {opt.label}
+                        {defaultTod === opt.id && <span className="f1-tod-def">F1</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="f1-briefing-radar-wrap">
+                  <div className="f1-radar-box" aria-label="Weather radar">
+                    <svg width="88" height="88" viewBox="0 0 88 88">
+                      <circle cx="44" cy="44" r="41" fill="rgba(15,23,42,0.52)" stroke="rgba(148,163,184,0.32)" strokeWidth="1" />
+                      <circle cx="44" cy="44" r="28" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="0.8" strokeDasharray="3 3" />
+                      <circle cx="44" cy="44" r="14" fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="0.8" />
+                      <line x1="44" y1="3" x2="44" y2="85" stroke="rgba(148,163,184,0.16)" strokeWidth="0.7" />
+                      <line x1="3" y1="44" x2="85" y2="44" stroke="rgba(148,163,184,0.16)" strokeWidth="0.7" />
+                      {rainPct >= 15 && (
+                        <>
+                          <ellipse cx="56" cy="30" rx={10 + rainPct * 0.12} ry={8 + rainPct * 0.08} fill="rgba(56,189,248,0.28)" />
+                          <ellipse cx="60" cy="32" rx={5 + rainPct * 0.07} ry={4 + rainPct * 0.05} fill="rgba(34,197,94,0.34)" />
+                        </>
+                      )}
+                      {rainPct >= 50 && (
+                        <ellipse cx="32" cy="54" rx="14" ry="9" fill="rgba(59,130,246,0.35)" />
+                      )}
+                      <circle cx="44" cy="44" r="2.4" fill="#facc15" />
+                      <g className="f1-radar-sweep">
+                        <path d="M44,44 L44,4 A40,40 0 0,1 72,16 Z" fill="rgba(56,189,248,0.24)" />
+                      </g>
+                    </svg>
+                  </div>
+                  <div className="f1-briefing-wx-grid">
+                    <span className={`f1-wx-badge wx-${wx.toLowerCase()}`}>{wx}</span>
+                    <span>AIR <strong>{airC}°C</strong></span>
+                    <span>TRACK <strong>{trackC}°C</strong></span>
+                    <span>RAIN <strong>{rainPct}%</strong></span>
+                    <span>WIND <strong>{windKmh} {windDir}</strong></span>
+                    <span>GRIP <strong>{gripLabel}</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="f1-briefing-label">
+                STARTING TYRE COMPOUND · CLICK TO FIT ON GRID
+              </div>
+              <div className="f1-tyre-picker-row">
+                {([
+                  { id: 'SOFT', letter: 'S', color: '#ef4444', grip: 'MAX GRIP', stint: 'SHORT STINT' },
+                  { id: 'MEDIUM', letter: 'M', color: '#facc15', grip: 'BALANCED', stint: 'MED STINT' },
+                  { id: 'HARD', letter: 'H', color: '#f8fafc', grip: 'DURABLE', stint: 'LONG STINT' },
+                  { id: 'INTER', letter: 'I', color: '#22c55e', grip: 'DAMP TRACK', stint: 'INTERMEDIATE' },
+                  { id: 'WET', letter: 'W', color: '#3b82f6', grip: 'HEAVY RAIN', stint: 'FULL WET' },
+                ] as const).map((ty) => {
+                  const isRec =
+                    wx === 'WET'
+                      ? ty.id === 'WET'
+                      : wx === 'DAMP'
+                        ? ty.id === 'INTER'
+                        : config.sessionMode === 'QUALIFYING'
+                          ? ty.id === 'SOFT'
+                          : ty.id === 'MEDIUM';
+                  return (
+                    <button
+                      key={ty.id}
+                      type="button"
+                      className={`f1-tyre-choice ${startingTyre === ty.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setStartingTyre(ty.id);
+                        engineRef.current?.previewStartingCompound(ty.id);
+                      }}
+                    >
+                      {isRec && <span className="f1-tyre-rec">REC</span>}
+                      <span className="f1-tyre-ring" style={{ borderColor: ty.color, color: ty.color }}>
+                        {ty.letter}
+                      </span>
+                      <strong>{ty.id}</strong>
+                      <small>{ty.grip}</small>
+                      <small className="f1-tyre-stint">{ty.stint}</small>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="f1-briefing-actions f1-briefing-actions-split">
                 <button
                   type="button"
-                  className={`f1-btn ${runFormationLap ? 'f1-btn-toggle-on' : ''}`}
-                  onClick={() => setRunFormationLap((v) => !v)}
+                  className="f1-briefing-exit-btn"
+                  onClick={onExitToHub}
                 >
-                  Formation Lap: {runFormationLap ? 'ON' : 'OFF'}
+                  ← Exit to Hub
                 </button>
-              )}
-              <button
-                type="button"
-                className="f1-btn f1-btn-primary"
-                onClick={() => {
-                  engineRef.current?.confirmPreGridBriefing({
-                    startingCompound: startingTyre,
-                    runFormationLap: config.sessionMode === 'RACE' && runFormationLap,
-                  });
-                  setBriefingOpen(false);
-                }}
-              >
-                {config.sessionMode === 'RACE'
-                  ? runFormationLap
-                    ? 'Start Formation Lap →'
-                    : 'Lights Out! Start Race →'
-                  : 'Start Qualifying →'}
-              </button>
+                <div className="f1-briefing-actions-right">
+                  {config.sessionMode === 'RACE' && (
+                    <button
+                      type="button"
+                      className={`f1-btn ${runFormationLap ? 'f1-btn-toggle-on' : ''}`}
+                      onClick={() => setRunFormationLap((v) => !v)}
+                    >
+                      Formation Lap: {runFormationLap ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="f1-btn f1-btn-primary"
+                    onClick={() => {
+                      engineRef.current?.confirmPreGridBriefing({
+                        startingCompound: startingTyre,
+                        runFormationLap: config.sessionMode === 'RACE' && runFormationLap,
+                      });
+                      setBriefingOpen(false);
+                    }}
+                  >
+                    {config.sessionMode === 'RACE'
+                      ? runFormationLap
+                        ? 'Start Formation Lap →'
+                        : 'Lights Out! Start Race →'
+                      : config.sessionMode === 'QUALIFYING'
+                        ? 'Start Qualifying →'
+                        : 'Start Practice →'}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {paused && !debugCam && (
         <div className="f1-pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
@@ -484,7 +579,6 @@ const GameViewport: React.FC<{
               <span><strong>U:</strong> Toggle Autopilot</span>
               <span><strong>C:</strong> Cycle Camera (Follow / T-Cam / Cockpit)</span>
               <span><strong>L (hold):</strong> Look-Back</span>
-              <span><strong>Tab:</strong> Toggle Standings</span>
               <span><strong>R / Esc:</strong> Reset / Pause</span>
             </div>
 

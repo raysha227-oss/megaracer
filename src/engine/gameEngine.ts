@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { CarRig2026, type HaloMode, type RigAssertionReport } from '../car/carRig2026';
+import { CarRig2026, type HaloMode, type RigAssertionReport, type TyreCompound } from '../car/carRig2026';
 import { AiCarBatch2026, type AiCarPose } from '../car/aiCarBatch2026';
 import { F1CameraController } from '../car/f1CameraController';
-import { TrackRuntime2026, forwardDeltaT, deltaT, type FrenetSample, type TrackData2026 } from '../track/trackRuntime2026';
+import { TrackRuntime2026, forwardDeltaT, deltaT, getDefaultTimeOfDay, type FrenetSample, type TimeOfDay, type TrackData2026 } from '../track/trackRuntime2026';
 import { F1InputController } from '../input/f1InputController';
 import { RaceEngineer } from '../radio/raceEngineer';
 import { RaceControl2026, type FullTeamEntry, type QualiStageSummary } from '../ai/raceControl';
@@ -115,6 +115,7 @@ export class F1GameEngine {
   private paused = false;
   private preGridBriefingActive = false;
   private aerialOrbitRad = 0;
+  private timeOfDay: TimeOfDay = 'NOON';
   private finishedEmitted = false;
   private qualiStageNotified = false;
   private powerMode: PowerMode;
@@ -207,7 +208,7 @@ export class F1GameEngine {
 
     // 3. Camera (>= 900m sightline)
     const aspect = (this.container.clientWidth || window.innerWidth) / Math.max(1, this.container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.08, 3200);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.08, 4500);
 
     // 4. Rich Textured Track Scene (anisotropy up to 4)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -467,7 +468,44 @@ export class F1GameEngine {
     return this.preGridBriefingActive;
   }
 
-  public confirmPreGridBriefing(opts: { startingCompound: 'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET'; runFormationLap: boolean }): void {
+  public getTimeOfDay(): TimeOfDay {
+    return this.timeOfDay;
+  }
+
+  public setTimeOfDay(tod: TimeOfDay): void {
+    this.timeOfDay = tod;
+    this.track.applyTimeOfDay(tod, this.scene);
+    if (tod === 'NIGHT') {
+      this.hemiLight.color.setHex(0x88a8d8);
+      this.hemiLight.groundColor.setHex(0x263244);
+      this.hemiLight.intensity = 0.88;
+      this.sunLight.color.setHex(0xdbeafe);
+      this.sunLight.intensity = 1.28;
+      this.sunLight.position.set(80, 320, -60);
+    } else if (tod === 'SUNSET') {
+      this.hemiLight.color.setHex(0xffe2c2);
+      this.hemiLight.groundColor.setHex(0x5c4b5c);
+      this.hemiLight.intensity = 1.05;
+      this.sunLight.color.setHex(0xffb56b);
+      this.sunLight.intensity = 1.65;
+      this.sunLight.position.set(260, 95, -180);
+    } else {
+      this.hemiLight.color.setHex(0xf0f7ff);
+      this.hemiLight.groundColor.setHex(0x64748b);
+      this.hemiLight.intensity = 1.28;
+      this.sunLight.color.setHex(0xfffaf0);
+      this.sunLight.intensity = 1.75;
+      this.sunLight.position.set(160, 290, -140);
+    }
+  }
+
+  public previewStartingCompound(compound: TyreCompound): void {
+    this.raceCtrl.setStartingCompound(compound);
+    this.placeCarRigFromState();
+    this.publishCalmSnapshot(performance.now());
+  }
+
+  public confirmPreGridBriefing(opts: { startingCompound: TyreCompound; runFormationLap: boolean }): void {
     this.raceCtrl.setStartingCompound(opts.startingCompound);
     this.preGridBriefingActive = false;
     if (this.config.sessionMode === 'RACE' && opts.runFormationLap) {
@@ -641,6 +679,7 @@ export class F1GameEngine {
         }
         this.bridge.publishMinimap(this.minimapDots, mCount);
       }
+      this.track.followCamera(this.camera.position.x, this.camera.position.y, this.camera.position.z);
       this.renderer.render(this.scene, this.camera);
       this.renderCount += 1;
       return;
@@ -823,7 +862,8 @@ export class F1GameEngine {
     this.stepParticles(dt);
 
     const inTunnel = this.track.isInTunnel(pState.t);
-    const targetHemi = inTunnel ? 0.52 : 1.22;
+    const baseHemi = this.timeOfDay === 'NIGHT' ? 0.88 : this.timeOfDay === 'SUNSET' ? 1.05 : 1.28;
+    const targetHemi = inTunnel ? 0.52 : baseHemi;
     this.hemiLight.intensity += (targetHemi - this.hemiLight.intensity) * Math.min(1, 5 * dt);
 
     this.camCtrl.update(this.camera, this.playerRig, {
@@ -839,6 +879,8 @@ export class F1GameEngine {
       slipAngle: pState.slipAngle,
       longitudinalG: pState.longitudinalG,
     });
+
+    this.track.followCamera(this.camera.position.x, this.camera.position.y, this.camera.position.z);
 
     // Render live alternating 3D rearview wing mirrors (0 cost in FOLLOW cam)
     this.playerRig.renderRealMirrors(this.renderer, this.scene, this.camCtrl.mode, this.renderCount);
@@ -900,6 +942,7 @@ export class F1GameEngine {
       pState.ersMode === 'DEPLOY' ? 'DEPLOYING' : pState.ersMode === 'HARVEST' ? 'CHARGING' : 'BALANCED';
     this.fastFrame.overtakeActive = pState.overtakeActive;
     this.fastFrame.overtakeEligible = pState.overtakeEligible;
+    this.fastFrame.superClipping = Boolean(pState.superClipping);
     this.fastFrame.drsAvailable = pState.drsAvailable;
     this.fastFrame.drsActive = pState.drsActive;
     this.fastFrame.offTrack = pState.offTrack;
@@ -928,8 +971,9 @@ export class F1GameEngine {
     this.fastFrame.gridBoxQuality = this.raceCtrl.gridBoxQuality;
     this.bridge.publishFast(this.fastFrame);
 
-    if (nowMs - this.lastMinimapMs >= 90) {
-      this.lastMinimapMs = nowMs;
+    // Publish minimap every render frame for butter-smooth 60 FPS heading-up map gliding
+    this.lastMinimapMs = nowMs;
+    {
       let mCount = 0;
       for (let i = 0; i < this.raceCtrl.racers.length && mCount < 24; i++) {
         const rr = this.raceCtrl.racers[i];
@@ -1230,7 +1274,7 @@ export class F1GameEngine {
       rewards: { ...this.engineer.rewards },
       radioMessage: this.engineer.getActiveMessage(nowMs),
       engineerMuted: this.engineer.muted,
-      cameraLabel: this.camCtrl.mode === 'TCAM_OFFSET' ? 'T-CAM OFFSET' : this.camCtrl.mode,
+      cameraLabel: this.camCtrl.mode === 'TCAM' ? 'T-CAM' : this.camCtrl.mode,
       haloMode: this.playerRig.haloMode,
       vscDeltaSec: this.raceCtrl.vscDeltaSec,
       retiredCount,

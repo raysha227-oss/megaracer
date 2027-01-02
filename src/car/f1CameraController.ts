@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CarRig2026 } from './carRig2026';
 
-export type CameraMode = 'FOLLOW' | 'TCAM' | 'TCAM_OFFSET' | 'COCKPIT';
+export type CameraMode = 'FOLLOW' | 'TCAM' | 'COCKPIT';
 
-const MODE_ORDER: CameraMode[] = ['FOLLOW', 'TCAM', 'TCAM_OFFSET', 'COCKPIT'];
+const MODE_ORDER: CameraMode[] = ['FOLLOW', 'TCAM', 'COCKPIT'];
 
 export interface CameraUpdateInput {
   speedMs: number;
@@ -21,7 +21,6 @@ export interface CameraUpdateInput {
 
 export class F1CameraController {
   public mode: CameraMode = 'FOLLOW';
-  public tCamOffsetSide: 1 | -1 = 1;
 
   private readonly followPos = new THREE.Vector3(0, 1.72, 5.4);
   private readonly followLook = new THREE.Vector3(0, 0.70, -12.0);
@@ -76,11 +75,10 @@ export class F1CameraController {
       return;
     }
 
-    // 2. T-Cam & Broadcast Offset T-Cam (authentic onboard perspective clearing Halo cleanly)
-    if (this.mode === 'TCAM' || this.mode === 'TCAM_OFFSET') {
+    // 2. Centered T-Cam (authentic onboard perspective clearing Halo cleanly)
+    if (this.mode === 'TCAM') {
       rig.setCockpitActive(false, true);
-      const xOffset = this.mode === 'TCAM_OFFSET' ? 0.16 * this.tCamOffsetSide : 0;
-      this.desiredPos.set(xOffset + shakeX * 0.4, 1.30 + shakeY * 0.4, 0.56).applyMatrix4(rig.root.matrixWorld);
+      this.desiredPos.set(shakeX * 0.4, 1.30 + shakeY * 0.4, 0.56).applyMatrix4(rig.root.matrixWorld);
       camera.position.copy(this.desiredPos);
       rig.root.getWorldQuaternion(this.worldQuat);
       camera.quaternion.copy(this.worldQuat);
@@ -194,7 +192,7 @@ export class F1CameraController {
     enable3DMirror: boolean
   ): void {
     if (!enable3DMirror || !rig.rearMirrorRenderTarget) return;
-    if (this.mode !== 'COCKPIT' && this.mode !== 'TCAM' && this.mode !== 'TCAM_OFFSET') return;
+    if (this.mode !== 'COCKPIT' && this.mode !== 'TCAM') return;
     if (nowMs - this.lastMirrorTimeMs < 66) return;
     this.lastMirrorTimeMs = nowMs;
 

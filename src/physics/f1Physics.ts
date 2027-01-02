@@ -464,7 +464,20 @@ function stepCarPhysicsSingle(
   const lapHarvestCapMj = otEligible ? 9.0 : 8.5;
   let ersPowerBoost = 0;
   let harvestExtraRegen = 0;
+  let superClipDragDecel = 0;
   car.overtakeActive = false;
+  car.superClipping = false;
+
+  const canSuperClip =
+    !input.deploy &&
+    !car.inReverse &&
+    input.throttle > 0.86 &&
+    speedKmh >= 285 &&
+    car.ersCharge < 96 &&
+    car.lapHarvestedMj < lapHarvestCapMj &&
+    (car.ersSetting === 'HARVEST' ||
+      (car.stratMode ?? 5) >= 7 ||
+      (car.ersSetting === 'BALANCED' && car.ersCharge < 58));
 
   if (input.deploy && car.ersCharge > 1.0 && !car.inReverse) {
     // Manual Spacebar Overtake / Deploy push
@@ -473,6 +486,16 @@ function stepCarPhysicsSingle(
     const drainRate = otEligible ? 8.2 : 10.2;
     car.ersCharge = Math.max(0, car.ersCharge - (drainRate / ersEfficiency) * stepDt);
     car.ersMode = 'DEPLOY';
+  } else if (canSuperClip) {
+    // Official 2026 FIA Super Clipping: full-throttle MGU-K regen (up to 250 kW) above 285 km/h
+    const remainingMj = Math.max(0, lapHarvestCapMj - car.lapHarvestedMj);
+    const harvestRateMj = 0.25 * ersEfficiency * stratHarvest * (otEligible ? 1.12 : 1.0) * stepDt;
+    const actualMj = Math.min(remainingMj, harvestRateMj);
+    car.lapHarvestedMj += actualMj;
+    car.ersCharge = Math.min(100, car.ersCharge + (actualMj / 4.0) * 100);
+    superClipDragDecel = 1.45;
+    car.superClipping = true;
+    car.ersMode = 'HARVEST';
   } else if (car.ersSetting === 'DEPLOY' && input.throttle > 0.80 && speedKmh > 112 && car.ersCharge > 4 && !car.inReverse) {
     // Automatic full 350 kW DEPLOY mode
     ersPowerBoost = 0.85 * ersEfficiency * elecPowerRatio * (otEligible ? 1.15 : 1.0);
@@ -851,6 +874,7 @@ function stepCarPhysicsSingle(
       rawBrakeAccel -
       engineBrake -
       aeroDrag -
+      superClipDragDecel -
       rollingDrag -
       surfaceDrag +
       slopeAccel -

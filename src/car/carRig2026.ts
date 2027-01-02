@@ -961,7 +961,7 @@ export class CarRig2026 {
       gillStrip.rotation.set(0.09, s * -0.09, s * -0.10);
       this.root.add(gillStrip);
 
-      // Angled dark front cooling intake
+      // Angled dark front cooling intake + 2026 overbite shark-mouth upper visor lip
       const intake = new THREE.Mesh(
         this.trackGeo(new THREE.BoxGeometry(0.32, 0.108, 0.04)),
         intakeVoidMat
@@ -969,6 +969,26 @@ export class CarRig2026 {
       intake.position.set(s * 0.40, 0.455, -0.785);
       intake.rotation.y = s * -0.10;
       this.root.add(intake);
+
+      const overbiteLip = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(0.35, 0.018, 0.14)),
+        sidepodBodyMat
+      );
+      overbiteLip.position.set(s * 0.40, 0.514, -0.835);
+      overbiteLip.rotation.set(0.08, s * -0.10, s * -0.05);
+      overbiteLip.name = `sidepodOverbite_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(overbiteLip);
+
+      // Sleek sculpted Venturi floor-entry fences (2026 ground-effect intake vanes)
+      for (const fx of [0.46, 0.62]) {
+        const fence = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(0.012, 0.16, 0.24)),
+          carbonMat
+        );
+        fence.position.set(s * fx, 0.155, -0.92);
+        fence.rotation.y = s * (fx > 0.5 ? 0.18 : 0.09);
+        this.root.add(fence);
+      }
 
       // Wake control boards (2026 in-wash bargeboards)
       const wake = new THREE.Mesh(
@@ -1026,6 +1046,11 @@ export class CarRig2026 {
       footplate.position.set(s * 0.845, 0.095, -2.24);
       footplate.name = `frontFootplate_${s < 0 ? 'L' : 'R'}`;
       this.root.add(footplate);
+      const diveplane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.052, 0.009, 0.16)), accentMat);
+      diveplane.position.set(s * 0.858, 0.195, -2.20);
+      diveplane.rotation.set(0.24, s * -0.18, s * 0.12);
+      diveplane.name = `frontDiveplane_${s < 0 ? 'L' : 'R'}`;
+      this.root.add(diveplane);
       this.trackStrut(new THREE.Vector3(s * 0.075, 0.10, -2.32), new THREE.Vector3(s * 0.075, 0.22, -2.30), 0.008, carbonMat, 'frontWingPylon');
     }
 
@@ -1099,7 +1124,7 @@ export class CarRig2026 {
       );
     }
 
-    // Central exhaust pipe + wastegates + rain light + 4-strake Venturi diffuser
+    // Central exhaust pipe + twin wastegates + rain light + 4-strake Venturi diffuser
     const exhaust = new THREE.Mesh(
       this.trackGeo(new THREE.CylinderGeometry(0.055, 0.058, 0.22, 12)),
       exhaustMat
@@ -1107,6 +1132,16 @@ export class CarRig2026 {
     exhaust.rotation.x = Math.PI / 2 - 0.08;
     exhaust.position.set(0, 0.41, +1.98);
     this.root.add(exhaust);
+
+    for (const s of [-1, 1]) {
+      const wg = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.19, 8)),
+        exhaustMat
+      );
+      wg.rotation.x = Math.PI / 2 - 0.08;
+      wg.position.set(s * 0.082, 0.385, +1.99);
+      this.root.add(wg);
+    }
 
     const rainLight = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(0.072, 0.145, 0.032)),

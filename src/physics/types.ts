@@ -130,6 +130,7 @@ export interface CarState {
   ersSetting: ErsSetting;
   ersMode: 'HARVEST' | 'BALANCED' | 'DEPLOY';
   overtakeActive: boolean;
+  superClipping?: boolean;
   collisionPenaltyCooldownSec?: number;
   stewardWarnings?: number;
   recentContactGraceSec?: number;

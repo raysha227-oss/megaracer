@@ -504,6 +504,73 @@ export class RaceEngineer {
     );
   }
 
+  public reportSafetyCarCause(
+    cause: 'HEAVY_COLLISION' | 'STOPPED_ON_LINE' | 'MECHANICAL_OFFLINE',
+    sector: 1 | 2 | 3,
+    nowMs = performance.now()
+  ): void {
+    const text =
+      cause === 'HEAVY_COLLISION'
+        ? `Safety car deployed — heavy incident in Sector ${sector}. Watch for debris.`
+        : cause === 'STOPPED_ON_LINE'
+          ? `Safety car deployed — car stopped on track in Sector ${sector}.`
+          : `Safety car deployed — recovery needed in Sector ${sector}. Mind the delta.`;
+    this.enqueue('FLAG', 3, text, 'flag_sc', nowMs, 5_000, cause === 'HEAVY_COLLISION' ? 'sc_crash' : 'flag_sc');
+  }
+
+  public reportVscCause(
+    cause: 'DEBRIS_SWEEP' | 'MECHANICAL_OFFLINE' | 'STOPPED_ON_LINE',
+    sector: 1 | 2 | 3,
+    nowMs = performance.now()
+  ): void {
+    const text =
+      cause === 'DEBRIS_SWEEP'
+        ? `Virtual safety car — debris clearance in Sector ${sector}. Keep delta positive.`
+        : `Virtual safety car — incident in Sector ${sector}. Keep delta positive.`;
+    this.enqueue('FLAG', 3, text, 'flag_vsc', nowMs, 5_000, cause === 'DEBRIS_SWEEP' ? 'vsc_debris' : 'flag_vsc');
+  }
+
+  public reportRecoveryOnTrack(driverCode: string, sector: 1 | 2 | 3, nowMs = performance.now()): void {
+    this.enqueue(
+      'FLAG',
+      2,
+      `Recovery vehicle on track in Sector ${sector} clearing ${driverFullName(driverCode)} — stay on delta.`,
+      `rec_on_${driverCode}`,
+      nowMs,
+      12_000,
+      'recovery_on_track'
+    );
+  }
+
+  public reportCarRemoved(driverCode: string, sector: 1 | 2 | 3, nowMs = performance.now()): void {
+    const drvClip = driverClipId(driverCode);
+    this.enqueue(
+      'FLAG',
+      2,
+      `${driverFullName(driverCode)}'s car has been removed from Sector ${sector}. Track is clear.`,
+      `car_rem_${driverCode}`,
+      nowMs,
+      10_000,
+      drvClip ? [drvClip, 'car_removed'] : 'car_removed'
+    );
+  }
+
+  public reportVscEnding(nowMs = performance.now()): void {
+    this.enqueue('FLAG', 3, 'VSC ending — keep delta positive until green lights.', 'vsc_ending', nowMs, 8_000, 'vsc_ending');
+  }
+
+  public reportScInThisLap(nowMs = performance.now()): void {
+    this.enqueue('FLAG', 3, 'Safety Car in this lap — warm the tyres and prepare for restart.', 'sc_in_lap', nowMs, 8_000, 'sc_in_this_lap');
+  }
+
+  public reportTrackGreen(nowMs = performance.now()): void {
+    this.enqueue('FLAG', 3, 'Green flag, green flag! Push now.', 'track_green', nowMs, 6_000, 'track_green');
+  }
+
+  public reportFormationStart(nowMs = performance.now()): void {
+    this.enqueue('TARGET', 2, 'Formation lap underway — pull away smoothly, warm tyres and brakes.', 'form_start', nowMs, 10_000, 'formation_start');
+  }
+
   public reportNoOvertake(text: string, nowMs = performance.now(), rivalCode?: string): void {
     const upper = text.toUpperCase();
     const isGiveBack = upper.includes('GIVE') && upper.includes('BACK');

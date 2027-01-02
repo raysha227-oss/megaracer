@@ -408,6 +408,14 @@ export class AiCarBatch2026 {
           10
         )
       );
+      {
+        const visor = new THREE.BoxGeometry(0.34, 0.018, 0.13);
+        visor.rotateX(0.08);
+        visor.rotateY(s * -0.10);
+        visor.rotateZ(s * -0.05);
+        visor.translate(s * 0.40, 0.514, -0.835);
+        bodyGeos.push(visor);
+      }
       // Rounded teardrop aero wing mirror pods
       bodyGeos.push(makeTeardropMirrorPod(s));
     }

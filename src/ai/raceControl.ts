@@ -173,6 +173,9 @@ export interface GridRacer {
   lineBlend: number;
   committedCornerId: number;
   lineSelectSeed: number;
+  diveTendency: number;
+  switchbackTendency: number;
+  exitDefendTendency: number;
 }
 
 export interface QualiStageSummary {
@@ -300,6 +303,19 @@ export class RaceControl2026 {
   private playerGridSlotT = 0.99;
   private playerGridSlotLat = 0;
   private aiGridSlots = new Map<string, { t: number; lat: number }>();
+  private activeIncidentCause: 'DEBRIS_SWEEP' | 'MECHANICAL_OFFLINE' | 'STOPPED_ON_LINE' | 'HEAVY_COLLISION' | null = null;
+  private vscEnding = false;
+  private vscEndingAnnounced = false;
+  private scInThisLapAnnounced = false;
+  private recoveryLoadEndSec = 10;
+  private recoveryHaulEndSec = 22;
+  private recoveryOnTrackAnnouncedFor: string | null = null;
+  private formationProgressMap = new Map<string, number>();
+  private formationElapsedSec = 0;
+  private formationPlayerStalledSec = 0;
+  private formationPackPassWarned = false;
+  private formationSettlingSec = 0;
+  private formationSettleFrom: { t: number; lat: number; hdg: number } | null = null;
   public airTempC = 24;
   public trackTempC = 34;
   public rainChancePct = 10;
@@ -342,19 +358,54 @@ export class RaceControl2026 {
 
     this.precomputeIdealRacingLine();
 
-    // Seed realistic weather: Practice & Qualifying are always DRY; Races have realistic rain probability
+    // Seed realistic per-circuit climate & rain probability for all 23 circuits
+    const TRACK_CLIMATE_2026: Record<string, { rainPct: number; airC: number; trackC: number }> = {
+      melbourne: { rainPct: 20, airC: 21, trackC: 33 },
+      shanghai: { rainPct: 24, airC: 17, trackC: 27 },
+      suzuka: { rainPct: 26, airC: 19, trackC: 31 },
+      miami: { rainPct: 18, airC: 29, trackC: 44 },
+      montreal: { rainPct: 24, airC: 20, trackC: 32 },
+      monaco: { rainPct: 14, airC: 22, trackC: 37 },
+      barcelona: { rainPct: 10, airC: 24, trackC: 41 },
+      spielberg: { rainPct: 22, airC: 22, trackC: 36 },
+      silverstone: { rainPct: 30, airC: 18, trackC: 28 },
+      spa: { rainPct: 38, airC: 16, trackC: 24 },
+      budapest: { rainPct: 15, airC: 27, trackC: 43 },
+      zandvoort: { rainPct: 26, airC: 17, trackC: 27 },
+      monza: { rainPct: 12, airC: 26, trackC: 40 },
+      madrid: { rainPct: 8, airC: 27, trackC: 42 },
+      baku: { rainPct: 7, airC: 24, trackC: 36 },
+      sepang: { rainPct: 42, airC: 31, trackC: 45 },
+      singapore: { rainPct: 22, airC: 29, trackC: 35 },
+      austin: { rainPct: 12, airC: 26, trackC: 40 },
+      mexico: { rainPct: 10, airC: 22, trackC: 38 },
+      interlagos: { rainPct: 32, airC: 22, trackC: 35 },
+      lasvegas: { rainPct: 4, airC: 12, trackC: 16 },
+      lusail: { rainPct: 3, airC: 26, trackC: 32 },
+      abudhabi: { rainPct: 3, airC: 27, trackC: 33 },
+      bahrain: { rainPct: 4, airC: 25, trackC: 31 },
+    };
     const id = opts.track.data.id;
-    const isChangeable = id === 'spa' || id === 'silverstone' || id === 'interlagos' || id === 'suzuka' || id === 'sepang';
+    const climate = TRACK_CLIMATE_2026[id] ?? { rainPct: 12, airC: 23, trackC: 34 };
+    this.rainChancePct = climate.rainPct;
+    this.airTempC = climate.airC + Math.round((Math.random() - 0.5) * 3);
+    this.trackTempC = climate.trackC + Math.round((Math.random() - 0.5) * 4);
     if (opts.sessionMode !== 'RACE') {
       this.targetWeather = 'DRY';
       this.weatherShiftLap = 999;
-    } else if (isChangeable) {
-      const r = Math.random();
-      this.targetWeather = r < 0.06 ? 'WET' : r < 0.18 ? 'DAMP' : 'DRY';
-      this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * 0.45));
     } else {
-      this.targetWeather = Math.random() < 0.06 ? 'DAMP' : 'DRY';
-      this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * 0.6));
+      const roll = Math.random() * 100;
+      const wetCutoff = climate.rainPct * 0.32;
+      if (roll < wetCutoff) {
+        this.targetWeather = 'WET';
+        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.35 + Math.random() * 0.25)));
+      } else if (roll < climate.rainPct) {
+        this.targetWeather = 'DAMP';
+        this.weatherShiftLap = Math.max(2, Math.floor(opts.totalLaps * (0.40 + Math.random() * 0.25)));
+      } else {
+        this.targetWeather = 'DRY';
+        this.weatherShiftLap = 999;
+      }
     }
 
     this.physicsCtx = {
@@ -471,6 +522,9 @@ export class RaceControl2026 {
           lineBlend: 1,
           committedCornerId: -1,
           lineSelectSeed: ((drv.number * 37 + flat.length * 13) % 97) / 97,
+          diveTendency: clamp(0.35 + (drv.aggression ?? 0.8) * 0.55 + ((drv.number * 11) % 10) * 0.015, 0.25, 0.98),
+          switchbackTendency: clamp(0.30 + (drv.paceMult - 0.96) * 6.0 + ((drv.number * 17) % 10) * 0.02, 0.22, 0.95),
+          exitDefendTendency: clamp(0.32 + (drv.defendSkill ?? 0.8) * 0.58 + ((drv.number * 7) % 10) * 0.012, 0.25, 0.96),
         };
         r.state.teamPitBoxT = teamBoxT;
         flat.push(r);
@@ -527,6 +581,12 @@ export class RaceControl2026 {
         const backM = (i + 1) * spacingM + 4;
         r.state.t = wrapT(1.0 - backM / lenM);
         r.state.lateralOffset = i % 2 === 0 ? -2.8 : 2.8;
+        r.startingGridPos = i + 1;
+        this.aiGridSlots.set(r.driverId, { t: r.state.t, lat: r.state.lateralOffset });
+        if (r.isPlayer) {
+          this.playerGridSlotT = r.state.t;
+          this.playerGridSlotLat = r.state.lateralOffset;
+        }
         r.smoothedTargetLat = r.state.lateralOffset;
         r.preferredLane = r.state.lateralOffset;
         r.state.lap = 1;
@@ -1504,18 +1564,49 @@ export class RaceControl2026 {
     }
   }
 
-  public deploySafetyCar(_sector: 1 | 2 | 3, durationSec = 28, nowMs = performance.now()): void {
+  public computeCautionDurationSec(
+    kind: 'VSC' | 'SC',
+    cause: 'DEBRIS_SWEEP' | 'MECHANICAL_OFFLINE' | 'STOPPED_ON_LINE' | 'HEAVY_COLLISION'
+  ): number {
+    const refLapSec = this.baseEstLapSec ?? 90;
+    const scLapSec = refLapSec * 1.48;
+    const laps = this.totalLaps;
+    if (kind === 'VSC') {
+      if (cause === 'DEBRIS_SWEEP') {
+        return laps <= 5 ? 42 + Math.random() * 14 : laps <= 15 ? 62 + Math.random() * 20 : 80 + Math.random() * 28;
+      }
+      if (cause === 'MECHANICAL_OFFLINE') {
+        return laps <= 5 ? 50 + Math.random() * 16 : laps <= 15 ? 78 + Math.random() * 24 : 100 + Math.random() * 38;
+      }
+      return laps <= 5 ? 60 + Math.random() * 18 : laps <= 15 ? 95 + Math.random() * 28 : 120 + Math.random() * 42;
+    }
+    if (cause === 'HEAVY_COLLISION') {
+      return laps <= 5 ? 88 + Math.random() * 22 : laps <= 15 ? 160 + Math.random() * 40 : scLapSec * (3.4 + Math.random() * 1.6);
+    }
+    return laps <= 5 ? 70 + Math.random() * 18 : laps <= 15 ? 122 + Math.random() * 36 : scLapSec * (2.6 + Math.random() * 1.2);
+  }
+
+  public deploySafetyCar(
+    sector: 1 | 2 | 3,
+    durationSec?: number,
+    nowMs = performance.now(),
+    cause: 'DEBRIS_SWEEP' | 'MECHANICAL_OFFLINE' | 'STOPPED_ON_LINE' | 'HEAVY_COLLISION' = 'STOPPED_ON_LINE'
+  ): void {
     const pit = this.track.data.pitLane;
     const pitDir = pit.side === 'right' ? 1 : -1;
     const lenM = this.track.lengthMeters;
-    this.scTimerSec = durationSec;
+    this.scTimerSec = durationSec ?? this.computeCautionDurationSec('SC', cause);
     this.scActive = true;
     this.scPhase = 'DEPLOYED';
     this.scPitSubPhase = 'PIT_EXIT';
     this.scTunnelYOffset = 0;
+    this.scInThisLapAnnounced = false;
+    this.activeIncidentCause = cause;
     this.incidentSector = null; // SC is strictly whole-track!
     this.flag = 'SC';
     this.vscTimerSec = 0;
+    this.vscEnding = false;
+    this.vscEndingAnnounced = false;
     this.vscDeltaSec = null;
     this.scGapTimerSec = 0;
     this.scGapWarned = false;
@@ -1530,12 +1621,24 @@ export class RaceControl2026 {
     this.scLatOffset = pitDir * (scHW + getPitFastLaneExtra(pit));
     this.scSpeedMs = Math.min(22, pit.speedLimitKmh / 3.6);
     this.captureNeutralizedOrder();
-    this.engineer.reportNoOvertake?.('Safety car deployed — whole track. No overtaking, form up behind the Aston Martin.', nowMs);
+    this.engineer.reportSafetyCarCause?.(
+      cause === 'DEBRIS_SWEEP' ? 'STOPPED_ON_LINE' : cause,
+      sector,
+      nowMs
+    );
   }
 
-  public deployVsc(_sector: 1 | 2 | 3, durationSec = 18, nowMs = performance.now()): void {
+  public deployVsc(
+    sector: 1 | 2 | 3,
+    durationSec?: number,
+    nowMs = performance.now(),
+    cause: 'DEBRIS_SWEEP' | 'MECHANICAL_OFFLINE' | 'STOPPED_ON_LINE' | 'HEAVY_COLLISION' = 'MECHANICAL_OFFLINE'
+  ): void {
     if (this.scActive) return;
-    this.vscTimerSec = durationSec;
+    this.vscTimerSec = durationSec ?? this.computeCautionDurationSec('VSC', cause);
+    this.vscEnding = false;
+    this.vscEndingAnnounced = false;
+    this.activeIncidentCause = cause;
     this.vscDeltaSec = 0.45;
     this.incidentSector = null; // VSC is strictly whole-track!
     this.flag = 'VSC';
@@ -1543,7 +1646,11 @@ export class RaceControl2026 {
     this.illegalOvertakeDriverId = null;
     this.illegalOvertakeGraceSec = 0;
     this.captureNeutralizedOrder();
-    this.engineer.reportNoOvertake?.('Virtual safety car deployed — whole track. Keep delta positive, no overtaking.', nowMs);
+    this.engineer.reportVscCause?.(
+      cause === 'HEAVY_COLLISION' ? 'STOPPED_ON_LINE' : cause,
+      sector,
+      nowMs
+    );
   }
 
   public setStartingCompound(compound: TyreCompound): void {
@@ -1553,7 +1660,7 @@ export class RaceControl2026 {
     p.compoundGrip = COMPOUND_GRIP[compound];
     p.tyreWear = 0;
     p.tyreWearWheels = [0, 0, 0, 0];
-    p.tyreTempC = compound === 'WET' ? 68 : compound === 'INTER' ? 76 : 84;
+    p.tyreTempC = compound === 'WET' ? 62 : compound === 'INTER' ? 68 : 66;
   }
 
   public getPlayerGridSlot(): { t: number; lat: number } {
@@ -1563,24 +1670,31 @@ export class RaceControl2026 {
   public startFormationLap(): void {
     if (this.sessionMode !== 'RACE') return;
     const lenM = this.track.lengthMeters;
-    const startT = this.findSafeStraightSpawnT(0.68, 0.86);
-    const ordered = [...this.racers].sort((a, b) => (a.startingGridPos ?? 99) - (b.startingGridPos ?? 99));
-    for (let i = 0; i < ordered.length; i++) {
-      const r = ordered[i];
-      const slotT = wrapT(startT - (i * 15) / lenM);
-      const halfW = this.track.getHalfWidthAt(slotT);
-      const lat = clamp((i % 2 === 0 ? -1 : 1) * Math.min(2.3, halfW * 0.38), -(halfW - 1.5), halfW - 1.5);
-      r.state.t = slotT;
-      r.state.lateralOffset = lat;
+    // TRUE STANDING START FROM ACTUAL GRID BOXES (never rolling!)
+    this.formationProgressMap.clear();
+    for (const r of this.racers) {
+      const slot = this.aiGridSlots.get(r.driverId);
+      if (slot) {
+        r.state.t = slot.t;
+        r.state.lateralOffset = slot.lat;
+      }
       r.state.headingOffset = 0;
-      r.state.speedMs = 26;
-      r.state.vLong = 26;
+      r.state.speedMs = 0;
+      r.state.vLong = 0;
+      r.state.vLat = 0;
       r.state.lap = 1;
-      r.state.totalProgress = slotT - 1.0;
-      r.state.tyreTempC = 68;
+      const backM = forwardDeltaT(r.state.t, 0) * lenM;
+      r.state.totalProgress = backM < lenM * 0.5 ? -backM / lenM : 0;
+      r.state.tyreTempC = r.state.compound === 'WET' ? 50 : r.state.compound === 'INTER' ? 58 : 66;
+      this.formationProgressMap.set(r.driverId, 0);
       syncWorldFromTrack(r.state, this.physicsCtx);
     }
     this.formationPhase = 'FORMATION_LAP';
+    this.formationElapsedSec = 0;
+    this.formationPlayerStalledSec = 0;
+    this.formationPackPassWarned = false;
+    this.formationSettlingSec = 0;
+    this.formationSettleFrom = null;
     this.raceStarted = false;
     this.launchPhase = 'HIDDEN';
     this.lightsLit = 0;
@@ -1588,7 +1702,8 @@ export class RaceControl2026 {
     this.gridBoxDistM = null;
     this.gridBoxLatErrM = null;
     this.gridBoxQuality = 'NONE';
-    this.emitStewardNotice('FORMATION LAP — WARM TYRES & FORM UP ON GRID', 'nfa', 4.5);
+    this.emitStewardNotice('FORMATION LAP — PULL AWAY FROM GRID, WARM TYRES', 'nfa', 4.5);
+    this.engineer.reportFormationStart?.(performance.now());
   }
 
   public skipFormationLap(): void {
@@ -1609,8 +1724,12 @@ export class RaceControl2026 {
       syncWorldFromTrack(r.state, this.physicsCtx);
     }
     this.formationPhase = 'NONE';
+    this.formationSettlingSec = 0;
+    this.formationSettleFrom = null;
     this.gridBoxDistM = null;
     this.gridBoxLatErrM = null;
+    this.stewardNotice = null;
+    this.stewardNoticeTimerSec = 0;
     this.raceStarted = false;
     this.lightsTimerSec = 0;
     this.lightsOutAtSec = 2.65 + Math.random() * 1.45;
@@ -1634,25 +1753,71 @@ export class RaceControl2026 {
     const stepDt = Math.min(dt, 0.05);
     if (this.qualiStageComplete) return;
 
-    // 0. Formation / Warm-Up Lap -> Interactive Grid Box Parking -> 5 Red Lights Launch
+    // 0. Standing-Start Formation / Warm-Up Lap -> Natural Grid Box Docking -> 5 Red Lights Launch
     if (this.sessionMode === 'RACE' && this.formationPhase !== 'NONE') {
       const lenM = this.track.lengthMeters;
       const p = this.player;
+      this.formationElapsedSec += stepDt;
+
+      // Smooth 0.65s docking settle into the exact grid box once player pulls in
+      if (this.formationSettlingSec > 0 && this.formationSettleFrom) {
+        this.formationSettlingSec = Math.max(0, this.formationSettlingSec - stepDt);
+        const u = clamp(1.0 - this.formationSettlingSec / 0.65, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        const dT = deltaT(this.formationSettleFrom.t, this.playerGridSlotT);
+        p.state.t = wrapT(this.formationSettleFrom.t + dT * ease);
+        p.state.lateralOffset = this.formationSettleFrom.lat + (this.playerGridSlotLat - this.formationSettleFrom.lat) * ease;
+        p.state.headingOffset = this.formationSettleFrom.hdg * (1 - ease);
+        p.state.speedMs = p.state.speedMs * (1 - ease);
+        p.state.vLong = p.state.speedMs;
+        syncWorldFromTrack(p.state, this.physicsCtx);
+        if (this.formationSettlingSec <= 0) {
+          this.skipFormationLap();
+        }
+        return;
+      }
+
       const distToBoxM = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
       const signedDistM = distToBoxM > lenM * 0.5 ? distToBoxM - lenM : distToBoxM;
+      let pProg = this.formationProgressMap.get(p.driverId) ?? 0;
 
-      if (this.formationPhase === 'FORMATION_LAP' && signedDistM <= 220 && signedDistM > -12) {
+      // Track if player is stalled/super-slow after 4.5s launch grace
+      if (this.formationElapsedSec > 4.5 && this.formationPhase === 'FORMATION_LAP' && p.state.speedMs < 6.0) {
+        this.formationPlayerStalledSec += stepDt;
+      } else {
+        this.formationPlayerStalledSec = Math.max(0, this.formationPlayerStalledSec - stepDt * 1.5);
+      }
+
+      // Only open GRID_BOX_PARKING after player has driven most of the formation lap!
+      if (this.formationPhase === 'FORMATION_LAP' && pProg > lenM * 0.65 && signedDistM <= 220 && signedDistM > -12) {
         this.formationPhase = 'GRID_BOX_PARKING';
         this.emitStewardNotice('PULL INTO YOUR GRID BOX', 'nfa', 3.6);
       }
 
-      // Advance AI smoothly in formation, pulling into their exact grid slots near S/F
-      for (const r of this.racers) {
+      const ordered = [...this.racers].sort((a, b) => (a.startingGridPos ?? 99) - (b.startingGridPos ?? 99));
+      const playerGridPos = p.startingGridPos ?? 10;
+
+      // Advance AI smoothly from standing grid with staggered pull-away, visible tyre-warming weave, and waiting behind player
+      for (let idx = 0; idx < ordered.length; idx++) {
+        const r = ordered[idx];
         if (r.isPlayer) continue;
+        const gridPos = r.startingGridPos ?? (idx + 1);
         const slot = this.aiGridSlots.get(r.driverId);
+        let rProg = this.formationProgressMap.get(r.driverId) ?? 0;
+
+        // Staggered standing pull-away from grid boxes
+        if (this.formationElapsedSec < (gridPos - 1) * 0.18) {
+          r.state.speedMs = 0;
+          r.state.vLong = 0;
+          r.state.headingOffset = 0;
+          continue;
+        }
+
         const rDistM = slot ? forwardDeltaT(r.state.t, slot.t) * lenM : 999;
         const rSignedM = rDistM > lenM * 0.5 ? rDistM - lenM : rDistM;
-        if (slot && rSignedM <= 18 && rSignedM > -6) {
+
+        // Park neatly into exact grid slot at end of formation lap
+        if (rProg > lenM * 0.65 && slot && rSignedM <= 18 && rSignedM > -6) {
           r.state.t = slot.t;
           r.state.lateralOffset = slot.lat;
           r.state.headingOffset = 0;
@@ -1663,23 +1828,93 @@ export class RaceControl2026 {
           syncWorldFromTrack(r.state, this.physicsCtx);
           continue;
         }
+
+        // Corner-aware formation speed limit
+        let maxAbsC = 0;
+        for (const dm of [20, 50]) {
+          this.track.sampleAt(wrapT(r.state.t + dm / lenM), this.tmpSample);
+          maxAbsC = Math.max(maxAbsC, Math.abs(this.tmpSample.curv));
+        }
+        let targetSpeed = clamp(Math.sqrt(10.5 / Math.max(0.0025, maxAbsC)), 15, 34);
+        if (rProg > lenM * 0.65 && rSignedM < 90) {
+          targetSpeed = Math.min(targetSpeed, clamp(rSignedM * 0.40 + 5, 6, 26));
+        }
+
+        // Car immediately ahead in formation order
+        const aheadRacer = idx > 0 ? ordered[idx - 1] : null;
+        if (aheadRacer) {
+          const rawAhead = forwardDeltaT(r.state.t, aheadRacer.state.t) * lenM;
+          const gapAheadM = rawAhead > lenM * 0.5 ? rawAhead - lenM : rawAhead;
+          if (gridPos > playerGridPos) {
+            const rawP = forwardDeltaT(r.state.t, p.state.t) * lenM;
+            const gapPM = rawP > lenM * 0.5 ? rawP - lenM : rawP;
+            if (this.formationPlayerStalledSec < 4.0) {
+              // AI behind player WAITS in formation without overtaking!
+              if (gapAheadM > -4 && gapAheadM < 24) {
+                targetSpeed = Math.min(targetSpeed, gapAheadM < 12 ? 0 : Math.max(0, aheadRacer.state.speedMs * 0.92));
+              }
+              if (gapPM > -5 && gapPM < 26) {
+                targetSpeed = Math.min(targetSpeed, gapPM < 14 ? 0 : Math.max(0, p.state.speedMs * 0.94));
+              }
+            } else if (!this.formationPackPassWarned && gapPM > -2 && gapPM < 22) {
+              this.formationPackPassWarned = true;
+              this.emitStewardNotice('PACK PASSING — MAINTAIN FORMATION PACE', 'warn', 3.6);
+            }
+          } else {
+            // AI ahead of player maintains tidy spacing and moderates if far ahead
+            if (gapAheadM > -4 && gapAheadM < 20) {
+              targetSpeed = Math.min(targetSpeed, gapAheadM < 10 ? 0 : aheadRacer.state.speedMs * 0.94);
+            }
+            const rawBehindP = forwardDeltaT(p.state.t, r.state.t) * lenM;
+            if (this.formationPlayerStalledSec < 4.0 && rawBehindP < lenM * 0.5 && rawBehindP > 260) {
+              targetSpeed = Math.min(targetSpeed, 22);
+            }
+          }
+        }
+
+        // Smooth physical acceleration / braking (zero instant jumps)
+        if (r.state.speedMs < targetSpeed) {
+          r.state.speedMs = Math.min(targetSpeed, r.state.speedMs + 7.5 * stepDt);
+        } else {
+          r.state.speedMs = Math.max(targetSpeed, r.state.speedMs - 11.0 * stepDt);
+        }
+        r.state.vLong = r.state.speedMs;
+        r.state.t = wrapT(r.state.t + (r.state.speedMs / lenM) * stepDt);
+        rProg += r.state.speedMs * stepDt;
+        this.formationProgressMap.set(r.driverId, rProg);
+
+        // Visible authentic F1 AI tyre-warming weave across track width on straights!
         const halfW = this.track.getHalfWidthAt(r.state.t);
-        const aiSpeed = rSignedM < 85 ? clamp(rSignedM * 0.45 + 6, 8, 28) : 28;
-        r.state.speedMs = aiSpeed;
-        r.state.vLong = aiSpeed;
-        r.state.t = wrapT(r.state.t + (aiSpeed / lenM) * stepDt);
-        const weave = rSignedM > 110 ? Math.sin(r.state.t * 48 + (r.startingGridPos ?? 1)) * Math.min(2.2, halfW * 0.34) : (slot?.lat ?? 0);
-        r.state.lateralOffset += (weave - r.state.lateralOffset) * Math.min(1, 2.2 * stepDt);
-        r.state.headingOffset = 0;
-        r.state.tyreTempC = Math.min(94, r.state.tyreTempC + 1.1 * stepDt);
+        const prevLat = r.state.lateralOffset;
+        let targetLat = slot?.lat ?? 0;
+        let weaveActive = false;
+        if (r.state.speedMs > 12 && rProg > 45 && !(rProg > lenM * 0.65 && rSignedM < 130) && maxAbsC < 0.0085) {
+          weaveActive = true;
+          const weaveAmp = Math.min(halfW - 1.75, 3.6);
+          const weaveFreq = 0.58 + (gridPos % 5) * 0.06;
+          const phase = gridPos * 1.15;
+          targetLat = Math.sin(this.formationElapsedSec * Math.PI * 2 * weaveFreq + phase) * weaveAmp;
+        } else if (this.formationPlayerStalledSec >= 4.0 && gridPos > playerGridPos) {
+          const passSign = p.state.lateralOffset >= 0 ? -1 : 1;
+          targetLat = passSign * Math.min(halfW - 2.0, 3.4);
+        }
+        const blendRate = weaveActive ? 3.8 : 2.2;
+        r.state.lateralOffset += (targetLat - r.state.lateralOffset) * Math.min(1, blendRate * stepDt);
+        const vLatEst = (r.state.lateralOffset - prevLat) / Math.max(stepDt, 1e-4);
+        r.state.headingOffset = r.state.speedMs > 4 ? clamp(vLatEst / Math.max(10, r.state.speedMs), -0.28, 0.28) : 0;
+        // Realistic tyre warming from scrubbing + brake pulses
+        const scrubWarm = weaveActive ? 1.85 : 0.45;
+        r.state.tyreTempC = Math.min(96, r.state.tyreTempC + scrubWarm * stepDt);
         syncWorldFromTrack(r.state, this.physicsCtx);
       }
 
       // Advance player under full real physics during Formation Lap / Grid Box Parking
-      this.physicsCtx.speedCapMs = 44; // ~158 km/h formation lap speed guidance
+      this.physicsCtx.speedCapMs = 46; // ~165 km/h formation lap speed guidance
       stepCarPhysics(p.state, playerInput, this.physicsCtx, stepDt);
-      const weaveWarm = Math.abs(playerInput.steer) * 1.8 + playerInput.brake * 2.2;
-      p.state.tyreTempC = clamp(p.state.tyreTempC + (0.45 + weaveWarm) * stepDt, 65, 108);
+      pProg += Math.max(0, p.state.speedMs) * stepDt;
+      this.formationProgressMap.set(p.driverId, pProg);
+      const weaveWarm = Math.abs(playerInput.steer) * 2.1 + playerInput.brake * 2.6;
+      p.state.tyreTempC = clamp(p.state.tyreTempC + (0.35 + weaveWarm) * stepDt, 50, 112);
 
       const pDistAfter = forwardDeltaT(p.state.t, this.playerGridSlotT) * lenM;
       const pSignedAfter = pDistAfter > lenM * 0.5 ? pDistAfter - lenM : pDistAfter;
@@ -1687,20 +1922,22 @@ export class RaceControl2026 {
       this.gridBoxLatErrM = this.formationPhase === 'GRID_BOX_PARKING' ? p.state.lateralOffset - this.playerGridSlotLat : null;
 
       if (this.formationPhase === 'GRID_BOX_PARKING') {
-        const stoppedInBox = p.state.speedMs < 2.8 && Math.abs(pSignedAfter) <= 5.5;
-        const overshotBox = pSignedAfter < -6.0;
-        if (stoppedInBox || overshotBox) {
-          const absD = Math.abs(pSignedAfter);
-          const absLat = Math.abs(p.state.lateralOffset - this.playerGridSlotLat);
-          this.gridBoxQuality = absD <= 1.6 && absLat <= 0.8 ? 'OPTIMAL' : absD <= 4.0 ? 'CLOSE' : 'OFF';
+        const absD = Math.abs(pSignedAfter);
+        const absLat = Math.abs(p.state.lateralOffset - this.playerGridSlotLat);
+        const enteringBox = absD <= 3.8 && absLat <= 2.4 && (p.state.speedMs <= 6.5 || playerInput.brake > 0.25);
+        const stoppedNearBox = absD <= 6.0 && p.state.speedMs < 1.8;
+        const overshotBox = pSignedAfter < -6.5;
+        if (enteringBox || stoppedNearBox || overshotBox) {
+          this.gridBoxQuality = absD <= 1.8 && absLat <= 0.9 ? 'OPTIMAL' : absD <= 4.2 ? 'CLOSE' : 'OFF';
           const qualityLabel =
             this.gridBoxQuality === 'OPTIMAL'
               ? 'OPTIMAL GRID POSITION'
               : this.gridBoxQuality === 'CLOSE'
                 ? 'GOOD GRID POSITION'
                 : 'SLIGHTLY OFF MARK';
-          this.skipFormationLap();
           this.emitStewardNotice(qualityLabel, this.gridBoxQuality === 'OPTIMAL' ? 'nfa' : 'warn', 3.4);
+          this.formationSettlingSec = 0.65;
+          this.formationSettleFrom = { t: p.state.t, lat: p.state.lateralOffset, hdg: p.state.headingOffset };
         }
       }
       return;
@@ -1929,7 +2166,16 @@ export class RaceControl2026 {
           this.scSpeedMs = Math.max(targetScSpeed, this.scSpeedMs - 14.0 * stepDt);
         }
 
-        if (this.scTimerSec <= 6.5) {
+        // Prevent SC ending prematurely while recovery truck is still clearing a stranded car
+        if (this.activeRecoveryRacer && !this.activeRecoveryRacer.state.retiredCleared && this.scTimerSec < 13.0) {
+          this.scTimerSec = 13.0;
+        }
+        if (this.scTimerSec <= 10.0) {
+          if (!this.scInThisLapAnnounced) {
+            this.scInThisLapAnnounced = true;
+            this.emitStewardNotice('SAFETY CAR IN THIS LAP', 'warn', 4.0);
+            this.engineer.reportScInThisLap?.(nowMs);
+          }
           this.scPhase = 'IN_THIS_LAP';
           const approachStartT = wrapT(pit.entryT - 100 / lenM);
           if (isInRangeT(this.scT, approachStartT, pit.entryLineT)) {
@@ -1986,6 +2232,8 @@ export class RaceControl2026 {
         this.scTunnelYOffset = 0;
         this.scGapTimerSec = 0;
         this.scGapWarned = false;
+        this.scInThisLapAnnounced = false;
+        this.activeIncidentCause = null;
         this.incidentSector = null;
         this.noOvertakeWarning = null;
         this.neutralizedOrder.clear();
@@ -1994,9 +2242,20 @@ export class RaceControl2026 {
         this.illegalOvertakeDriverId = null;
         this.illegalOvertakeGraceSec = 0;
         this.flag = 'GREEN';
+        this.engineer.reportTrackGreen?.(nowMs);
       }
     } else if (this.vscTimerSec > 0) {
       this.vscTimerSec -= stepDt;
+      // Prevent VSC ending prematurely while recovery truck is still on track clearing a car
+      if (this.activeRecoveryRacer && !this.activeRecoveryRacer.state.retiredCleared && this.vscTimerSec < 13.5) {
+        this.vscTimerSec = 13.5;
+      }
+      if (this.vscTimerSec <= 12.0 && !this.vscEndingAnnounced) {
+        this.vscEnding = true;
+        this.vscEndingAnnounced = true;
+        this.emitStewardNotice('VSC ENDING — PREPARE FOR GREEN', 'warn', 4.5);
+        this.engineer.reportVscEnding?.(nowMs);
+      }
       this.flag = 'VSC';
       this.incidentSector = null;
       const targetVscSpeedMs = 50;
@@ -2015,6 +2274,9 @@ export class RaceControl2026 {
           this.engineer.reportPenalty?.(vscPen, 'VSC DELTA INFRINGEMENT', nowMs);
         }
         this.vscDeltaSec = null;
+        this.vscEnding = false;
+        this.vscEndingAnnounced = false;
+        this.activeIncidentCause = null;
         this.incidentSector = null;
         this.noOvertakeWarning = null;
         this.neutralizedOrder.clear();
@@ -2023,6 +2285,7 @@ export class RaceControl2026 {
         this.illegalOvertakeDriverId = null;
         this.illegalOvertakeGraceSec = 0;
         this.flag = 'GREEN';
+        this.engineer.reportTrackGreen?.(nowMs);
       }
     } else if (this.yellowTimerSec > 0) {
       if (this.prevActiveFlag !== 'YELLOW') {
@@ -2587,18 +2850,18 @@ export class RaceControl2026 {
         const incidentRoll = Math.random();
         if (isNarrowStreet || onLine) {
           if (!this.scActive && incidentRoll < 0.55) {
-            this.deploySafetyCar(sec, 26, nowMs);
+            this.deploySafetyCar(sec, undefined, nowMs, 'STOPPED_ON_LINE');
           } else {
-            this.deployVsc(sec, 18, nowMs);
+            this.deployVsc(sec, undefined, nowMs, 'STOPPED_ON_LINE');
           }
         } else {
           if (!this.scActive && incidentRoll < 0.30) {
-            this.deploySafetyCar(sec, 24, nowMs);
+            this.deploySafetyCar(sec, undefined, nowMs, 'MECHANICAL_OFFLINE');
           } else if (incidentRoll < 0.85) {
-            this.deployVsc(sec, 18, nowMs);
+            this.deployVsc(sec, undefined, nowMs, 'MECHANICAL_OFFLINE');
           } else {
             this.incidentSector = sec;
-            this.yellowTimerSec = Math.max(this.yellowTimerSec, 13);
+            this.yellowTimerSec = Math.max(this.yellowTimerSec, 22);
             this.noOvertakeWarning = 'NO OVERTAKING';
           }
         }
@@ -2614,7 +2877,7 @@ export class RaceControl2026 {
               r.state.retired = true;
               r.state.breakdownLabel = 'POWER UNIT FAILURE';
               this.incidentSector = this.getSectorForT(r.state.t);
-              this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
+              this.yellowTimerSec = Math.max(this.yellowTimerSec, 15);
             }
           } else {
             this.playerOverheatSec = Math.max(0, this.playerOverheatSec - stepDt * 0.5);
@@ -2629,7 +2892,7 @@ export class RaceControl2026 {
             r.state.retired = true;
             r.state.breakdownLabel = Math.random() < 0.6 ? 'POWER UNIT FAILURE' : 'HYDRAULIC FAILURE';
             this.incidentSector = this.getSectorForT(r.state.t);
-            this.yellowTimerSec = Math.max(this.yellowTimerSec, 9);
+            this.yellowTimerSec = Math.max(this.yellowTimerSec, 15);
           }
         } else if (!this.raceFinished) {
           this.playerRetiredTimerSec += stepDt;
@@ -2642,7 +2905,7 @@ export class RaceControl2026 {
     }
 
     // 4b. Trackside Recovery Flatbed Tow Truck hauling retired cars off-circuit
-    this.updateRecoverySequence(stepDt);
+    this.updateRecoverySequence(stepDt, nowMs);
 
     // 4c. Strict FIA VSC / Safety Car NO-OVERTAKING Enforcement & Lasting Advantage (Art. B1.8.6 / B1.9.6)
     this.enforceNoOvertaking(stepDt, autopilotActive, nowMs);
@@ -2920,7 +3183,7 @@ export class RaceControl2026 {
     }
   }
 
-  private updateRecoverySequence(stepDt: number): void {
+  private updateRecoverySequence(stepDt: number, nowMs = performance.now()): void {
     const lenM = this.track.lengthMeters;
     // Advance timers on all retired AI cars and pick the oldest active car for towing
     for (let i = 0; i < this.racers.length; i++) {
@@ -2928,8 +3191,8 @@ export class RaceControl2026 {
       if (r.isPlayer || !r.state.retired || r.state.retiredCleared) continue;
       r.state.retiredTimerSec += stepDt;
 
-      // Phase 1 (0..3.5s): coast & pull safely off the racing line toward the outer verge
-      if (r.state.retiredTimerSec < 3.5) {
+      // Phase 1 (0..4.0s): coast & pull safely off the racing line toward the outer verge
+      if (r.state.retiredTimerSec < 4.0) {
         const hw = this.track.getHalfWidthAt(r.state.t);
         const sideSign = r.state.lateralOffset >= 0 ? 1 : -1;
         const targetLat = sideSign * (hw + 3.4);
@@ -2939,8 +3202,16 @@ export class RaceControl2026 {
         syncWorldFromTrack(r.state, this.physicsCtx);
       }
 
-      if (!this.activeRecoveryRacer && r.state.retiredTimerSec >= 3.5) {
+      if (!this.activeRecoveryRacer && r.state.retiredTimerSec >= 4.0) {
         this.activeRecoveryRacer = r;
+        const heavy = this.activeIncidentCause === 'HEAVY_COLLISION' || r.state.breakdownLabel === 'COLLISION DAMAGE';
+        this.recoveryLoadEndSec = heavy ? 29.0 : 23.0;
+        this.recoveryHaulEndSec = heavy ? 43.0 : 35.0;
+        if (this.recoveryOnTrackAnnouncedFor !== r.driverId) {
+          this.recoveryOnTrackAnnouncedFor = r.driverId;
+          const sec = this.getSectorForT(r.state.t);
+          this.engineer.reportRecoveryOnTrack?.(r.driverCode, sec, nowMs);
+        }
       }
     }
 
@@ -2956,11 +3227,11 @@ export class RaceControl2026 {
     const sideSign = tow.state.lateralOffset >= 0 ? 1 : -1;
     const baseLat = tow.state.lateralOffset;
 
-    if (timer < 6.0) {
-      // Phase 2a: Truck approaches from 30m behind the stranded car
-      const u = clamp((timer - 3.5) / 2.5, 0, 1);
+    if (timer < 13.0) {
+      // Phase 2a (4..13s): Truck approaches from 36m behind the stranded car
+      const u = clamp((timer - 4.0) / 9.0, 0, 1);
       const ease = u * u * (3 - 2 * u);
-      const distBehind = 30 * (1 - ease);
+      const distBehind = 36 * (1 - ease);
       const truckT = wrapT(tow.state.t - distBehind / lenM);
       this.track.sampleAt(truckT, this.tmpSample);
       this.recoveryTruckPose.visible = true;
@@ -2968,16 +3239,17 @@ export class RaceControl2026 {
       this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * baseLat;
       this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * baseLat;
       this.recoveryTruckPose.yaw = this.tmpSample.yaw;
-    } else if (timer < 7.0) {
+    } else if (timer < this.recoveryLoadEndSec) {
       // Phase 2b: Loading retired car onto the flatbed
       this.recoveryTruckPose.visible = true;
       this.recoveryTruckPose.x = this.tmpSample.px + this.tmpSample.rx * baseLat;
       this.recoveryTruckPose.y = this.tmpSample.py + Math.sin(this.tmpSample.bankRad) * baseLat;
       this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * baseLat;
       this.recoveryTruckPose.yaw = this.tmpSample.yaw;
-    } else if (timer < 12.5) {
-      // Phase 2c: Drive flatbed forward cleanly along the outer verge (never clips sideways through barriers!)
-      const u = clamp((timer - 7.0) / 5.5, 0, 1);
+    } else if (timer < this.recoveryHaulEndSec) {
+      // Phase 2c: Drive flatbed forward cleanly along the outer verge
+      const span = Math.max(1, this.recoveryHaulEndSec - this.recoveryLoadEndSec);
+      const u = clamp((timer - this.recoveryLoadEndSec) / span, 0, 1);
       const haulT = wrapT(tow.state.t + (42 * u) / lenM);
       this.track.sampleAt(haulT, this.tmpSample);
       const hwAt = this.track.getHalfWidthAt(haulT);
@@ -2992,10 +3264,14 @@ export class RaceControl2026 {
       this.recoveryTruckPose.z = this.tmpSample.pz + this.tmpSample.rz * haulLat;
       this.recoveryTruckPose.yaw = this.tmpSample.yaw;
     } else {
-      // Phase 3: Cleared from circuit!
+      // Phase 3: Cleared from circuit! Notify driver & stewards
+      const sec = this.getSectorForT(tow.state.t);
       tow.state.retiredCleared = true;
       this.activeRecoveryRacer = null;
+      this.recoveryOnTrackAnnouncedFor = null;
       this.recoveryTruckPose.visible = false;
+      this.emitStewardNotice(`TRACK CLEAR — ${tow.driverCode} REMOVED`, 'nfa', 3.8);
+      this.engineer.reportCarRemoved?.(tow.driverCode, sec, nowMs);
       if (this.flag === 'YELLOW' && this.yellowTimerSec <= 1.0) {
         this.flag = 'GREEN';
       }
@@ -3729,6 +4005,22 @@ export class RaceControl2026 {
               ? (r.lineSelectSeed + (r.number * 0.17 + nextCorner.id * 0.31)) % 1
               : undefined;
           chosen = selectCornerRacingLine(this.tmpRlFeatures, legalMask, useSeed, 0.85);
+          // Driver-tendency override: legal late-braking dive-bomb (Line 1) or switchback (Line 3)
+          if (chosen === 0 && packAhead > 0.25 && !nextCorner.isTurn1) {
+            const diveRoll = ((r.lineSelectSeed * 13 + r.state.lap * 0.37 + nextCorner.id * 0.19) % 1);
+            if (legalMask[1] && closingRate > 0.32 && insideBlocked < 0.4 && diveRoll < r.diveTendency * 0.55) {
+              chosen = 1;
+            } else if (legalMask[3] && rivalDefendingInside > 0.5 && diveRoll < r.switchbackTendency * 0.52) {
+              chosen = 3;
+            }
+          }
+          // Subtle legal corner-exit defense: if a rival is attacking closely behind, commit to covering exit once
+          if (attackerBehind > 0.5 && !r.defendUsedThisStraight && r.defendCooldownSec <= 0 && r.exitDefendTendency > 0.58 && legalMask[1]) {
+            const defRoll = (r.lineSelectSeed * 7 + nextCorner.id * 0.23) % 1;
+            if (defRoll < r.exitDefendTendency * 0.45) {
+              chosen = 1;
+            }
+          }
         }
         if (chosen !== r.activeLine) {
           r.prevLine = r.activeLine;
@@ -4699,16 +4991,17 @@ export class RaceControl2026 {
       inp.brake = 0;
     }
 
-    // Smart & aggressive pro AI ERS strategy: launch deploy from 72 km/h so grid starts match player!
+    // Smart & aggressive pro AI ERS strategy: launch deploy from 72 km/h + 2026 Super Clipping when low!
     const isQualiFlying = this.sessionMode === 'QUALIFYING' && r.qualiRunState === 'FLYING';
+    const speedKmh = r.state.speedMs * 3.6;
+    const aiChasingOt = r.state.overtakeEligible;
     if (!r.isPlayer) {
       if (isQualiFlying && r.state.ersCharge > 2) r.state.ersSetting = 'DEPLOY';
       else if (r.state.ersCharge < 10) r.state.ersSetting = 'HARVEST';
+      else if (!isQualiFlying && !aiChasingOt && r.defendHoldSec <= 0 && speedKmh > 292 && r.state.ersCharge < 28) r.state.ersSetting = 'HARVEST';
       else if (r.state.ersCharge > 32 || r.state.overtakeEligible || r.defendHoldSec > 0) r.state.ersSetting = 'DEPLOY';
       else r.state.ersSetting = 'BALANCED';
     }
-    const speedKmh = r.state.speedMs * 3.6;
-    const aiChasingOt = r.state.overtakeEligible;
     const straightAhead = Math.abs(curvAhead85) < 0.024;
     const aiLaunchDeploy = r.state.lap === 1 && distFromStart < 600 && speedKmh > 72 && r.state.ersCharge > 12;
     const aiQualiDeploy = isQualiFlying && speedKmh > 112 && speedKmh < 342 && r.state.ersCharge > 2 && Math.abs(idNowCurv) < 0.024;
@@ -4789,7 +5082,22 @@ export class RaceControl2026 {
             else chaser.state.frontWingDamageL = Math.min(1, chaser.state.frontWingDamageL + dmg);
             leader.state.rearWingDamage = Math.min(1, leader.state.rearWingDamage + dmg * 0.72);
             leader.state.floorDamage = Math.min(1, leader.state.floorDamage + dmg * 0.28);
-            if (closing > 18) this.yellowTimerSec = Math.max(this.yellowTimerSec, 6);
+            if (closing > 18) {
+              const sec = this.getSectorForT(chaser.state.t);
+              if (this.sessionMode === 'RACE' && closing > 23 && !a.isPlayer && !b.isPlayer && this.aiRetirementCount < 2 && !chaser.state.retired) {
+                this.aiRetirementCount += 1;
+                chaser.state.retired = true;
+                chaser.state.retiredTimerSec = 0;
+                chaser.state.retiredCleared = false;
+                chaser.state.breakdownLabel = 'COLLISION DAMAGE';
+                this.deploySafetyCar(sec, undefined, performance.now(), 'HEAVY_COLLISION');
+                this.engineer.reportCarStopped?.(chaser.driverCode, chaser.state.breakdownLabel, performance.now(), sec);
+              } else if (this.sessionMode === 'RACE' && !this.scActive && this.vscTimerSec <= 0) {
+                this.deployVsc(sec, undefined, performance.now(), 'DEBRIS_SWEEP');
+              } else {
+                this.yellowTimerSec = Math.max(this.yellowTimerSec, 12);
+              }
+            }
           }
           if (closing > 3.5) {
             a.state.recentContactGraceSec = Math.max(a.state.recentContactGraceSec ?? 0, 2.2);
@@ -5391,6 +5699,7 @@ export class RaceControl2026 {
         code: r.driverCode,
         teamHex: r.badgeHex,
         isPlayer: r.isPlayer,
+        compound: r.state.compound,
         bestLapSec: r.qualiEliminated ? (r.qualiLockedBestLapSec ?? r.state.bestLapSec) : r.state.bestLapSec,
         gapSec,
         inPit: r.state.pitState !== 'ON_TRACK' && r.state.pitState !== 'REQUESTED',

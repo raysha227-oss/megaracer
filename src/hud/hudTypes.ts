@@ -74,6 +74,7 @@ export interface TimingTowerEntry {
   code: string;
   teamHex: string;
   isPlayer: boolean;
+  compound?: 'SOFT' | 'MEDIUM' | 'HARD' | 'INTER' | 'WET';
   bestLapSec: number | null;
   gapSec: number | null;
   inPit: boolean;
@@ -103,6 +104,7 @@ export interface FastHudFrame {
   ersActiveState: 'CHARGING' | 'BALANCED' | 'DEPLOYING';
   overtakeActive: boolean;
   overtakeEligible?: boolean;
+  superClipping?: boolean;
   drsAvailable?: boolean;
   drsActive?: boolean;
   offTrack?: boolean;

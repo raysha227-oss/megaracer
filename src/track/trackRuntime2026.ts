@@ -7,6 +7,23 @@ import {
   INVERTED_PIT_OUTER_EXTRA,
 } from '../physics/f1Physics';
 
+export type TimeOfDay = 'NOON' | 'SUNSET' | 'NIGHT';
+
+export function getDefaultTimeOfDay(trackId: string, lighting?: string): TimeOfDay {
+  if (trackId === 'abudhabi') return 'SUNSET';
+  if (
+    trackId === 'singapore' ||
+    trackId === 'bahrain' ||
+    trackId === 'jeddah' ||
+    trackId === 'lusail' ||
+    trackId === 'lasvegas' ||
+    lighting === 'night'
+  ) {
+    return 'NIGHT';
+  }
+  return 'NOON';
+}
+
 export interface TrackSpinePoint {
   x: number;
   y: number;
@@ -257,6 +274,9 @@ export class TrackRuntime2026 {
   private pitTurnInChevMat: THREE.MeshBasicMaterial | null = null;
   private gridBoxGroup: THREE.Group | null = null;
   private gridBoxMat: THREE.MeshBasicMaterial | null = null;
+  private skyMesh: THREE.Mesh | null = null;
+  private skyMat: THREE.MeshBasicMaterial | null = null;
+  private skyTex: THREE.CanvasTexture | null = null;
   public brakingBoardPositions: Array<{ x: number; z: number; dist: number; t: number; side: number }> = [];
 
   // Pre-allocated dynamic tyre skidmark ring buffer (180 quads, 1 draw call)
@@ -992,7 +1012,15 @@ export class TrackRuntime2026 {
       );
       const floor = new THREE.Mesh(floorGeo, floorMat);
       floor.position.set(0, 0.04, 0);
-      this.gridBoxGroup.add(lw, rw, fw, floor);
+      const leadGeo = this.trackGeo(new THREE.PlaneGeometry(0.42, 14.0));
+      leadGeo.rotateX(-Math.PI / 2);
+      const leadStrip = new THREE.Mesh(leadGeo, this.gridBoxMat);
+      leadStrip.position.set(0, 0.045, 9.7);
+      const stopTickGeo = this.trackGeo(new THREE.PlaneGeometry(2.6, 0.28));
+      stopTickGeo.rotateX(-Math.PI / 2);
+      const stopTick = new THREE.Mesh(stopTickGeo, this.gridBoxMat);
+      stopTick.position.set(0, 0.05, 0.0);
+      this.gridBoxGroup.add(lw, rw, fw, floor, leadStrip, stopTick);
       this.gridBoxGroup.visible = false;
       this.group.add(this.gridBoxGroup);
     }
@@ -1059,6 +1087,29 @@ export class TrackRuntime2026 {
     (this.skidGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  public followCamera(x: number, y: number, z: number): void {
+    if (this.skyMesh) {
+      this.skyMesh.position.set(x, y, z);
+    }
+  }
+
+  public applyTimeOfDay(tod: TimeOfDay, scene: THREE.Scene): void {
+    const isNight = tod === 'NIGHT';
+    const isSunset = tod === 'SUNSET';
+    const topHex = isNight ? '#0b101d' : isSunset ? '#2f3e78' : '#4b8fd6';
+    const midHex = isNight ? '#162238' : isSunset ? '#9c6e8e' : '#9ac4ea';
+    const horHex = isNight ? '#24344d' : isSunset ? '#f5b884' : '#dce8f3';
+    const fogDensity = isNight ? 0.00085 : isSunset ? 0.00062 : 0.00055;
+    const addClouds = !isNight;
+    scene.background = new THREE.Color(horHex);
+    scene.fog = new THREE.FogExp2(horHex, fogDensity);
+    if (this.skyMesh && typeof document !== 'undefined') {
+      const mat = this.skyMesh.material as THREE.MeshBasicMaterial;
+      mat.map = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, addClouds));
+      mat.needsUpdate = true;
+    }
+  }
+
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
     this.createdGeos.push(g);
     return g;
@@ -1085,12 +1136,14 @@ export class TrackRuntime2026 {
     const midHex = this.isNightTrack ? '#162238' : isSunset ? (this.data.sky?.[1] || '#9c86a8') : '#9ac4ea';
     const horHex = this.isNightTrack ? '#24344d' : isSunset ? (this.data.sky?.[2] || '#f6d2a4') : '#dce8f3';
     const skyTex = this.trackTex(createSkyCloudTexture(topHex, midHex, horHex, !this.isNightTrack));
-    const skyGeo = this.trackGeo(new THREE.SphereGeometry(2500, 20, 12));
+    const skyGeo = this.trackGeo(new THREE.SphereGeometry(2600, 32, 20));
     const skyMesh = new THREE.Mesh(
       skyGeo,
       this.trackMat(new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }))
     );
-    this.freezeStatic(skyMesh);
+    skyMesh.frustumCulled = false;
+    skyMesh.renderOrder = -1000;
+    this.skyMesh = skyMesh;
     this.group.add(skyMesh);
 
     const fogColor = new THREE.Color(horHex);
@@ -3768,13 +3821,14 @@ function createSkyCloudTexture(top: string, mid: string, horiz: string, addCloud
   ctx.fillRect(0, 0, 512, 256);
 
   if (addClouds) {
-    // Atmospheric warm sun glow matching directional light vector
-    const sunGrad = ctx.createRadialGradient(340, 68, 2, 340, 68, 95);
-    sunGrad.addColorStop(0.0, 'rgba(255, 252, 232, 0.92)');
-    sunGrad.addColorStop(0.18, 'rgba(255, 245, 210, 0.36)');
-    sunGrad.addColorStop(1.0, 'rgba(255, 245, 210, 0.00)');
+    // Smooth wide atmospheric glow (zero hard circular edge!)
+    const sunGrad = ctx.createRadialGradient(340, 68, 0, 340, 68, 120);
+    sunGrad.addColorStop(0.0, 'rgba(255, 252, 238, 0.55)');
+    sunGrad.addColorStop(0.28, 'rgba(255, 246, 218, 0.22)');
+    sunGrad.addColorStop(0.65, 'rgba(255, 244, 215, 0.06)');
+    sunGrad.addColorStop(1.0, 'rgba(255, 244, 215, 0.00)');
     ctx.fillStyle = sunGrad;
-    ctx.fillRect(0, 0, 512, 180);
+    ctx.fillRect(0, 0, 512, 200);
 
     // Subtle multi-lobe volumetric cumulus clouds (cool underside + sunlit white crest)
     const clouds: Array<[number, number, number, number]> = [
