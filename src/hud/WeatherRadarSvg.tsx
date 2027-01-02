@@ -65,6 +65,10 @@ export const WeatherRadarSvg: React.FC<WeatherRadarSvgProps> = ({
           <stop offset="0%" stopColor="#0e2238" />
           <stop offset="100%" stopColor="#071322" />
         </radialGradient>
+        <linearGradient id={`${clipId}-sweep`} x1="54" y1="6" x2="87.94" y2="20.06" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="rgba(56,189,248,0.02)" />
+          <stop offset="100%" stopColor="rgba(56,189,248,0.28)" />
+        </linearGradient>
       </defs>
 
       {/* Dark meteorological Doppler background */}
@@ -131,9 +135,29 @@ export const WeatherRadarSvg: React.FC<WeatherRadarSvgProps> = ({
           fill="#38bdf8"
         />
 
-        {/* Rotating subtle radar sweep */}
+        {/* Rotating radar sweep centered strictly on (54, 54) */}
         <g className="f1-radar-sweep">
-          <path d={`M${c},${c} L${c},6 A${rOuter},${rOuter} 0 0,1 86,20 Z`} fill="rgba(56,189,248,0.16)" />
+          <path
+            d={`M${c},${c} L${c},${c - rOuter} A${rOuter},${rOuter} 0 0,1 87.94,20.06 Z`}
+            fill={`url(#${clipId}-sweep)`}
+          />
+          <line
+            x1={c}
+            y1={c}
+            x2={87.94}
+            y2={20.06}
+            stroke="rgba(125,211,252,0.55)"
+            strokeWidth="1.1"
+            strokeLinecap="round"
+          />
+          <animateTransform
+            attributeName="transform"
+            type="rotate"
+            from={`0 ${c} ${c}`}
+            to={`360 ${c} ${c}`}
+            dur="3.6s"
+            repeatCount="indefinite"
+          />
         </g>
 
         {/* Circuit center marker */}

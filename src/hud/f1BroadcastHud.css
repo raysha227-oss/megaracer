@@ -1122,17 +1122,12 @@
   padding: 8px 12px;
 }
 .f1-radar-box {
-  width: 88px;
-  height: 88px;
+  width: 104px;
+  height: 104px;
   flex-shrink: 0;
-}
-@keyframes f1RadarSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-.f1-radar-sweep {
-  transform-origin: 44px 44px;
-  animation: f1RadarSpin 3.6s linear infinite;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .f1-briefing-wx-grid {
   display: grid;
