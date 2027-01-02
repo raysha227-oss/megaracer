@@ -14,6 +14,7 @@ export interface F1BroadcastHudProps {
   bridge: HudBridge;
   initialSnapshot: CalmHudSnapshot;
   unit?: 'KM/H' | 'MPH';
+  showCarRadar?: boolean;
   onRequestPit?: () => void;
   onToggleMute?: () => void;
   onCycleCamera?: () => void;
@@ -35,6 +36,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   bridge,
   initialSnapshot,
   unit = 'KM/H',
+  showCarRadar = false,
   onRequestPit,
   onToggleMute,
   onCycleCamera,
@@ -45,6 +47,8 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
 }) => {
   const [snap, setSnap] = useState<CalmHudSnapshot>(initialSnapshot);
   const smoothedMapAngRef = useRef<number | null>(null);
+  const showCarRadarRef = useRef<boolean>(showCarRadar);
+  showCarRadarRef.current = showCarRadar;
 
   const speedRef = useRef<HTMLSpanElement | null>(null);
   const gearRef = useRef<HTMLSpanElement | null>(null);
@@ -63,6 +67,9 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
   const drsBadgeRef = useRef<HTMLSpanElement | null>(null);
   const offTrackBadgeRef = useRef<HTMLSpanElement | null>(null);
   const currLapRef = useRef<HTMLSpanElement | null>(null);
+  const deltaRowRef = useRef<HTMLDivElement | null>(null);
+  const deltaLabelRef = useRef<HTMLSpanElement | null>(null);
+  const deltaValRef = useRef<HTMLSpanElement | null>(null);
   const pitPodRef = useRef<HTMLDivElement | null>(null);
   const pitPodPhaseRef = useRef<HTMLSpanElement | null>(null);
   const pitPodTimerRef = useRef<HTMLSpanElement | null>(null);
@@ -194,6 +201,23 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
       }
       if (currLapRef.current && f.currentLapSec !== undefined) {
         currLapRef.current.textContent = formatLapTime(f.currentLapSec);
+      }
+      if (deltaRowRef.current && deltaLabelRef.current && deltaValRef.current) {
+        const vscD = f.vscDeltaSec;
+        const lapD = f.lapDeltaSec;
+        if (vscD !== null && vscD !== undefined) {
+          deltaRowRef.current.className = `f1-tb-row f1-tb-delta ${vscD >= 0 ? 'good' : 'warn'}`;
+          deltaLabelRef.current.textContent = '⏱ SC DELTA';
+          deltaValRef.current.textContent = formatSignedDelta(vscD);
+        } else if (lapD !== null && lapD !== undefined) {
+          deltaRowRef.current.className = `f1-tb-row f1-tb-delta ${lapD <= 0 ? 'good' : 'warn'}`;
+          deltaLabelRef.current.textContent = '⏱ DELTA';
+          deltaValRef.current.textContent = formatSignedDelta(lapD);
+        } else {
+          deltaRowRef.current.className = 'f1-tb-row f1-tb-delta neutral';
+          deltaLabelRef.current.textContent = '⏱ DELTA';
+          deltaValRef.current.textContent = '--.---';
+        }
       }
 
       // Live 60Hz F1 25 PIT LANE Broadcast Pod (zero React re-renders!)
@@ -338,6 +362,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
     });
 
     const unsubMirror = bridge.subscribeRearMirror((blips, count) => {
+      if (!showCarRadarRef.current) return;
       const c = rearCanvasRef.current;
       if (!c) return;
       const ctx = c.getContext('2d');
@@ -823,28 +848,32 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
           <SteerSensToast sens={snap.steerSensitivity} />
         </div>
 
-        {/* Fixed-position proximity radar (auto-hides cleanly during start lights/formation lap with zero overlap!) */}
-        <div
-          ref={rearMirrorWrapRef}
-          className="f1-rear-mirror-wrap"
-          data-active="false"
-          data-suppressed={
-            snap.startLightsState.phase !== 'HIDDEN' ||
-            (snap.formationPhase !== undefined && snap.formationPhase !== 'NONE')
-              ? 'true'
-              : 'false'
-          }
-          aria-label="Proximity radar"
-        >
-          <canvas ref={rearCanvasRef} width={132} height={132} />
-        </div>
+        {/* Compact proximity radar — OFF by default, toggleable in Pause menu */}
+        {showCarRadar && (
+          <div
+            ref={rearMirrorWrapRef}
+            className="f1-rear-mirror-wrap"
+            data-active="false"
+            data-suppressed={
+              snap.startLightsState.phase !== 'HIDDEN' ||
+              (snap.formationPhase !== undefined && snap.formationPhase !== 'NONE')
+                ? 'true'
+                : 'false'
+            }
+            aria-label="Proximity radar"
+          >
+            <canvas ref={rearCanvasRef} width={92} height={92} />
+          </div>
+        )}
 
-        {/* TOP RIGHT: Minimal F1-Style Dark Timing Box (3 thin sector bars + Pos/Current + Best/Int + Delta) */}
+        {/* TOP RIGHT: F1 25/26 Dark Broadcast Timing Box (S1/S2/S3 + Pos/Current + Best/Int + Live Glowing Delta) */}
         <div className="f1-hud-top-right">
           <div className="f1-timing-box-dark">
-            <div className="f1-sector-bars-thin" aria-hidden="true">
+            <div className="f1-sector-bars-thin" aria-label="Sector status">
               {([0, 1, 2] as const).map((idx) => (
-                <i key={idx} className={`f1-sb-seg sb-${snap.sectorStatuses[idx].toLowerCase()}`} />
+                <i key={idx} className={`f1-sb-seg sb-${snap.sectorStatuses[idx].toLowerCase()}`}>
+                  S{idx + 1}
+                </i>
               ))}
             </div>
             <div className="f1-tb-row">
@@ -853,6 +882,7 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
               </span>
               <span ref={currLapRef} className="f1-tb-time">0:00.000</span>
             </div>
+            <div className="f1-tb-accent" aria-hidden="true" />
             <div className="f1-tb-row f1-tb-sub">
               <span>{snap.sessionMode === 'RACE' && !snap.playerBestLapSec ? 'INT' : 'BEST'}</span>
               <span>
@@ -863,12 +893,23 @@ export const F1BroadcastHud: React.FC<F1BroadcastHudProps> = ({
                   : formatLapTime(snap.playerBestLapSec ?? null)}
               </span>
             </div>
-            {snap.sessionMode !== 'RACE' && snap.lapDeltaSec !== null && (
-              <div className={`f1-tb-row f1-tb-delta ${snap.lapDeltaSec <= 0 ? 'good' : 'warn'}`}>
-                <span>DELTA</span>
-                <span>{formatSignedDelta(snap.lapDeltaSec)}</span>
-              </div>
-            )}
+            <div
+              ref={deltaRowRef}
+              className={`f1-tb-row f1-tb-delta ${
+                snap.vscDeltaSec !== null
+                  ? snap.vscDeltaSec >= 0 ? 'good' : 'warn'
+                  : snap.lapDeltaSec !== null
+                    ? snap.lapDeltaSec <= 0 ? 'good' : 'warn'
+                    : 'neutral'
+              }`}
+            >
+              <span ref={deltaLabelRef}>{snap.vscDeltaSec !== null ? '⏱ SC DELTA' : '⏱ DELTA'}</span>
+              <span ref={deltaValRef} className="f1-tb-delta-val">
+                {snap.vscDeltaSec !== null
+                  ? formatSignedDelta(snap.vscDeltaSec)
+                  : formatSignedDelta(snap.lapDeltaSec)}
+              </span>
+            </div>
           </div>
 
           <button
@@ -1345,9 +1386,9 @@ function clamp01(v: number): number {
 }
 
 function formatSignedDelta(sec: number | null): string {
-  if (sec === null) return '--.--';
+  if (sec === null) return '--.---';
   const sign = sec > 0 ? '+' : '';
-  return `${sign}${sec.toFixed(2)}s`;
+  return `${sign}${sec.toFixed(3)}`;
 }
 
 function formatLapTime(sec: number | null): string {

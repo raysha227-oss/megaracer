@@ -210,7 +210,7 @@ export class RaceControl2026 {
   public weather: WeatherState = 'DRY';
   public weatherProgress = 0; // 0..1 smooth transition driver
   public lightsTimerSec = 0;
-  public lightsOutAtSec = 3.25;
+  public lightsOutAtSec = 4.35 + Math.random() * 2.65;
   public lightsLit = 0;
   public greenLightTimerSec = 0;
   public jumpStartPenalty = false;
@@ -280,6 +280,7 @@ export class RaceControl2026 {
   private readonly idealSpeedBase = new Float32Array(1024);
   private readonly safeMinLatLut = new Float32Array(1024);
   private readonly safeMaxLatLut = new Float32Array(1024);
+  private readonly refTimeFrac = new Float32Array(1024);
   private readonly racingLines: [LineLut, LineLut, LineLut, LineLut] = [
     { lat: this.idealLat, curv: this.idealCurv, slope: this.idealSlopeRad, speed: this.idealSpeedBase },
     { lat: new Float32Array(1024), curv: new Float32Array(1024), slope: new Float32Array(1024), speed: new Float32Array(1024) },
@@ -737,7 +738,7 @@ export class RaceControl2026 {
     if (opts.sessionMode === 'RACE') {
       this.raceStarted = false;
       this.lightsTimerSec = 0;
-      this.lightsOutAtSec = 2.65 + Math.random() * 1.45;
+      this.lightsOutAtSec = 4.35 + Math.random() * 2.65;
       this.lightsLit = 0;
       this.jumpStartPenalty = false;
       this.playerReactionSec = null;
@@ -1124,9 +1125,14 @@ export class RaceControl2026 {
         }
       }
       let lapSec = 0;
+      const fillRef = lut === this.racingLines[0];
       for (let i = 0; i < N; i++) {
         lut.speed[i] = v[i];
+        if (fillRef) this.refTimeFrac[i] = lapSec;
         lapSec += ds[i] / Math.max(5, vEst[i]);
+      }
+      if (fillRef && lapSec > 1e-3) {
+        for (let i = 0; i < N; i++) this.refTimeFrac[i] /= lapSec;
       }
       return lapSec;
     };
@@ -1340,6 +1346,18 @@ export class RaceControl2026 {
     this.tmpBounds.minLat = this.safeMinLatLut[i0] + (this.safeMinLatLut[i1] - this.safeMinLatLut[i0]) * a;
     this.tmpBounds.maxLat = this.safeMaxLatLut[i0] + (this.safeMaxLatLut[i1] - this.safeMaxLatLut[i0]) * a;
     return this.tmpBounds;
+  }
+
+  /** Returns normalized cumulative lap-time fraction (0..1) along the optimal line at spline coordinate t. */
+  public getRefTimeFracAt(t: number): number {
+    const N = this.idealN;
+    const f = wrapT(t) * N;
+    const i0 = Math.floor(f) % N;
+    const i1 = (i0 + 1) % N;
+    const a = f - Math.floor(f);
+    const v0 = this.refTimeFrac[i0];
+    const v1 = i1 === 0 ? 1.0 : this.refTimeFrac[i1];
+    return v0 + (v1 - v0) * a;
   }
 
   private sampleIdealLine(t: number): { lat: number; curv: number; slope: number; speed: number } {
@@ -1997,7 +2015,7 @@ export class RaceControl2026 {
     this.stewardNoticeTimerSec = 0;
     this.raceStarted = false;
     this.lightsTimerSec = 0;
-    this.lightsOutAtSec = 2.65 + Math.random() * 1.45;
+    this.lightsOutAtSec = 4.35 + Math.random() * 2.65;
     this.lightsLit = 0;
     this.launchPhase = 'COUNTDOWN';
     this.launchRpmNorm = 0.22;
@@ -2239,7 +2257,7 @@ export class RaceControl2026 {
       this.lightsTimerSec += stepDt;
     }
     if (!this.raceStarted) {
-      this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 0.45) + 1);
+      this.lightsLit = Math.min(5, Math.floor(this.lightsTimerSec / 1.0) + 1);
       const clutchHeld = Boolean(playerInput.clutch);
       const throttleHeld = playerInput.throttle > 0.08;
       this.launchPhase = 'COUNTDOWN';
@@ -2946,8 +2964,10 @@ export class RaceControl2026 {
       r.state.lapTimeSec += stepDt;
       if (prevTotalProgress < 0 && prevT > 0.5 && r.state.t < 0.5) {
         r.state.lap = 1;
-        r.state.lapTimeSec = 0;
-        r.state.sectorStartSec = 0;
+        if (this.sessionMode !== 'RACE') {
+          r.state.lapTimeSec = 0;
+          r.state.sectorStartSec = 0;
+        }
         r.state.currentSectorIdx = 0;
         r.state.totalProgress = r.state.t;
       } else {

@@ -959,6 +959,8 @@ export class F1GameEngine {
     this.fastFrame.drsActive = pState.drsActive;
     this.fastFrame.offTrack = pState.offTrack;
     this.fastFrame.currentLapSec = pState.lapTimeSec;
+    this.fastFrame.lapDeltaSec = this.computeLapDelta();
+    this.fastFrame.vscDeltaSec = this.raceCtrl.vscDeltaSec;
     this.fastFrame.upcomingCorner = null;
     this.fastFrame.pitState = pState.pitState;
     this.fastFrame.pitSide = pit.side;
@@ -1172,8 +1174,13 @@ export class F1GameEngine {
   private computeLapDelta(): number | null {
     const p = this.raceCtrl.player.state;
     const ref = p.bestLapSec ?? this.engineer.targets.targetLapTimeSec;
-    if (!ref || p.totalProgress < 0.01 || p.lapTimeSec < 1.5) return null;
-    return p.lapTimeSec - ref * p.t;
+    if (!ref || p.totalProgress < 0 || p.lapTimeSec < 0.8) return null;
+    const refAtPos = ref * this.raceCtrl.getRefTimeFracAt(p.t);
+    const launchOffset =
+      this.raceCtrl.sessionMode === 'RACE' && p.lap === 1 && p.bestLapSec === null
+        ? 3.2 * Math.min(1, p.t / 0.08)
+        : 0;
+    return p.lapTimeSec - (refAtPos + launchOffset);
   }
 
   private buildCalmSnapshot(nowMs: number): CalmHudSnapshot {

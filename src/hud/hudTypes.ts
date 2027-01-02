@@ -109,6 +109,8 @@ export interface FastHudFrame {
   drsActive?: boolean;
   offTrack?: boolean;
   currentLapSec?: number;
+  lapDeltaSec?: number | null;
+  vscDeltaSec?: number | null;
   upcomingCorner?: UpcomingCornerCue | null;
   pitState?: PitState;
   pitSide?: 'left' | 'right';

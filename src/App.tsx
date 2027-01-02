@@ -196,6 +196,7 @@ const GameViewport: React.FC<{
   const [formationMode, setFormationMode] = useState<FormationLapMode>(
     config.sessionMode === 'RACE' ? 'SHORT' : 'OFF'
   );
+  const [showCarRadar, setShowCarRadar] = useState<boolean>(false);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -285,6 +286,7 @@ const GameViewport: React.FC<{
           bridge={bridge}
           initialSnapshot={initialSnap}
           unit={config.unit}
+          showCarRadar={showCarRadar}
           onRequestPit={() => engineRef.current?.requestPitToggle()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
@@ -572,6 +574,27 @@ const GameViewport: React.FC<{
                       onClick={() => handlePowerMode(pm)}
                     >
                       {pm === 'SILENT' ? 'Silent 45' : pm === 'SHARP' ? 'Sharp' : 'Balanced 60'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="f1-label" style={{ display: 'block', marginBottom: 6 }}>
+                  CAR RADAR
+                </span>
+                <div className="hub-segmented">
+                  {([
+                    [false, 'Off'],
+                    [true, 'On'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={showCarRadar === val ? 'active' : ''}
+                      onClick={() => setShowCarRadar(val)}
+                    >
+                      {label}
                     </button>
                   ))}
                 </div>
