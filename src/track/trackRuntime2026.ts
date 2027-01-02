@@ -269,6 +269,7 @@ export class TrackRuntime2026 {
   private readonly createdTex: THREE.Texture[] = [];
   private readonly projOut = { t: 0, lateralOffset: 0 };
   private marshalPanelMat: THREE.MeshBasicMaterial | null = null;
+  private vegasSphereMesh: THREE.Mesh | null = null;
   private pitTurnInGroup: THREE.Group | null = null;
   private pitTurnInWallMat: THREE.MeshBasicMaterial | null = null;
   private pitTurnInChevMat: THREE.MeshBasicMaterial | null = null;
@@ -876,6 +877,9 @@ export class TrackRuntime2026 {
 
   /** O(1) FIA digital marshal light panel color update (zero draw-call overhead). */
   public updateMarshalPanels(flag: string, nowMs: number): void {
+    if (this.vegasSphereMesh) {
+      this.vegasSphereMesh.rotation.y = (nowMs * 0.000075) % (Math.PI * 2);
+    }
     if (!this.marshalPanelMat) return;
     const flash = Math.floor(nowMs / 320) % 2 === 0;
     if (flag === 'YELLOW' || flag === 'VSC' || flag === 'SC') {
@@ -1153,17 +1157,20 @@ export class TrackRuntime2026 {
 
     // 2. Clean matte circuit-authentic ground plane
     const isMonaco = this.data.id === 'monaco';
-    const isDesert = this.data.region === 'MIDDLE_EAST' || this.data.id === 'lasvegas';
+    const isBaku = this.data.id === 'baku';
+    const isDesert = (this.data.region === 'MIDDLE_EAST' && !isBaku) || this.data.id === 'lasvegas';
     const groundTex = this.trackTex(
       this.isNightTrack
-        ? createGrassTexture(this.isStreetCircuit ? '#282e38' : '#1f362a', this.isStreetCircuit ? '#2b313c' : '#223a2d', this.maxAniso)
+        ? createGrassTexture(this.isStreetCircuit ? '#222832' : '#1f362a', this.isStreetCircuit ? '#262d38' : '#223a2d', this.maxAniso)
         : isMonaco
           ? createGrassTexture('#b0a99b', '#aba496', this.maxAniso)
-          : isDesert
-            ? createGrassTexture('#d4c39e', '#cfc09b', this.maxAniso)
-            : this.isStreetCircuit
-              ? createGrassTexture('#8a929e', '#858d99', this.maxAniso)
-              : createGrassTexture('#5e9348', '#598d44', this.maxAniso)
+          : isBaku
+            ? createGrassTexture('#7d858f', '#777f89', this.maxAniso)
+            : isDesert
+              ? createGrassTexture('#d4c39e', '#cfc09b', this.maxAniso)
+              : this.isStreetCircuit
+                ? createGrassTexture('#8a929e', '#858d99', this.maxAniso)
+                : createGrassTexture('#5e9348', '#598d44', this.maxAniso)
     );
     groundTex.repeat.set(110, 110);
     let minSpineY = 0;
@@ -1351,19 +1358,23 @@ export class TrackRuntime2026 {
         ? (this.isStreetCircuit ? 0x262c36 : 0x1a2824)
         : isMonaco
           ? 0x878074
-          : isDesert
-            ? 0xb29a76
-            : this.isStreetCircuit
-              ? 0x6c727c
-              : 0x3b5933;
+          : isBaku
+            ? 0x9b9385
+            : isDesert
+              ? 0xb29a76
+              : this.isStreetCircuit
+                ? 0x6c727c
+                : 0x3b5933;
       const wallSkirtColor = this.isNightTrack
         ? 0x1e242e
         : isMonaco
           ? 0x7c766b
-          : isDesert
-            ? 0x9b8564
-            : 0x575d66;
-      const skirtSpread = isMonaco ? 4.5 : 16.0;
+          : isBaku
+            ? 0x827b6f
+            : isDesert
+              ? 0x9b8564
+              : 0x575d66;
+      const skirtSpread = isMonaco ? 4.5 : isBaku ? 4.2 : this.isStreetCircuit ? 6.5 : 16.0;
       const isSuzukaBridge = this.data.id === 'suzuka' && isInRangeT(t, 0.780, 0.835);
       const lEdgeX = s.px - rx * (halfW + lVergeW);
       const lEdgeZ = s.pz - rz * (halfW + lVergeW);
@@ -2865,13 +2876,17 @@ export class TrackRuntime2026 {
           const gx = s.px + s.rx * side.dir * gOff;
           const gz = s.pz + s.rz * side.dir * gOff;
           const monacoPalette = [0xf3e8d2, 0xd9a786, 0xe8d0a3, 0xd6cfc2, 0xf6efe3];
+          const bakuPalette = [0xe8dcc4, 0xdfd0b4, 0xd8c7a6, 0xede3cf, 0xd0c2a8];
           const euroPalette = [0xe2ddd2, 0xcfd4dc, 0xdcd2c4, 0xbec7d2];
           const cityPalette = this.isNightTrack ? [0x334155, 0x263954, 0x3b4d68, 0x1e293b] : [0xd2dce8, 0xb9c7d9, 0xe5e9f0, 0xa8b8cc];
+          const isBakuBldg = this.data.id === 'baku';
           const bHex = isMonaco
             ? monacoPalette[i % monacoPalette.length]
-            : this.isStreetCircuit
-              ? cityPalette[i % cityPalette.length]
-              : euroPalette[i % euroPalette.length];
+            : isBakuBldg
+              ? bakuPalette[i % bakuPalette.length]
+              : this.isStreetCircuit
+                ? cityPalette[i % cityPalette.length]
+                : euroPalette[i % euroPalette.length];
           if (this.isClearOfTrack(gx, s.py, gz, halfDiag, t)) {
             bldgData.push({
               x: gx,
@@ -3117,7 +3132,8 @@ export class TrackRuntime2026 {
 
     // Distinct Regional City & Trackside Architecture + Roof Caps / Penthouses (zero garage shutters on skyscrapers!)
     if (bldgData.length > 0) {
-      const archStyle = isMonaco
+      const isBakuArch = this.data.id === 'baku';
+      const archStyle = isMonaco || isBakuArch
         ? 'monaco'
         : this.isStreetCircuit
           ? 'glass_tower'
@@ -3127,7 +3143,7 @@ export class TrackRuntime2026 {
       const mat = this.trackMat(new THREE.MeshLambertMaterial({ map: bTex, color: 0xffffff }));
       const mesh = new THREE.InstancedMesh(geo, mat, bldgData.length);
 
-      const roofColor = isMonaco ? 0xb45338 : this.isNightTrack ? 0x1e293b : 0x64748b;
+      const roofColor = isMonaco ? 0xb45338 : isBakuArch ? 0x9e8f7a : this.isNightTrack ? 0x1e293b : 0x64748b;
       const capGeo = this.trackGeo(isMonaco ? new THREE.BoxGeometry(1.06, 0.9, 1.06) : new THREE.BoxGeometry(0.72, 2.2, 0.72));
       const capMat = this.trackMat(new THREE.MeshLambertMaterial({ color: roofColor }));
       const capMesh = new THREE.InstancedMesh(capGeo, capMat, bldgData.length);
@@ -3259,20 +3275,24 @@ export class TrackRuntime2026 {
       ? 0x1a273a
       : this.data.id === 'monaco'
         ? 0xb5afa3
-        : this.data.region === 'MIDDLE_EAST'
-          ? 0xc9b48f
-          : this.data.id === 'zandvoort'
-            ? 0xcdc0a2
-            : 0x8ea99a;
+        : this.data.id === 'baku'
+          ? 0x8c97a1
+          : this.data.region === 'MIDDLE_EAST'
+            ? 0xc9b48f
+            : this.data.id === 'zandvoort'
+              ? 0xcdc0a2
+              : 0x8ea99a;
     const farCol = this.isNightTrack
       ? 0x22324a
       : this.data.id === 'monaco'
         ? 0xcbc6bc
-        : this.data.region === 'MIDDLE_EAST'
-          ? 0xdcccb0
-          : this.data.id === 'zandvoort'
-            ? 0xddd4bf
-            : 0xc2d5d1;
+        : this.data.id === 'baku'
+          ? 0xb8c3cc
+          : this.data.region === 'MIDDLE_EAST'
+            ? 0xdcccb0
+            : this.data.id === 'zandvoort'
+              ? 0xddd4bf
+              : 0xc2d5d1;
     const nearR = maxTrackR + 320;
     const farR = maxTrackR + 620;
     addHillRing(nearR, this.data.id === 'monaco' || this.data.id === 'spielberg' || this.data.id === 'spa' ? 52 : 30, 22, 12, nearCol, 0.4, 1);
@@ -3394,6 +3414,8 @@ export class TrackRuntime2026 {
 
     const id = this.data.id;
     const spot = findClearSpot(0.35, 1, 118, 42);
+    this.vegasSphereMesh = null;
+
     if (id === 'suzuka' || id === 'singapore') {
       if (spot) {
         const wheelGroup = new THREE.Group();
@@ -3401,22 +3423,41 @@ export class TrackRuntime2026 {
         wheelGroup.rotation.y = spot.yaw + Math.PI * 0.25;
         const steelMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
         const darkMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
-        const rim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(28, 1.4, 8, 24)), steelMat);
+        const rim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(28, 1.35, 8, 30)), steelMat);
         rim.position.y = 34;
-        const innerRim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(22, 0.7, 6, 20)), steelMat);
+        const innerRim = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(22.5, 0.7, 6, 24)), steelMat);
         innerRim.position.y = 34;
-        const hub = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.2, 3.2, 4, 10)), this.trackMat(new THREE.MeshBasicMaterial({ color: id === 'singapore' ? 0x38bdf8 : 0xe11d48 })));
+        const hub = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(3.2, 3.2, 4.2, 12)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: id === 'singapore' ? 0x38bdf8 : 0xe11d48 }))
+        );
         hub.rotation.x = Math.PI / 2; hub.position.y = 34;
-        const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.45, 56, 0.45));
-        for (let k = 0; k < 6; k++) {
+        const spokeGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 56, 0.42));
+        for (let k = 0; k < 8; k++) {
           const sp = new THREE.Mesh(spokeGeo, steelMat);
-          sp.position.y = 34; sp.rotation.z = (k / 6) * Math.PI;
+          sp.position.y = 34; sp.rotation.z = (k / 8) * Math.PI;
           wheelGroup.add(sp);
         }
-        const legGeo = this.trackGeo(new THREE.BoxGeometry(1.8, 38, 1.8));
+        // Passenger gondolas / capsules around rim
+        const podCount = id === 'singapore' ? 20 : 16;
+        const podGeo = this.trackGeo(id === 'singapore' ? new THREE.CylinderGeometry(1.3, 1.3, 3.4, 8) : new THREE.BoxGeometry(2.0, 2.2, 2.0));
+        const suzukaCols = [0xe11d48, 0xfacc15, 0x0284c7, 0xf8fafc];
+        for (let k = 0; k < podCount; k++) {
+          const ang = (k / podCount) * Math.PI * 2;
+          const pMat = this.trackMat(
+            id === 'singapore'
+              ? new THREE.MeshBasicMaterial({ color: k % 2 === 0 ? 0xbae6fd : 0x7dd3fc })
+              : new THREE.MeshLambertMaterial({ color: suzukaCols[k % suzukaCols.length] })
+          );
+          const pod = new THREE.Mesh(podGeo, pMat);
+          pod.position.set(Math.cos(ang) * 28.6, 34 + Math.sin(ang) * 28.6, 0);
+          if (id === 'singapore') pod.rotation.x = Math.PI / 2;
+          wheelGroup.add(pod);
+        }
+        const legGeo = this.trackGeo(new THREE.BoxGeometry(1.8, 39, 1.8));
         for (const sd of [-1, 1]) {
           const leg = new THREE.Mesh(legGeo, darkMat);
-          leg.position.set(sd * 9, 17, 0); leg.rotation.z = sd * 0.24;
+          leg.position.set(sd * 9.5, 17.5, 0); leg.rotation.z = sd * 0.24;
           wheelGroup.add(leg);
         }
         wheelGroup.add(rim, innerRim, hub);
@@ -3424,21 +3465,48 @@ export class TrackRuntime2026 {
         this.group.add(wheelGroup);
       }
       if (id === 'singapore') {
-        const mbsSpot = findClearSpot(0.58, -1, 145, 50);
+        const baySpot = findClearSpot(0.62, -1, 185, 95);
+        if (baySpot) {
+          const bayTex = this.trackTex(createWaterShimmerTexture('#09192f', '#38bdf8', this.maxAniso));
+          const bay = new THREE.Mesh(
+            this.trackGeo(new THREE.PlaneGeometry(340, 220)),
+            this.trackMat(new THREE.MeshBasicMaterial({ map: bayTex }))
+          );
+          bay.rotation.x = -Math.PI / 2;
+          bay.position.set(baySpot.x, minSpineY - 2.3, baySpot.z);
+          bay.rotation.z = baySpot.yaw;
+          this.freezeStatic(bay);
+          this.group.add(bay);
+        }
+        const mbsSpot = findClearSpot(0.58, -1, 148, 52);
         if (mbsSpot) {
           const mbs = new THREE.Group();
           mbs.position.set(mbsSpot.x, mbsSpot.y, mbsSpot.z);
           mbs.rotation.y = mbsSpot.yaw;
-          const tMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
-          const skyMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x7dd3fc }));
-          for (const ox of [-22, 0, 22]) {
-            const tower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9, 64, 16)), tMat);
-            tower.position.set(ox, 32, 0);
-            mbs.add(tower);
+          const mbsTex = this.trackTex(createCityArchitectureTexture('glass_tower', this.maxAniso, true));
+          const tMat = this.trackMat(new THREE.MeshLambertMaterial({ map: mbsTex, color: 0xcbd5e1 }));
+          const hullMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+          const poolMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+          const deckGoldMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+          for (const ox of [-24, 0, 24]) {
+            const pairL = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.5, 68, 16)), tMat);
+            pairL.position.set(ox - 3.6, 33, 0); pairL.rotation.z = -0.06;
+            const pairR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.5, 68, 16)), tMat);
+            pairR.position.set(ox + 3.6, 33, 0); pairR.rotation.z = 0.06;
+            mbs.add(pairL, pairR);
           }
-          const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(74, 4.5, 19)), skyMat);
-          deck.position.set(0, 65.5, 0);
-          mbs.add(deck);
+          // Cantilevered boat-shaped SkyPark
+          const deck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(82, 4.2, 20)), hullMat);
+          deck.position.set(4, 67.5, 0);
+          const prow = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(10.5, 18, 6)), hullMat);
+          prow.rotation.z = -Math.PI / 2;
+          prow.scale.set(1, 1, 0.35);
+          prow.position.set(52, 68.4, 0);
+          const poolStrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(66, 0.9, 6)), poolMat);
+          poolStrip.position.set(2, 70.0, 6);
+          const warmStrip = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(78, 0.8, 20.4)), deckGoldMat);
+          warmStrip.position.set(4, 66.0, 0);
+          mbs.add(deck, prow, poolStrip, warmStrip);
           this.freezeStatic(mbs);
           this.group.add(mbs);
         }
@@ -3448,14 +3516,23 @@ export class TrackRuntime2026 {
       this.sampleAt(0.76, s);
       const hX = s.px - s.rx * 112;
       const hZ = s.pz - s.rz * 112;
+      const harbTex = this.trackTex(createWaterShimmerTexture('#0277b5', '#7dd3fc', this.maxAniso));
       const water = new THREE.Mesh(
         this.trackGeo(new THREE.PlaneGeometry(460, 320)),
-        this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0284c7 }))
+        this.trackMat(new THREE.MeshBasicMaterial({ map: harbTex }))
       );
       water.rotation.x = -Math.PI / 2;
       water.position.set(hX, -1.6, hZ);
       this.freezeStatic(water);
       this.group.add(water);
+      const quay = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(220, 2.2, 6)),
+        this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe6dfd3 }))
+      );
+      quay.position.set(s.px - s.rx * 26, -0.5, s.pz - s.rz * 26);
+      quay.rotation.y = s.yaw;
+      this.freezeStatic(quay);
+      this.group.add(quay);
       const hullMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
       const deckMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
       for (let k = 0; k < 6; k++) {
@@ -3482,156 +3559,732 @@ export class TrackRuntime2026 {
         const creamMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf4ead2 }));
         const copperMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x5c8d7a }));
         cas.add(new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(28, 16, 44)), creamMat));
-        const domeL = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(5.5, 10, 8)), copperMat);
+        const domeL = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(5.5, 12, 10)), copperMat);
         domeL.position.set(0, 10, -12);
-        const domeR = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(5.5, 10, 8)), copperMat);
+        const domeR = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(5.5, 12, 10)), copperMat);
         domeR.position.set(0, 10, +12);
         cas.add(domeL, domeR);
         this.freezeStatic(cas);
         this.group.add(cas);
       }
     } else if (id === 'baku') {
-      // Baku curved glass Flame Towers + sandy medieval Castle tower
-      const fSpot = findClearSpot(0.46, 1, 130, 42);
+      // 1. Caspian Sea Waterfront on seaside (LEFT of Neftchilar Avenue main straight)
+      const seaSpot = findClearSpot(0.84, -1, 185, 118);
+      if (seaSpot) {
+        const seaTex = this.trackTex(createWaterShimmerTexture('#1b6b8c', '#7dd3fc', this.maxAniso));
+        const sea = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(480, 260)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: seaTex }))
+        );
+        sea.rotation.x = -Math.PI / 2;
+        sea.position.set(seaSpot.x, minSpineY - 2.3, seaSpot.z);
+        sea.rotation.z = seaSpot.yaw;
+        this.freezeStatic(sea);
+        this.group.add(sea);
+      }
+      // 2. Classical Limestone Government House (Azadliq Square) on city side of main straight
+      const govSpot = findClearSpot(0.92, 1, 68, 36);
+      if (govSpot) {
+        const gov = new THREE.Group();
+        gov.position.set(govSpot.x, govSpot.y, govSpot.z);
+        gov.rotation.y = govSpot.yaw;
+        const govTex = this.trackTex(createCityArchitectureTexture('monaco', this.maxAniso, false));
+        const stoneMat = this.trackMat(new THREE.MeshLambertMaterial({ map: govTex, color: 0xede0c8 }));
+        const trimMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xcab897 }));
+        const mainHall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(20, 18, 56)), stoneMat);
+        mainHall.position.y = 9;
+        const wingN = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26, 15, 14)), stoneMat);
+        wingN.position.set(-4, 7.5, -24);
+        const wingS = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(26, 15, 14)), stoneMat);
+        wingS.position.set(-4, 7.5, 24);
+        const crown = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, 8, 22)), trimMat);
+        crown.position.set(0, 21, 0);
+        const spire = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(10, 6, 12)), trimMat);
+        spire.position.set(0, 27, 0);
+        gov.add(mainHall, wingN, wingS, crown, spire);
+        this.freezeStatic(gov);
+        this.group.add(gov);
+      }
+      // 3. Three iconic curved-blade glass Flame Towers with glowing amber/blue LED flame art
+      const fSpot = findClearSpot(0.46, 1, 142, 48);
       if (fSpot) {
         const flames = new THREE.Group();
         flames.position.set(fSpot.x, fSpot.y, fSpot.z);
         flames.rotation.y = fSpot.yaw;
-        const cols = [0x0ea5e9, 0x38bdf8, 0xf97316];
+        const flameTex = this.trackTex(createFlameTowerTexture(this.maxAniso));
+        const flameMat = this.trackMat(new THREE.MeshBasicMaterial({ map: flameTex }));
+        const heights = [78, 96, 84];
+        const offsets = [[-28, -6, 0.2], [0, 8, 0.0], [28, -4, -0.22]];
         for (let k = 0; k < 3; k++) {
-          const fh = 68 + (k === 1 ? 22 : 0);
-          const cone = new THREE.Mesh(
-            this.trackGeo(new THREE.ConeGeometry(12, fh, 6)),
-            this.trackMat(new THREE.MeshLambertMaterial({ color: cols[k] }))
-          );
-          cone.position.set((k - 1) * 26, fh * 0.5, k % 2 * 10);
-          flames.add(cone);
+          const fh = heights[k];
+          const [ox, oz, yawOff] = offsets[k];
+          const blade = new THREE.Group();
+          blade.position.set(ox, 0, oz);
+          blade.rotation.y = yawOff;
+          // 4 progressively curved/tapered blade tiers create the unmistakable flame silhouette
+          for (let tier = 0; tier < 4; tier++) {
+            const frac = tier / 4;
+            const th = fh * 0.28;
+            const rBot = 10.5 * (1 - frac * 0.58);
+            const rTop = 10.5 * (1 - (frac + 0.25) * 0.62);
+            const seg = new THREE.Mesh(
+              this.trackGeo(new THREE.CylinderGeometry(Math.max(1.2, rTop), rBot, th, 8)),
+              flameMat
+            );
+            seg.scale.set(1.25, 1, 0.62);
+            seg.position.set(Math.sin(frac * 1.4) * 3.8, fh * (frac + 0.12), 0);
+            seg.rotation.z = -0.18 + frac * 0.26;
+            blade.add(seg);
+          }
+          flames.add(blade);
         }
         this.freezeStatic(flames);
         this.group.add(flames);
       }
-      const cSpot = findClearSpot(0.48, -1, 28, 18);
+      // 4. Icherisheher Old City honey-limestone Fortress Wall & Maiden Tower
+      const cSpot = findClearSpot(0.48, -1, 30, 18);
       if (cSpot) {
-        const castle = new THREE.Mesh(
-          this.trackGeo(new THREE.CylinderGeometry(8.5, 9.5, 24, 10)),
-          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xd6c096 }))
-        );
-        castle.position.set(cSpot.x, cSpot.y + 12, cSpot.z);
-        this.freezeStatic(castle);
-        this.group.add(castle);
+        const oldCity = new THREE.Group();
+        oldCity.position.set(cSpot.x, cSpot.y, cSpot.z);
+        oldCity.rotation.y = cSpot.yaw;
+        const fortMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xd8c39b }));
+        const darkStone = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xb7a07a }));
+        const tower = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(7.2, 8.2, 26, 14)), fortMat);
+        tower.position.y = 13;
+        // Signature Maiden Tower projecting stone buttress fin
+        const fin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.5, 24, 3.6)), darkStone);
+        fin.position.set(7.5, 12, 0);
+        const cap = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(7.3, 0.65, 6, 14)), darkStone);
+        cap.rotation.x = Math.PI / 2;
+        cap.position.y = 26;
+        const wall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.2, 11, 28)), fortMat);
+        wall.position.set(-7.5, 5.5, 6);
+        oldCity.add(tower, fin, cap, wall);
+        this.freezeStatic(oldCity);
+        this.group.add(oldCity);
       }
     } else if (id === 'spielberg') {
-      const bSpot = findClearSpot(0.45, 1, 56, 20);
+      const bSpot = findClearSpot(0.45, 1, 56, 22);
       if (bSpot) {
         const bull = new THREE.Group();
         bull.position.set(bSpot.x, bSpot.y, bSpot.z);
+        bull.rotation.y = bSpot.yaw;
         const gold = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xd4a017 }));
-        const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18, 4.5, 10)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 })));
+        const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(20, 4.5, 10)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 })));
         base.position.y = 2.25;
-        const body = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(11, 5.5, 4.5)), gold);
-        body.position.set(0, 7.2, 0);
-        const head = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.6, 5, 5)), gold);
-        head.rotation.z = -Math.PI * 0.5;
-        head.position.set(7.5, 8.2, 0);
-        bull.add(base, body, head);
+        const torso = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.6, 3.4, 11, 10)), gold);
+        torso.rotation.z = -Math.PI * 0.45;
+        torso.position.set(0, 7.6, 0);
+        const shoulder = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(3.2, 10, 8)), gold);
+        shoulder.position.set(4.5, 8.6, 0);
+        const head = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.1, 4.8, 6)), gold);
+        head.rotation.z = -Math.PI * 0.58;
+        head.position.set(8.2, 8.9, 0);
+        for (const sd of [-1, 1]) {
+          const horn = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.45, 3.6, 5)), gold);
+          horn.position.set(8.8, 10.6, sd * 1.4);
+          horn.rotation.set(sd * 0.55, 0, -0.35);
+          bull.add(horn);
+          const legF = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.1, 3.4, 1.1)), gold);
+          legF.position.set(4.2, 5.6, sd * 1.6);
+          const legR = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.2, 3.6, 1.2)), gold);
+          legR.position.set(-4.0, 5.6, sd * 1.5);
+          bull.add(legF, legR);
+        }
+        bull.add(base, torso, shoulder, head);
         this.freezeStatic(bull);
         this.group.add(bull);
       }
+      // Sleek Red Bull Ring Wing paddock building
+      const wingSpot = findClearSpot(0.04, 1, 88, 38);
+      if (wingSpot) {
+        const wing = new THREE.Group();
+        wing.position.set(wingSpot.x, wingSpot.y, wingSpot.z);
+        wing.rotation.y = wingSpot.yaw;
+        const body = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(18, 10, 62)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf1f5f9 }))
+        );
+        body.position.y = 5;
+        const canopy = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(24, 1.8, 68)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0x0f172a }))
+        );
+        canopy.position.set(-2, 11.2, 0);
+        canopy.rotation.z = 0.08;
+        wing.add(body, canopy);
+        this.freezeStatic(wing);
+        this.group.add(wing);
+      }
     } else if (id === 'miami') {
+      // Hard Rock Stadium with iconic crisp white corner-cabled floating canopy roof
       const stSpot = findClearSpot(0.50, 1, 148, 76);
       if (stSpot) {
         const std = new THREE.Group();
         std.position.set(stSpot.x, stSpot.y, stSpot.z);
-        const bowl = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(64, 58, 22, 16)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc })));
-        bowl.position.y = 11;
-        const spireMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
-        for (const sx of [-42, 42]) for (const sz of [-32, 32]) {
-          const sp = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.1, 1.5, 48, 5)), spireMat);
-          sp.position.set(sx, 24, sz);
+        const bowl = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(58, 52, 20, 20)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }))
+        );
+        bowl.position.y = 10;
+        const canopy = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(118, 2.2, 92)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }))
+        );
+        canopy.position.y = 24;
+        const openPit = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(58, 2.5, 42)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0x15803d }))
+        );
+        openPit.position.y = 24.0;
+        const spireMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+        for (const sx of [-52, 52]) for (const sz of [-40, 40]) {
+          const sp = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.0, 1.7, 52, 6)), spireMat);
+          sp.position.set(sx, 26, sz);
           std.add(sp);
         }
-        std.add(bowl);
+        std.add(bowl, canopy, openPit);
         this.freezeStatic(std);
         this.group.add(std);
       }
+      // Miami turquoise Faux Marina basin with white docked yachts
+      const mSpot = findClearSpot(0.38, -1, 80, 36);
+      if (mSpot) {
+        const marina = new THREE.Group();
+        marina.position.set(mSpot.x, minSpineY - 2.1, mSpot.z);
+        marina.rotation.y = mSpot.yaw;
+        const water = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(58, 36)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0x06b6d4 }))
+        );
+        water.rotation.x = -Math.PI / 2;
+        marina.add(water);
+        const yMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+        for (let k = 0; k < 4; k++) {
+          const yacht = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.8, 1.8, 12)), yMat);
+          yacht.position.set(-18 + k * 12, 0.9, (k % 2 === 0 ? -6 : 6));
+          marina.add(yacht);
+        }
+        this.freezeStatic(marina);
+        this.group.add(marina);
+      }
     } else if (id === 'sepang') {
-      // Sweeping hibiscus-petal wave roof grandstand (strict 82m clearance — zero intrusion on pit straight!)
+      // Twin-lobe sculpted white Hibiscus-petal tensile grandstand roof
       const sSpot = findClearSpot(0.02, -1, 108, 82);
       if (sSpot) {
-        const roof = new THREE.Mesh(
-          this.trackGeo(new THREE.CylinderGeometry(18, 22, 140, 8, 1, false, 0, Math.PI)),
-          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }))
-        );
-        roof.rotation.set(Math.PI / 2, sSpot.yaw, 0);
-        roof.position.set(sSpot.x, sSpot.y + 18, sSpot.z);
-        this.freezeStatic(roof);
-        this.group.add(roof);
+        const sep = new THREE.Group();
+        sep.position.set(sSpot.x, sSpot.y, sSpot.z);
+        sep.rotation.y = sSpot.yaw;
+        const sailMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }));
+        const mastMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x64748b }));
+        for (const oz of [-34, 34]) {
+          const lobe = new THREE.Mesh(
+            this.trackGeo(new THREE.CylinderGeometry(18, 22, 62, 10, 1, false, 0, Math.PI)),
+            sailMat
+          );
+          lobe.rotation.x = Math.PI / 2;
+          lobe.position.set(0, 18, oz);
+          sep.add(lobe);
+          const mast = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.6, 1.0, 34, 6)), mastMat);
+          mast.position.set(0, 17, oz);
+          sep.add(mast);
+        }
+        this.freezeStatic(sep);
+        this.group.add(sep);
       }
-    } else if (id === 'lasvegas' && spot) {
-      const spSpot = findClearSpot(0.35, 1, 118, 46);
+    } else if (id === 'lasvegas') {
+      // 1. Grounded realistic MSG Sphere Exosphere on LEFT inside T5-T9 sweep (t ≈ 0.34)
+      const spSpot = findClearSpot(0.34, -1, 94, 52);
       if (spSpot) {
-        const sphere = new THREE.Mesh(
-          this.trackGeo(new THREE.SphereGeometry(36, 16, 12)),
+        const spGrp = new THREE.Group();
+        spGrp.position.set(spSpot.x, spSpot.y, spSpot.z);
+        // Architectural dark podium base + plaza LED trim ring
+        const podium = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(49, 53, 12, 32)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }))
+        );
+        podium.position.y = 3;
+        const plazaRing = new THREE.Mesh(
+          this.trackGeo(new THREE.TorusGeometry(49.2, 0.7, 8, 36)),
           this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }))
         );
-        sphere.position.set(spSpot.x, spSpot.y + 32, spSpot.z);
-        this.freezeStatic(sphere);
+        plazaRing.rotation.x = Math.PI / 2;
+        plazaRing.position.y = 9.0;
+        spGrp.add(podium, plazaRing);
+        this.freezeStatic(spGrp);
+        this.group.add(spGrp);
+
+        // Animated glowing LED Exosphere dome (kept unfrozen for smooth slow rotation!)
+        const sphereTex = this.trackTex(createVegasSphereTexture(this.maxAniso));
+        const sphere = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(46, 40, 26)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: sphereTex }))
+        );
+        sphere.position.set(spSpot.x, spSpot.y + 33, spSpot.z);
+        this.vegasSphereMesh = sphere;
         this.group.add(sphere);
+
+        // Soft additive atmospheric bloom halo
+        const halo = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(48.8, 28, 18)),
+          this.trackMat(
+            new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.12,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              side: THREE.BackSide,
+            })
+          )
+        );
+        halo.position.set(spSpot.x, spSpot.y + 33, spSpot.z);
+        this.freezeStatic(halo);
+        this.group.add(halo);
       }
-    } else if (id === 'austin' && spot) {
-      const tower = new THREE.Group();
-      tower.position.set(spot.x, spot.y, spot.z);
-      const redMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xdc2626 }));
-      const whiteMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
-      const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.5, 8.5, 58, 10)), whiteMat);
-      shaft.position.y = 29;
-      const deck = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(9.5, 7.0, 5, 12)), redMat);
-      deck.position.y = 54;
-      tower.add(shaft, deck);
-      this.freezeStatic(tower);
-      this.group.add(tower);
+      // 2. Paris Las Vegas Eiffel Tower replica (LEFT near t ≈ 0.70)
+      const efSpot = findClearSpot(0.70, -1, 78, 26);
+      if (efSpot) {
+        const eiffel = new THREE.Group();
+        eiffel.position.set(efSpot.x, efSpot.y, efSpot.z);
+        const ironMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x6b5b4b }));
+        const glowGold = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          const leg = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 28, 2.6)), ironMat);
+          leg.position.set(sx * 7.5, 13, sz * 7.5);
+          leg.rotation.z = sx * 0.22;
+          leg.rotation.x = -sz * 0.22;
+          eiffel.add(leg);
+        }
+        const deck1 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, 2.4, 16)), glowGold);
+        deck1.position.y = 25;
+        const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.2, 6.2, 30, 4)), ironMat);
+        shaft.rotation.y = Math.PI * 0.25;
+        shaft.position.y = 40;
+        const deck2 = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 2.0, 7.2)), glowGold);
+        deck2.position.y = 55;
+        const spire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.4, 2.2, 24, 6)), ironMat);
+        spire.position.y = 67;
+        const beacon = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(1.4, 8, 8)), glowGold);
+        beacon.position.y = 79;
+        eiffel.add(deck1, shaft, deck2, spire, beacon);
+        this.freezeStatic(eiffel);
+        this.group.add(eiffel);
+      }
+      // 3. Bellagio Fountains & Lagoon (RIGHT near t ≈ 0.72)
+      const belSpot = findClearSpot(0.72, 1, 92, 46);
+      if (belSpot) {
+        const bel = new THREE.Group();
+        bel.position.set(belSpot.x, belSpot.y, belSpot.z);
+        bel.rotation.y = belSpot.yaw;
+        const lagTex = this.trackTex(createWaterShimmerTexture('#0b2545', '#38bdf8', this.maxAniso));
+        const lagoon = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(56, 108)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: lagTex }))
+        );
+        lagoon.rotation.x = -Math.PI / 2;
+        lagoon.position.y = minSpineY - belSpot.y - 2.1;
+        const jetMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.78 }));
+        for (let k = -4; k <= 4; k++) {
+          const jh = 10 + (4 - Math.abs(k)) * 3.8;
+          const jet = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(1.5, jh, 6)), jetMat);
+          jet.position.set(-4, jh * 0.5 - 1.5, k * 9.5);
+          bel.add(jet);
+        }
+        const hotel = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(18, 42, 86)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xdfd3be }))
+        );
+        hotel.position.set(32, 21, 0);
+        bel.add(lagoon, hotel);
+        this.freezeStatic(bel);
+        this.group.add(bel);
+      }
+      // 4. Curved bronze-gold Wynn / Strip Resort Tower
+      const wynnSpot = findClearSpot(0.54, 1, 96, 36);
+      if (wynnSpot) {
+        const wynn = new THREE.Group();
+        wynn.position.set(wynnSpot.x, wynnSpot.y, wynnSpot.z);
+        wynn.rotation.y = wynnSpot.yaw;
+        const wTex = this.trackTex(createCityArchitectureTexture('glass_tower', this.maxAniso, true));
+        const tower = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(28, 28, 72, 16, 1, false, -0.5, 1.0)),
+          this.trackMat(new THREE.MeshLambertMaterial({ map: wTex, color: 0xd9a76a, side: THREE.DoubleSide }))
+        );
+        tower.position.y = 36;
+        const marquee = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(4, 3.2, 34)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0xf472b6 }))
+        );
+        marquee.position.set(-22, 8, 0);
+        wynn.add(tower, marquee);
+        this.freezeStatic(wynn);
+        this.group.add(wynn);
+      }
+    } else if (id === 'austin') {
+      // Iconic COTA Observation Tower with sweeping red tubular steel veil
+      const tSpot = findClearSpot(0.35, 1, 108, 34);
+      if (tSpot) {
+        const tower = new THREE.Group();
+        tower.position.set(tSpot.x, tSpot.y, tSpot.z);
+        const redMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xdc2626 }));
+        const whiteMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+        const glassMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        const shaft = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(3.2, 8.2, 58, 12)), whiteMat);
+        shaft.position.y = 29;
+        const deck = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(9.6, 7.2, 4.5, 14)), glassMat);
+        deck.position.y = 55;
+        const cap = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(10.2, 9.6, 1.8, 14)), whiteMat);
+        cap.position.y = 58.2;
+        for (let k = 0; k < 5; k++) {
+          const ang = (k / 5) * Math.PI * 1.4 - 0.7;
+          const rib = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.1, 66, 2.2)), redMat);
+          rib.position.set(Math.sin(ang) * 9.5, 32, Math.cos(ang) * 9.5);
+          rib.rotation.z = -Math.sin(ang) * 0.16;
+          rib.rotation.x = Math.cos(ang) * 0.14;
+          tower.add(rib);
+        }
+        tower.add(shaft, deck, cap);
+        this.freezeStatic(tower);
+        this.group.add(tower);
+      }
     } else if (id === 'abudhabi') {
-      // Iconic W Hotel bridge spanning cleanly over the circuit at t=0.80 with piers well clear of track edge!
+      // Iconic W Hotel (Yas Hotel) curved LED Gridshell Canopy bridge spanning t = 0.80
       const bh = this.getHalfWidthAt(0.80);
       this.sampleAt(0.80, s);
       const bridge = new THREE.Group();
       bridge.position.set(s.px, s.py, s.pz);
       bridge.rotation.y = s.yaw;
-      const shellMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      const gridTex = this.trackTex(createYasGridshellTexture(this.maxAniso));
+      const shellMat = this.trackMat(new THREE.MeshBasicMaterial({ map: gridTex, side: THREE.DoubleSide }));
       const pierMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf1f5f9 }));
-      const arch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(bh * 2 + 34, 9, 24)), shellMat);
-      arch.position.y = 13.5;
+      const arch = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(14, 14, bh * 2 + 40, 20, 1, true, 0, Math.PI)),
+        shellMat
+      );
+      arch.rotation.z = Math.PI / 2;
+      arch.scale.set(0.68, 1, 1.0);
+      arch.position.y = 11.5;
       for (const sd of [-1, 1]) {
-        const pier = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7, 18, 20)), pierMat);
-        pier.position.set(sd * (bh + 17.5), 9, 0);
-        bridge.add(pier);
+        const tower = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(9.5, 11, 26, 14)), pierMat);
+        tower.position.set(sd * (bh + 21), 13, 0);
+        bridge.add(tower);
       }
       bridge.add(arch);
       this.freezeStatic(bridge);
       this.group.add(bridge);
+      // Yas Marina Harbor & Superyachts
+      const ymSpot = findClearSpot(0.76, -1, 130, 62);
+      if (ymSpot) {
+        const ymTex = this.trackTex(createWaterShimmerTexture('#0c4a6e', '#38bdf8', this.maxAniso));
+        const marina = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(180, 120)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: ymTex }))
+        );
+        marina.rotation.x = -Math.PI / 2;
+        marina.position.set(ymSpot.x, minSpineY - 2.4, ymSpot.z);
+        this.freezeStatic(marina);
+        this.group.add(marina);
+      }
+    } else if (id === 'shanghai') {
+      // Iconic Shanghai Twin Sky-Bridge Pavilions (piers strictly outside track AND pit lane!)
+      const pitSideDir = this.data.pitLane.side === 'right' ? 1 : -1;
+      const shSpot = findClearSpot(0.06, -pitSideDir, 108, 46);
+      if (shSpot) {
+        const sh = new THREE.Group();
+        sh.position.set(shSpot.x, shSpot.y, shSpot.z);
+        sh.rotation.y = shSpot.yaw;
+        const silverMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+        const redMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xdc2626 }));
+        const darkMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+        for (const oz of [-24, 24]) {
+          const pod = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(28, 8.5, 16)), silverMat);
+          pod.position.set(0, 26, oz);
+          const trim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(28.5, 1.4, 16.5)), redMat);
+          trim.position.set(0, 30.2, oz);
+          const colA = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6, 26, 8)), darkMat);
+          colA.position.set(-10, 13, oz);
+          const colB = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6, 26, 8)), darkMat);
+          colB.position.set(10, 13, oz);
+          sh.add(pod, trim, colA, colB);
+        }
+        const canopy = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(14, 18, 82, 10, 1, false, 0, Math.PI)),
+          silverMat
+        );
+        canopy.rotation.x = Math.PI / 2;
+        canopy.position.set(18, 15, 0);
+        sh.add(canopy);
+        this.freezeStatic(sh);
+        this.group.add(sh);
+      }
+    } else if (id === 'mexico') {
+      // Foro Sol (Estadio GNP Seguros) multi-tier concrete grandstands flanking the stadium section
+      for (const sd of [-1, 1]) {
+        const fsSpot = findClearSpot(0.84, sd, 58, 30);
+        if (!fsSpot) continue;
+        const fs = new THREE.Group();
+        fs.position.set(fsSpot.x, fsSpot.y, fsSpot.z);
+        fs.rotation.y = fsSpot.yaw;
+        const seatTex = this.trackTex(createGrandstandSeatingTexture(this.maxAniso));
+        const bowl = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(16, 18, 52)),
+          this.trackMat(new THREE.MeshLambertMaterial({ map: seatTex, color: 0xf8fafc }))
+        );
+        bowl.position.y = 9;
+        const fascia = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(16.6, 2.2, 52.6)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0xdc2626 }))
+        );
+        fascia.position.y = 18.2;
+        const pylon = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.6, 0.9, 32, 6)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0x475569 }))
+        );
+        pylon.position.set(sd * 7, 16, 22);
+        fs.add(bowl, fascia, pylon);
+        this.freezeStatic(fs);
+        this.group.add(fs);
+      }
+    } else if (id === 'silverstone') {
+      // The Wing — iconic jagged Z-profile silver-and-glass paddock complex
+      const wSpot = findClearSpot(0.04, 1, 90, 44);
+      if (wSpot) {
+        const wing = new THREE.Group();
+        wing.position.set(wSpot.x, wSpot.y, wSpot.z);
+        wing.rotation.y = wSpot.yaw;
+        const glassMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+        const silverMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+        const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(20, 14, 78)), glassMat);
+        base.position.y = 7;
+        wing.add(base);
+        for (let k = -1; k <= 1; k++) {
+          const roof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(28, 2.4, 24)), silverMat);
+          roof.position.set(k * 2, 16 + (k === 0 ? 3.5 : 0), k * 25);
+          roof.rotation.z = k % 2 === 0 ? 0.18 : -0.18;
+          wing.add(roof);
+        }
+        this.freezeStatic(wing);
+        this.group.add(wing);
+      }
+    } else if (id === 'madrid') {
+      // IFEMA Exhibition Pavilions + La Monumental sweeping amphitheater bowl
+      const ifSpot = findClearSpot(0.06, 1, 92, 42);
+      if (ifSpot) {
+        const ifema = new THREE.Group();
+        ifema.position.set(ifSpot.x, ifSpot.y, ifSpot.z);
+        ifema.rotation.y = ifSpot.yaw;
+        const hallMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe5e7eb }));
+        const blueMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0284c7 }));
+        for (const oz of [-24, 24]) {
+          const hall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(32, 14, 34)), hallMat);
+          hall.position.set(0, 7, oz);
+          const fascia = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(32.6, 2.0, 34.6)), blueMat);
+          fascia.position.set(0, 13.8, oz);
+          ifema.add(hall, fascia);
+        }
+        this.freezeStatic(ifema);
+        this.group.add(ifema);
+      }
+      const monSpot = findClearSpot(0.55, 1, 112, 50);
+      if (monSpot) {
+        const mon = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(42, 34, 18, 20, 1, true)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf1f5f9, side: THREE.DoubleSide }))
+        );
+        mon.position.set(monSpot.x, monSpot.y + 9, monSpot.z);
+        this.freezeStatic(mon);
+        this.group.add(mon);
+      }
+    } else if (id === 'monza') {
+      // Historic steeply-banked concrete Monza Oval ribbon inside the Royal Park
+      const ovSpot = findClearSpot(0.68, 1, 128, 56);
+      if (ovSpot) {
+        const oval = new THREE.Group();
+        oval.position.set(ovSpot.x, ovSpot.y, ovSpot.z);
+        oval.rotation.y = ovSpot.yaw;
+        const concMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0xc8c2b6, side: THREE.DoubleSide }));
+        const ribbon = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(46, 46, 12, 20, 1, true, 0, Math.PI * 0.65)),
+          concMat
+        );
+        ribbon.rotation.z = 0.42;
+        ribbon.position.y = 8;
+        oval.add(ribbon);
+        this.freezeStatic(oval);
+        this.group.add(oval);
+      }
+    } else if (id === 'spa') {
+      // Eau Rouge / Raidillon hilltop Ardennes chalet & grandstand
+      const spSpot = findClearSpot(0.14, 1, 64, 28);
+      if (spSpot) {
+        const chalet = new THREE.Group();
+        chalet.position.set(spSpot.x, spSpot.y, spSpot.z);
+        chalet.rotation.y = spSpot.yaw;
+        const woodMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x7c5338 }));
+        const roofMat = this.trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+        const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, 10, 36)), woodMat);
+        base.position.y = 5;
+        const roof = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(22, 9, 4)), roofMat);
+        roof.rotation.y = Math.PI * 0.25;
+        roof.scale.set(0.65, 1, 1.35);
+        roof.position.y = 14.2;
+        chalet.add(base, roof);
+        this.freezeStatic(chalet);
+        this.group.add(chalet);
+      }
+    } else if (id === 'zandvoort') {
+      // North Sea coastal ocean horizon + sculpted sand dunes
+      const zSpot = findClearSpot(0.45, -1, 138, 62);
+      if (zSpot) {
+        const seaTex = this.trackTex(createWaterShimmerTexture('#1d6fa3', '#bae6fd', this.maxAniso));
+        const sea = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(360, 220)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: seaTex }))
+        );
+        sea.rotation.x = -Math.PI / 2;
+        sea.position.set(zSpot.x, minSpineY - 2.4, zSpot.z);
+        this.freezeStatic(sea);
+        this.group.add(sea);
+      }
+    } else if (id === 'barcelona') {
+      // Iconic Barcelona tall digital Scoreboard Tower
+      const bSpot = findClearSpot(0.04, -1, 56, 22);
+      if (bSpot) {
+        const sc = new THREE.Group();
+        sc.position.set(bSpot.x, bSpot.y, bSpot.z);
+        sc.rotation.y = bSpot.yaw;
+        const tower = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(6.5, 42, 6.5)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }))
+        );
+        tower.position.y = 21;
+        for (let k = 0; k < 5; k++) {
+          const band = new THREE.Mesh(
+            this.trackGeo(new THREE.BoxGeometry(6.9, 1.8, 6.9)),
+            this.trackMat(new THREE.MeshBasicMaterial({ color: k % 2 === 0 ? 0xef4444 : 0xfbbf24 }))
+          );
+          band.position.y = 14 + k * 5.2;
+          sc.add(band);
+        }
+        sc.add(tower);
+        this.freezeStatic(sc);
+        this.group.add(sc);
+      }
+    } else if (id === 'budapest') {
+      // Red & white Hungaroring Race Control Tower & Paddock
+      const hSpot = findClearSpot(0.06, 1, 74, 30);
+      if (hSpot) {
+        const hun = new THREE.Group();
+        hun.position.set(hSpot.x, hSpot.y, hSpot.z);
+        hun.rotation.y = hSpot.yaw;
+        const body = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(14, 24, 14)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc }))
+        );
+        body.position.y = 12;
+        const cap = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(16, 4, 16)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0xdc2626 }))
+        );
+        cap.position.y = 25;
+        hun.add(body, cap);
+        this.freezeStatic(hun);
+        this.group.add(hun);
+      }
+    } else if (id === 'interlagos') {
+      // São Paulo urban skyline cluster behind the natural amphitheater bowl
+      const spSpot = findClearSpot(0.58, 1, 158, 58);
+      if (spSpot) {
+        const sky = new THREE.Group();
+        sky.position.set(spSpot.x, spSpot.y, spSpot.z);
+        sky.rotation.y = spSpot.yaw;
+        const sTex = this.trackTex(createCityArchitectureTexture('glass_tower', this.maxAniso, false));
+        const mat = this.trackMat(new THREE.MeshLambertMaterial({ map: sTex, color: 0xd6d3d1 }));
+        const specs = [[-32, -8, 16, 56, 14], [-10, 4, 18, 72, 16], [14, -10, 15, 48, 15], [34, 6, 18, 64, 16]];
+        for (const [ox, oz, w, h, d] of specs) {
+          const b = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+          b.position.set(ox, h * 0.5, oz);
+          sky.add(b);
+        }
+        this.freezeStatic(sky);
+        this.group.add(sky);
+      }
+    } else if (id === 'lusail') {
+      // Lusail sweeping illuminated desert paddock canopy & night control tower
+      const lSpot = findClearSpot(0.32, 1, 112, 42);
+      if (lSpot) {
+        const lu = new THREE.Group();
+        lu.position.set(lSpot.x, lSpot.y, lSpot.z);
+        lu.rotation.y = lSpot.yaw;
+        const arch = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(14, 16, 68, 12, 1, false, 0, Math.PI)),
+          this.trackMat(new THREE.MeshLambertMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }))
+        );
+        arch.rotation.x = Math.PI / 2;
+        arch.position.y = 14;
+        const glowTower = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(4.5, 6.2, 42, 10)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }))
+        );
+        glowTower.position.set(0, 21, 0);
+        lu.add(arch, glowTower);
+        this.freezeStatic(lu);
+        this.group.add(lu);
+      }
     } else if (id === 'melbourne' || id === 'montreal') {
       // Albert Park Lake / Île Notre-Dame rowing basin cleanly lowered below track plane (zero road crossing!)
       const wSpot = findClearSpot(0.55, 1, 210, 150);
       if (wSpot) {
+        const lakeTex = this.trackTex(
+          createWaterShimmerTexture(id === 'melbourne' ? '#227c9d' : '#256991', '#93c5fd', this.maxAniso)
+        );
         const lake = new THREE.Mesh(
-          this.trackGeo(new THREE.CircleGeometry(140, 20)),
-          this.trackMat(new THREE.MeshBasicMaterial({ color: id === 'melbourne' ? 0x2a88a8 : 0x31749c }))
+          this.trackGeo(new THREE.CircleGeometry(145, 24)),
+          this.trackMat(new THREE.MeshBasicMaterial({ map: lakeTex }))
         );
         lake.rotation.x = -Math.PI / 2;
         lake.position.set(wSpot.x, minSpineY - 2.6, wSpot.z);
         this.freezeStatic(lake);
         this.group.add(lake);
       }
-    } else if (spot) {
-      const mon = new THREE.Group();
-      mon.position.set(spot.x, spot.y, spot.z);
-      const spire = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(2.5, 6.5, 36, 8)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })));
-      spire.position.y = 18;
-      const cap = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, 3.2, 8)), this.trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b })));
-      cap.position.y = 35;
-      mon.add(spire, cap);
-      this.freezeStatic(mon);
-      this.group.add(mon);
+      if (id === 'melbourne') {
+        const skySpot = findClearSpot(0.52, 1, 280, 55);
+        if (skySpot) {
+          const sky = new THREE.Group();
+          sky.position.set(skySpot.x, skySpot.y, skySpot.z);
+          sky.rotation.y = skySpot.yaw;
+          const mTex = this.trackTex(createCityArchitectureTexture('glass_tower', this.maxAniso, false));
+          const mat = this.trackMat(new THREE.MeshLambertMaterial({ map: mTex, color: 0xcbd5e1 }));
+          for (const [ox, h] of [[-30, 58], [-8, 84], [14, 68], [36, 52]]) {
+            const b = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(16, h, 16)), mat);
+            b.position.set(ox, h * 0.5, 0);
+            sky.add(b);
+          }
+          this.freezeStatic(sky);
+          this.group.add(sky);
+        }
+      } else {
+        // Montreal iconic Biosphère open silver geodesic dome
+        const bioSpot = findClearSpot(0.42, 1, 138, 38);
+        if (bioSpot) {
+          const bio = new THREE.Group();
+          bio.position.set(bioSpot.x, bioSpot.y, bioSpot.z);
+          const plinth = new THREE.Mesh(
+            this.trackGeo(new THREE.CylinderGeometry(28, 30, 5, 16)),
+            this.trackMat(new THREE.MeshLambertMaterial({ color: 0x94a3b8 }))
+          );
+          plinth.position.y = 2.5;
+          const dome = new THREE.Mesh(
+            this.trackGeo(new THREE.IcosahedronGeometry(26, 2)),
+            this.trackMat(new THREE.MeshBasicMaterial({ color: 0xe2e8f0, wireframe: true }))
+          );
+          dome.position.y = 22;
+          bio.add(plinth, dome);
+          this.freezeStatic(bio);
+          this.group.add(bio);
+        }
+      }
     }
 
     // Distant clean steel sponsor arch bridge mid-lap (piers safely outside barriers!)
@@ -4104,18 +4757,25 @@ function createCityArchitectureTexture(
       ctx.fillRect(x, 232, 32, 24);
     }
   } else if (style === 'glass_tower') {
-    // Sleek modern glass skyscraper curtain-wall with varied lit offices
-    ctx.fillStyle = isNight ? '#1c2a3f' : '#d5e0ec';
+    // Sleek modern glass skyscraper curtain-wall with varied lit offices / casino lights
+    ctx.fillStyle = isNight ? '#152033' : '#d5e0ec';
     ctx.fillRect(0, 0, 256, 256);
     for (let row = 0; row < 8; row++) {
       const y = 6 + row * 31;
       for (let col = 0; col < 8; col++) {
         const x = 5 + col * 31;
-        const hash = (row * 17 + col * 31) % 11;
+        const hash = (row * 17 + col * 31) % 15;
         if (isNight) {
-          ctx.fillStyle = hash < 3 ? '#fef08a' : hash < 5 ? '#7dd3fc' : hash < 7 ? '#334155' : '#0f172a';
+          ctx.fillStyle =
+            hash < 2 ? '#fde68a'
+              : hash < 4 ? '#fbbf24'
+                : hash === 4 ? '#e2e8f0'
+                  : hash === 5 ? '#7dd3fc'
+                    : hash === 6 ? '#f472b6'
+                      : hash < 10 ? '#273549'
+                        : '#0f172a';
         } else {
-          ctx.fillStyle = hash < 3 ? '#475569' : hash < 6 ? '#334155' : '#64748b';
+          ctx.fillStyle = hash < 4 ? '#475569' : hash < 9 ? '#334155' : '#64748b';
         }
         ctx.fillRect(x, y, 25, 22);
         if (!isNight) {
@@ -4123,6 +4783,13 @@ function createCityArchitectureTexture(
           ctx.fillRect(x, y, 25, 7);
         }
       }
+    }
+    if (isNight) {
+      // Subtle horizontal floor cornice LED accent strips
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      ctx.fillRect(0, 2, 256, 3);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+      ctx.fillRect(0, 126, 256, 3);
     }
   } else {
     // Classic European concrete/stone paddock & hotel facade with horizontal ribbon windows
@@ -4464,6 +5131,193 @@ function createPitHoloChevronTexture(dir: 'left' | 'right', aniso: number): THRE
     ctx.fill();
   }
   const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function createVegasSphereTexture(aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  // Deep midnight indigo base of the MSG Sphere Exosphere
+  const base = ctx.createLinearGradient(0, 0, 0, 256);
+  base.addColorStop(0.0, '#0c102d');
+  base.addColorStop(0.45, '#11163b');
+  base.addColorStop(0.85, '#0b122c');
+  base.addColorStop(1.0, '#060916');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Seamless wrapping aurora / cosmic F1 Exosphere nebula waves
+  const blobs = [
+    { x: 96, y: 112, r: 95, c0: 'rgba(34, 211, 238, 0.88)', c1: 'rgba(34, 211, 238, 0)' },
+    { x: 224, y: 128, r: 108, c0: 'rgba(236, 72, 153, 0.85)', c1: 'rgba(236, 72, 153, 0)' },
+    { x: 356, y: 102, r: 96, c0: 'rgba(124, 58, 237, 0.88)', c1: 'rgba(124, 58, 237, 0)' },
+    { x: 468, y: 132, r: 88, c0: 'rgba(245, 158, 11, 0.82)', c1: 'rgba(245, 158, 11, 0)' },
+    { x: 16, y: 132, r: 82, c0: 'rgba(245, 158, 11, 0.65)', c1: 'rgba(245, 158, 11, 0)' },
+    { x: 280, y: 180, r: 78, c0: 'rgba(56, 189, 248, 0.68)', c1: 'rgba(56, 189, 248, 0)' },
+  ];
+  for (const b of blobs) {
+    const g = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, b.r);
+    g.addColorStop(0, b.c0);
+    g.addColorStop(1, b.c1);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+  }
+
+  // Flowing glowing equatorial ribbons wrapping seamlessly
+  for (let band = 0; band < 3; band++) {
+    ctx.beginPath();
+    const baseY = 82 + band * 40;
+    for (let x = 0; x <= 512; x += 8) {
+      const yy = baseY + Math.sin((x / 512) * Math.PI * 4 + band * 1.9) * 18;
+      if (x === 0) ctx.moveTo(x, yy);
+      else ctx.lineTo(x, yy);
+    }
+    ctx.strokeStyle = band === 0 ? 'rgba(103, 232, 249, 0.65)' : band === 1 ? 'rgba(244, 114, 182, 0.62)' : 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  // Subtle dark geodesic rib seams
+  ctx.strokeStyle = 'rgba(6, 9, 22, 0.34)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < 512; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
+    ctx.stroke();
+  }
+  for (let y = 24; y < 256; y += 28) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
+    ctx.stroke();
+  }
+
+  // Micro LED-puck dot grid for unmistakable Exosphere texture
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  for (let y = 6; y < 256; y += 8) {
+    const off = (y / 8) % 2 === 0 ? 0 : 4;
+    for (let x = off; x < 512; x += 8) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function createYasGridshellTexture(aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 256, 256);
+  grad.addColorStop(0.0, '#1e3a8a');
+  grad.addColorStop(0.5, '#0284c7');
+  grad.addColorStop(1.0, '#6d28d9');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Translucent diamond-lattice white/cyan LED canopy mesh
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+  ctx.lineWidth = 2.5;
+  for (let i = -256; i <= 512; i += 24) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 256, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i, 256);
+    ctx.lineTo(i + 256, 0);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  for (let y = 12; y < 256; y += 24) {
+    for (let x = 12; x < 256; x += 24) {
+      ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function createFlameTowerTexture(aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#0c4a6e');
+  grad.addColorStop(0.55, '#075985');
+  grad.addColorStop(1.0, '#0f172a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Flowing amber/orange/gold LED flame ribbons
+  const flameGrad = ctx.createLinearGradient(0, 256, 0, 12);
+  flameGrad.addColorStop(0.0, 'rgba(234, 88, 12, 0.85)');
+  flameGrad.addColorStop(0.45, 'rgba(249, 115, 22, 0.72)');
+  flameGrad.addColorStop(0.85, 'rgba(253, 224, 71, 0.55)');
+  flameGrad.addColorStop(1.0, 'rgba(253, 224, 71, 0.05)');
+  ctx.fillStyle = flameGrad;
+  for (let i = 0; i < 4; i++) {
+    const cx = 32 + i * 64;
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, 256);
+    ctx.quadraticCurveTo(cx - 10, 140, cx + (i % 2 === 0 ? 12 : -10), 18);
+    ctx.quadraticCurveTo(cx + 18, 136, cx + 22, 256);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Vertical glass curtain-wall mullions
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+  for (let x = 0; x < 256; x += 16) ctx.fillRect(x, 0, 2, 256);
+  for (let y = 0; y < 256; y += 22) ctx.fillRect(0, y, 256, 1.5);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function createWaterShimmerTexture(baseHex: string, shimmerHex: string, aniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = shimmerHex;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 36; i++) {
+    const x = (i * 53) % 256;
+    const y = (i * 37) % 256;
+    const w = 18 + (i % 5) * 9;
+    ctx.globalAlpha = 0.08 + (i % 4) * 0.04;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y + Math.sin(i) * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 4);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = aniso;
   return tex;
